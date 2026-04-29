@@ -20,7 +20,18 @@ export function Campaigns({ toast }) {
     api.listBots().then(d => setBots(d.bots)).catch(() => {})
     loadActive()
     loadHistory()
-    const t = setInterval(loadActive, 8000)
+    const t = setInterval(async () => {
+      const d = await api.getCampaigns().catch(() => null)
+      if (!d) return
+      setActive(d.active || [])
+      // Se havia campanhas ativas e agora sumiram, recarrega histórico
+      setActive(prev => {
+        if (prev.length > 0 && (d.active || []).length < prev.length) {
+          loadHistory()
+        }
+        return d.active || []
+      })
+    }, 5000)
     return () => clearInterval(t)
   }, [])
 
@@ -30,6 +41,22 @@ export function Campaigns({ toast }) {
 
   async function loadHistory() {
     try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {}
+  }
+
+  // Renderiza HTML do Telegram (tags b, i, u, s, code, a) de forma segura
+  function renderTelegramHtml(text) {
+    if (!text) return ''
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs, '<strong>$1</strong>')
+      .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs, '<em>$1</em>')
+      .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs, '<u>$1</u>')
+      .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs, '<s>$1</s>')
+      .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs, '<code style="background:var(--bg3);padding:1px 4px;border-radius:3px;font-family:var(--mono);font-size:12px">$1</code>')
+      .replace(/&lt;a href="(.*?)"&gt;(.*?)&lt;\/a&gt;/gs, '<span style="color:var(--accent);text-decoration:underline">$2</span>')
+      .replace(/\n/g, '<br/>')
   }
 
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
@@ -150,6 +177,36 @@ export function Campaigns({ toast }) {
 
             {/* Coluna direita */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* Preview */}
+              <div className="card">
+                <div className="card-title">Prévia</div>
+                <div style={{
+                  background: 'var(--bg2)', borderRadius: 10, padding: '12px 14px',
+                  minHeight: 60, fontSize: 13, lineHeight: 1.6, color: 'var(--text)',
+                  wordBreak: 'break-word',
+                }}>
+                  {form.message ? (
+                    <div dangerouslySetInnerHTML={{ __html: renderTelegramHtml(form.message) }} />
+                  ) : (
+                    <span style={{ color: 'var(--muted2)', fontSize: 12 }}>A mensagem aparecerá aqui...</span>
+                  )}
+                  {buttons.filter(b => b.text && b.value).length > 0 && (
+                    <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      {buttons.filter(b => b.text && b.value).map((b, i) => (
+                        <div key={i} style={{
+                          background: 'var(--bg3)', border: '1px solid var(--border2)',
+                          borderRadius: 6, padding: '5px 10px', fontSize: 12,
+                          color: 'var(--accent)', textAlign: 'center',
+                        }}>{b.text}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div style={{ fontSize: 10, color: 'var(--muted2)', marginTop: 6 }}>
+                  {form.message.length} chars
+                </div>
+              </div>
+
               {/* CSV Upload */}
               <div className="card">
                 <div className="card-title">Arquivo CSV</div>
