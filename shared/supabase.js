@@ -1,0 +1,416 @@
+// shared/supabase.js — camada de banco para dispops
+const { createClient } = require("@supabase/supabase-js");
+
+const SUPABASE_URL = process.env.SUPABASE_URL || "";
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || "";
+
+let _client = null;
+function db() {
+  if (!_client) {
+    if (!SUPABASE_URL || !SUPABASE_KEY) {
+      console.warn("⚠️  SUPABASE_URL / SUPABASE_SERVICE_KEY não configurados");
+      return null;
+    }
+    _client = createClient(SUPABASE_URL, SUPABASE_KEY);
+  }
+  return _client;
+}
+
+function enabled() { return !!db(); }
+
+// ── Bots ─────────────────────────────────────────────────────────────────────
+
+async function listBots() {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_bots")
+    .select("id, name, token, username, created_at")
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+async function getBot(id) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_bots")
+    .select("*")
+    .eq("id", id)
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function getBotByToken(token) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_bots")
+    .select("*")
+    .eq("token", token)
+    .maybeSingle();
+  return data;
+}
+
+async function createBot({ name, token, username }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_bots")
+    .insert({ name, token, username })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function deleteBot(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_bots").delete().eq("id", id);
+  if (error) throw error;
+}
+
+// ── Campanhas ────────────────────────────────────────────────────────────────
+
+async function createCampaign({ id, botId, botToken, type, message, caption,
+  fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec }) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_campaigns").insert({
+    id,
+    bot_id:       botId,
+    bot_token:    botToken,
+    type:         type || "text",
+    message:      message || "",
+    caption:      caption || null,
+    file_url:     fileUrl || null,
+    file_type:    fileType || null,
+    buttons:      buttons || [],
+    parse_mode:   parseMode || null,
+    leads_source: leadsSource || "csv",
+    leads_count:  leadsCount || 0,
+    rate_per_sec: ratePerSec || 10,
+    status:       "running",
+  });
+  if (error) console.error("❌ createCampaign:", error.message);
+}
+
+async function updateCampaignCounters(id, { sent, failed, canceled }) {
+  if (!enabled()) return;
+  await db().from("dops_campaigns").update({
+    sent, failed, canceled,
+    updated_at: new Date().toISOString(),
+  }).eq("id", id);
+}
+
+async function finalizeCampaign(id, { sent, failed, canceled, status, durationSec }) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_campaigns").update({
+    sent, failed, canceled,
+    status,
+    duration_sec: durationSec,
+    updated_at:   new Date().toISOString(),
+  }).eq("id", id);
+  if (error) console.error("❌ finalizeCampaign:", error.message);
+}
+
+async function getCampaign(id) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_campaigns").select("*").eq("id", id).maybeSingle();
+  return data;
+}
+
+async function getActiveCampaigns() {
+  if (!enabled()) return [];
+  const { data } = await db()
+    .from("dops_campaigns")
+    .select("*")
+    .eq("status", "running")
+    .order("created_at", { ascending: false });
+  return data || [];
+}
+
+async function getCampaignHistory(limit = 50) {
+  if (!enabled()) return [];
+  const { data } = await db()
+    .from("dops_campaigns")
+    .select("*")
+    .in("status", ["completed", "canceled", "failed"])
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  return data || [];
+}
+
+// ── Agendamentos ─────────────────────────────────────────────────────────────
+
+async function createScheduled(fields) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .insert(fields)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function getPendingScheduled() {
+  if (!enabled()) return [];
+  const now = new Date().toISOString();
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .in("status", ["pending"])
+    .lte("scheduled_at", now)
+    .order("scheduled_at", { ascending: true });
+  if (error) { console.error("❌ getPendingScheduled:", error.message); return []; }
+  return data || [];
+}
+
+async function getScheduledList() {
+  if (!enabled()) return [];
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .in("status", ["pending", "fetching_leads", "running"])
+    .order("scheduled_at", { ascending: true });
+  return data || [];
+}
+
+async function getScheduledHistory(limit = 50) {
+  if (!enabled()) return [];
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .in("status", ["completed", "failed", "canceled", "done"])
+    .order("updated_at", { ascending: false })
+    .limit(limit);
+  return data || [];
+}
+
+async function getScheduledById(id) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  return data;
+}
+
+async function getScheduledByCampaignId(campaignId) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .eq("campaign_id", campaignId)
+    .maybeSingle();
+  return data;
+}
+
+async function updateScheduledStatus(id, status, extra = {}) {
+  if (!enabled()) return;
+  const { error } = await db()
+    .from("dops_scheduled")
+    .update({ status, ...extra, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) console.error("❌ updateScheduledStatus:", error.message);
+}
+
+async function updateScheduledOccurrence(id, { delayMinutes, messageOverride } = {}) {
+  if (!enabled()) return;
+  const updates = { updated_at: new Date().toISOString() };
+  if (delayMinutes !== undefined) updates.delay_minutes = delayMinutes ?? 0;
+  if (messageOverride !== undefined) updates.message_override = messageOverride || null;
+  const { error } = await db().from("dops_scheduled").update(updates).eq("id", id);
+  if (error) console.error("❌ updateScheduledOccurrence:", error.message);
+}
+
+async function cancelScheduled(id) {
+  if (!enabled()) return;
+  await db().from("dops_scheduled")
+    .update({ status: "canceled", updated_at: new Date().toISOString() })
+    .eq("id", id);
+}
+
+async function cancelScheduledSeries(rootId) {
+  if (!enabled()) return;
+  await db().from("dops_scheduled")
+    .update({ status: "canceled", updated_at: new Date().toISOString() })
+    .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
+    .in("status", ["pending", "fetching_leads"]);
+}
+
+async function countActiveSchedules() {
+  if (!enabled()) return 0;
+  const { count } = await db()
+    .from("dops_scheduled")
+    .select("id", { count: "exact", head: true })
+    .in("status", ["pending", "fetching_leads", "running"]);
+  return count || 0;
+}
+
+async function rescheduleIfRecurring(campaignId) {
+  if (!enabled()) return null;
+  const { data: sc } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .eq("campaign_id", campaignId)
+    .maybeSingle();
+  if (!sc || !sc.is_recurring) return null;
+  if (sc.recurrence_end_date && new Date(sc.scheduled_at) >= new Date(sc.recurrence_end_date)) return null;
+
+  // Calcular próximo horário
+  const base = new Date(sc.scheduled_at);
+  let nextAt = null;
+  if (sc.recurrence_type === "daily") {
+    nextAt = new Date(base);
+    nextAt.setDate(nextAt.getDate() + 1);
+  } else if (sc.recurrence_type === "weekly") {
+    const days = sc.recurrence_days || [];
+    const [h, m] = (sc.recurrence_time || "00:00").split(":").map(Number);
+    const now = new Date(base);
+    for (let i = 1; i <= 7; i++) {
+      const candidate = new Date(now);
+      candidate.setDate(now.getDate() + i);
+      candidate.setHours(h, m, 0, 0);
+      const dow = String(candidate.getDay());
+      if (days.includes(dow) || days.includes(Number(dow))) {
+        nextAt = candidate;
+        break;
+      }
+    }
+  }
+  if (!nextAt) return null;
+
+  const rootId = sc.recurring_parent_id || sc.id;
+
+  // Deduplicação
+  const { data: existing } = await db()
+    .from("dops_scheduled")
+    .select("id")
+    .eq("scheduled_at", nextAt.toISOString())
+    .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
+    .in("status", ["pending", "fetching_leads", "running"])
+    .limit(1);
+  if (existing && existing.length > 0) return null;
+
+  // Limite de agendamentos ativos
+  const SCHEDULE_LIMIT = Number(process.env.SCHEDULE_LIMIT) || 20;
+  const activeCount = await countActiveSchedules();
+  if (activeCount >= SCHEDULE_LIMIT) {
+    console.warn(`⚠️ rescheduleIfRecurring: limite de ${SCHEDULE_LIMIT} atingido`);
+    return null;
+  }
+
+  const { data: nextRow, error } = await db()
+    .from("dops_scheduled")
+    .insert({
+      bot_id:               sc.bot_id,
+      bot_token:            sc.bot_token,
+      bot_username:         sc.bot_username,
+      label:                sc.label,
+      type:                 sc.type,
+      message:              sc.message,
+      caption:              sc.caption,
+      file_url:             sc.file_url,
+      file_type:            sc.file_type,
+      buttons:              sc.buttons,
+      parse_mode:           sc.parse_mode,
+      leads_source:         sc.leads_source,
+      tag_filter:           sc.tag_filter,
+      sheets_url:           sc.sheets_url,
+      sheets_tag:           sc.sheets_tag,
+      label_id:             sc.label_id,
+      leads_count:          sc.leads_count,
+      rate_per_sec:         sc.rate_per_sec,
+      status:               "pending",
+      scheduled_at:         nextAt.toISOString(),
+      delay_minutes:        sc.delay_minutes || 0,
+      is_recurring:         true,
+      recurrence_type:      sc.recurrence_type,
+      recurrence_time:      sc.recurrence_time,
+      recurrence_days:      sc.recurrence_days,
+      recurrence_end_date:  sc.recurrence_end_date,
+      recurring_parent_id:  rootId,
+      message_override:     null,
+    })
+    .select()
+    .single();
+  if (error) { console.error("❌ rescheduleIfRecurring insert:", error.message); return null; }
+  console.log(`🔁 Próxima ocorrência criada: ${nextRow.id} em ${nextAt.toISOString()}`);
+  return nextRow;
+}
+
+// ── Leads persistidos ────────────────────────────────────────────────────────
+
+async function saveLeadsBatch(scheduleId, leads, batchIndex = 0) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_scheduled_leads").insert({
+    schedule_id:  scheduleId,
+    batch_index:  batchIndex,
+    leads:        leads,
+  });
+  if (error) console.error("❌ saveLeadsBatch:", error.message);
+}
+
+async function loadLeadsBatches(scheduleId) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_scheduled_leads")
+    .select("leads, batch_index")
+    .eq("schedule_id", scheduleId)
+    .order("batch_index", { ascending: true });
+  if (error || !data || !data.length) return null;
+  return data.flatMap(b => b.leads);
+}
+
+async function deleteLeadsBatches(scheduleId) {
+  if (!enabled()) return;
+  await db().from("dops_scheduled_leads").delete().eq("schedule_id", scheduleId);
+}
+
+// ── Métricas ─────────────────────────────────────────────────────────────────
+
+async function getDashboardStats() {
+  if (!enabled()) return {};
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const [campaigns, scheduled, botsRes] = await Promise.all([
+    db().from("dops_campaigns")
+      .select("id, sent, failed, status, created_at")
+      .gte("created_at", today.toISOString()),
+    db().from("dops_scheduled")
+      .select("id, status")
+      .in("status", ["pending", "running", "fetching_leads"]),
+    db().from("dops_bots").select("id", { count: "exact", head: true }),
+  ]);
+
+  const todayCampaigns = campaigns.data || [];
+  const totalSent   = todayCampaigns.reduce((a, c) => a + (c.sent   || 0), 0);
+  const totalFailed = todayCampaigns.reduce((a, c) => a + (c.failed || 0), 0);
+
+  return {
+    todayCampaigns:    todayCampaigns.length,
+    todaySent:         totalSent,
+    todayFailed:       totalFailed,
+    activeSchedules:   (scheduled.data || []).length,
+    totalBots:         botsRes.count || 0,
+  };
+}
+
+module.exports = {
+  // bots
+  listBots, getBot, getBotByToken, createBot, deleteBot,
+  // campanhas
+  createCampaign, updateCampaignCounters, finalizeCampaign,
+  getCampaign, getActiveCampaigns, getCampaignHistory,
+  // agendamentos
+  createScheduled, getPendingScheduled, getScheduledList,
+  getScheduledHistory, getScheduledById, getScheduledByCampaignId,
+  updateScheduledStatus, updateScheduledOccurrence,
+  cancelScheduled, cancelScheduledSeries,
+  countActiveSchedules, rescheduleIfRecurring,
+  // leads
+  saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
+  // métricas
+  getDashboardStats,
+};
