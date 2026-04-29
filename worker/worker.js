@@ -1,0 +1,278 @@
+// worker/worker.js — worker de disparos para dispops
+"use strict";
+
+const { Worker, Queue } = require("bullmq");
+const TelegramBot       = require("node-telegram-bot-api");
+const { makeRedis, redis } = require("../shared/redis");
+const db               = require("../shared/supabase");
+
+const WORKER_NAME       = process.env.WORKER_NAME       || "dispops-worker";
+const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || "50");
+const DEFAULT_TOKEN     = process.env.TELEGRAM_BOT_TOKEN || "";
+const CRON_INTERVAL_MS  = parseInt(process.env.CRON_INTERVAL_MS || "15000");
+const API_INTERNAL_URL  = process.env.API_INTERNAL_URL   || "http://dispops-api:3000";
+
+console.log(`🚀 ${WORKER_NAME} iniciando | concurrency=${WORKER_CONCURRENCY}`);
+
+// ── Bot cache ──────────────────────────────────────────────────────────────
+const botCache         = new Map();
+const botUsernameCache = new Map();
+
+function getBot(token) {
+  const t = token || DEFAULT_TOKEN;
+  if (!t) throw new Error("botToken ausente");
+  if (!botCache.has(t)) {
+    botCache.set(t, new TelegramBot(t, { polling: false }));
+  }
+  return botCache.get(t);
+}
+
+async function getBotUsername(bot, tokenKey) {
+  if (botUsernameCache.has(tokenKey)) return botUsernameCache.get(tokenKey);
+  try {
+    const me = await bot.getMe();
+    const username = me?.username || "";
+    botUsernameCache.set(tokenKey, username);
+    return username;
+  } catch { return ""; }
+}
+
+// ── Reply markup ───────────────────────────────────────────────────────────
+function normalizeButtons(raw) {
+  if (!raw) return [];
+  const arr = Array.isArray(raw) ? raw : (typeof raw === "string" ? JSON.parse(raw) : []);
+  return arr
+    .filter(b => b && b.text && b.value && (b.type === "url" || b.type === "start"))
+    .slice(0, 4);
+}
+
+async function buildReplyMarkup(bot, tokenKey, buttons) {
+  const btns = normalizeButtons(buttons);
+  if (!btns.length) return null;
+  const username = await getBotUsername(bot, tokenKey);
+  const row = [];
+  for (const b of btns) {
+    if (b.type === "url") {
+      row.push({ text: b.text, url: b.value });
+    } else if (b.type === "start") {
+      if (!username) continue;
+      row.push({ text: b.text, url: `https://t.me/${username}?start=${encodeURIComponent(b.value)}` });
+    }
+  }
+  if (!row.length) return null;
+  return { inline_keyboard: row.map(btn => [btn]) };
+}
+
+// ── Cancelamento ───────────────────────────────────────────────────────────
+async function isCampaignCanceled(campaignId) {
+  if (!campaignId) return false;
+  const key = `dispops:campaign:${campaignId}:canceled`;
+  return (await redis.exists(key)) === 1;
+}
+
+// ── Contadores ─────────────────────────────────────────────────────────────
+async function incCampaign(campaignId, field) {
+  if (!campaignId) return;
+  await redis.hincrby(`dispops:campaign:${campaignId}:counters`, field, 1);
+}
+
+async function getCounters(campaignId) {
+  const raw = await redis.hgetall(`dispops:campaign:${campaignId}:counters`);
+  return {
+    sent:    parseInt(raw?.sent    || 0),
+    failed:  parseInt(raw?.failed  || 0),
+    canceled: parseInt(raw?.canceled || 0),
+  };
+}
+
+// ── Parse mode ─────────────────────────────────────────────────────────────
+function resolveParseMode(payload, text, caption) {
+  if (payload.parseMode) return payload.parseMode;
+  const content = text || caption || "";
+  if (/<[bius]>|<\/[bius]>|<code>|<a\s/i.test(content)) return "HTML";
+  if (/\*\*|__|\[.+\]\(/.test(content)) return "Markdown";
+  return undefined;
+}
+
+// ── Envio Telegram ─────────────────────────────────────────────────────────
+async function sendTelegram(bot, tokenKey, payload) {
+  if (await isCampaignCanceled(payload.campaignId)) return { ok: true, canceled: true };
+
+  const chatId     = payload.chatId;
+  const text       = payload.text;
+  const caption    = payload.caption;
+  const fileType   = String(payload.fileType || "").toLowerCase();
+  const fileUrl    = String(payload.fileUrl  || "").trim();
+  const parseMode  = resolveParseMode(payload, text, caption);
+  const reply_markup = await buildReplyMarkup(bot, tokenKey, payload.buttons);
+
+  if (!chatId) throw new Error("chatId ausente");
+
+  const opts = {};
+  if (parseMode)    opts.parse_mode    = parseMode;
+  if (reply_markup) opts.reply_markup  = reply_markup;
+
+  if (!fileType || fileType === "text") {
+    await bot.sendMessage(chatId, text || "", opts);
+  } else if (fileType === "photo") {
+    await bot.sendPhoto(chatId, fileUrl, { caption: caption || text || "", ...opts });
+  } else if (fileType === "video") {
+    await bot.sendVideo(chatId, fileUrl, { caption: caption || text || "", ...opts });
+  } else if (fileType === "audio") {
+    await bot.sendAudio(chatId, fileUrl, { caption: caption || text || "", ...opts });
+  } else if (fileType === "voice") {
+    await bot.sendVoice(chatId, fileUrl, { caption: caption || text || "", ...opts });
+  } else if (fileType === "document") {
+    await bot.sendDocument(chatId, fileUrl, { caption: caption || text || "", ...opts });
+  } else if (fileType === "video_note") {
+    await bot.sendVideoNote(chatId, fileUrl, opts);
+  } else {
+    await bot.sendMessage(chatId, text || "", opts);
+  }
+
+  return { ok: true };
+}
+
+// ── Log fim de campanha ────────────────────────────────────────────────────
+async function logCampaignEndIfDone(campaignId, startedAt) {
+  if (!campaignId) return;
+  const doneKey = `dispops:campaign:${campaignId}:done`;
+  const already = await redis.set(doneKey, "1", "NX", "EX", 120);
+  if (already !== "OK") return;
+
+  const remaining = await redis.llen(`dispops:campaign:${campaignId}:queue`);
+  if (remaining > 0) {
+    await redis.del(doneKey);
+    return;
+  }
+
+  const { sent, failed, canceled } = await getCounters(campaignId);
+  const totalProcessed = sent + failed + canceled;
+  const status = canceled > 0 && sent === 0 ? "canceled" : "completed";
+  const durationSec = startedAt ? Math.round((Date.now() - startedAt) / 1000) : 0;
+
+  await db.finalizeCampaign(campaignId, { sent, failed, canceled, status, durationSec });
+
+  // Reschedule com lock distribuído
+  const lockKey = `dispops:reschedule_lock:${campaignId}`;
+  const lock = await redis.set(lockKey, WORKER_NAME, "NX", "EX", 60).catch(() => null);
+  if (lock === "OK") {
+    await db.rescheduleIfRecurring(campaignId).catch(() => {});
+  }
+
+  // Limpa contadores
+  await redis.del(`dispops:campaign:${campaignId}:counters`);
+  console.log(`✅ Campanha ${campaignId.slice(0,8)}… finalizada | sent=${sent} failed=${failed} status=${status}`);
+}
+
+// ── Worker principal ───────────────────────────────────────────────────────
+const worker = new Worker(
+  "dispops",
+  async (job) => {
+    const data = job.data;
+    const campaignId = data.campaignId;
+
+    if (await isCampaignCanceled(campaignId)) {
+      await incCampaign(campaignId, "canceled");
+      return { ok: true, canceled: true };
+    }
+
+    const tokenKey = data.botToken || DEFAULT_TOKEN || "";
+    const bot = getBot(data.botToken);
+
+    try {
+      const r = await sendTelegram(bot, tokenKey, data);
+      if (r?.canceled) {
+        await incCampaign(campaignId, "canceled");
+        return r;
+      }
+      await incCampaign(campaignId, "sent");
+      return r;
+    } catch (err) {
+      const msg = err?.message || String(err);
+      const isFatal = /blocked|deactivated|chat not found|user is deactivated/i.test(msg);
+      if (isFatal) {
+        // Salva falha e continua
+        await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId));
+        await incCampaign(campaignId, "failed");
+        return { ok: false, error: msg };
+      }
+      throw err; // retry
+    } finally {
+      await logCampaignEndIfDone(campaignId, data.startedAt);
+    }
+  },
+  {
+    connection:  makeRedis(),
+    concurrency: WORKER_CONCURRENCY,
+  }
+);
+
+worker.on("failed", (job, err) => {
+  console.error(`❌ Job ${job?.id} falhou: ${err?.message}`);
+});
+
+// ── CRON: processa agendamentos ────────────────────────────────────────────
+async function runScheduledCampaigns() {
+  try {
+    const pending = await db.getPendingScheduled();
+    if (!pending.length) return;
+
+    await Promise.all(pending.map(sc => processSingleScheduled(sc).catch(e => {
+      console.error(`❌ Agendamento ${sc.id}: ${e.message}`);
+    })));
+  } catch (e) {
+    console.error("❌ runScheduledCampaigns:", e.message);
+  }
+}
+
+async function processSingleScheduled(sc) {
+  // Verifica delay
+  if (sc.delay_minutes > 0) {
+    const delayedAt = new Date(sc.scheduled_at).getTime() + sc.delay_minutes * 60000;
+    if (Date.now() < delayedAt) return;
+  }
+
+  const effectiveMessage = sc.message_override || sc.message || "";
+
+  // Fetch leads via webhook da API
+  const campaignId = require("crypto").randomBytes(10).toString("hex");
+  await db.updateScheduledStatus(sc.id, "fetching_leads", { campaign_id: campaignId });
+
+  try {
+    const jitterMs = Math.floor(Math.random() * 2000);
+    const body = JSON.stringify({
+      scheduleId:    sc.id,
+      campaignId,
+      botToken:      sc.bot_token,
+      ratePerSecond: sc.rate_per_sec || 10,
+      message:       effectiveMessage,
+      fileUrl:       sc.file_url,
+      fileType:      sc.file_type,
+      caption:       sc.caption,
+      buttons:       sc.buttons,
+      parseMode:     sc.parse_mode,
+      jitterMs,
+    });
+
+    const res = await fetch(`${API_INTERNAL_URL}/internal/schedule-dispatch`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json", "x-internal-key": process.env.INTERNAL_KEY || "dispops-internal" },
+      body,
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`dispatch falhou: ${res.status} ${txt}`);
+    }
+  } catch (e) {
+    console.error(`❌ processSingleScheduled ${sc.id}:`, e.message);
+    await db.updateScheduledStatus(sc.id, "failed");
+  }
+}
+
+// ── Inicia CRON ─────────────────────────────────────────────────────────────
+setTimeout(runScheduledCampaigns, 5000);
+setInterval(runScheduledCampaigns, CRON_INTERVAL_MS);
+
+console.log(`⏱  CRON agendamentos: a cada ${CRON_INTERVAL_MS / 1000}s`);
