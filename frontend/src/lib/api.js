@@ -1,1 +1,46 @@
+// src/lib/api.js — wrapper de fetch para a API dispops
 
+async function req(method, path, body, isForm = false) {
+  const opts = {
+    method,
+    credentials: 'include',
+    headers: isForm ? {} : { 'Content-Type': 'application/json' },
+  }
+  if (body) opts.body = isForm ? body : JSON.stringify(body)
+  const res = await fetch(path, opts)
+  const data = await res.json().catch(() => ({ ok: false, error: 'Resposta inválida' }))
+  if (!res.ok || !data.ok) throw new Error(data?.error || `Erro ${res.status}`)
+  return data
+}
+
+export const api = {
+  // Auth
+  login:       (password) => req('POST', '/api/auth/login', { password }),
+  logout:      ()         => req('POST', '/api/auth/logout'),
+  checkAuth:   ()         => req('GET',  '/api/auth/check'),
+
+  // Bots
+  listBots:    ()         => req('GET',  '/api/bots'),
+  createBot:   (data)     => req('POST', '/api/bots', data),
+  deleteBot:   (id)       => req('DELETE', `/api/bots/${id}`),
+
+  // Campanhas
+  getCampaigns:    ()     => req('GET', '/api/campaigns'),
+  getCampaignStatus: (id) => req('GET', `/api/campaigns/${id}/status`),
+  cancelCampaign:  (id)   => req('POST', `/api/campaigns/${id}/cancel`),
+  createCampaign:  (form) => req('POST', '/api/campaigns', form, true),
+
+  // Agendamentos
+  getScheduled:    ()     => req('GET', '/api/scheduled'),
+  getScheduledHistory: (limit = 50) => req('GET', `/api/scheduled/history?limit=${limit}`),
+  createScheduled: (form) => req('POST', '/api/scheduled', form, true),
+  patchScheduled:  (id, data) => req('PATCH', `/api/scheduled/${id}`, data),
+  cancelScheduled: (id)   => req('POST', `/api/scheduled/${id}/cancel`),
+  cancelSeries:    (id)   => req('POST', `/api/scheduled/${id}/cancel-series`),
+
+  // Sheets
+  getSheetsLeads:  (url, tag) => req('GET', `/api/sheets-leads?url=${encodeURIComponent(url)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`),
+
+  // Dashboard
+  getDashboard:    ()     => req('GET', '/api/dashboard'),
+}
