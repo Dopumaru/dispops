@@ -222,7 +222,7 @@ function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, o
             </div>
           ) : null}
           <button type="button" className="btn btn-ghost w-full" style={{ justifyContent:'center', marginBottom:8 }}
-            onClick={() => fileRef.current.click()}>
+            onClick={e => { e.preventDefault(); fileRef.current.click() }}>
             <Upload size={13}/> {selectedFile ? 'Trocar arquivo' : 'Selecionar arquivo'}
           </button>
           <div className="form-group">
@@ -233,7 +233,7 @@ function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, o
       )}
 
       <button type="button" className="btn btn-primary w-full" style={{ justifyContent:'center' }}
-        disabled={sending} onClick={sendTest}>
+        disabled={sending} onClick={e => { e.preventDefault(); sendTest() }}>
         <Send size={13}/> {sending ? 'Enviando...' : 'Enviar teste completo'}
       </button>
     </div>
@@ -323,8 +323,8 @@ export function Campaigns({ toast }) {
       </div>
 
       {tab === 'new' && (
-        <form onSubmit={submit}>
-          <div style={{ display:'grid', gridTemplateColumns:'1fr 360px', gap:20, alignItems:'start' }}>
+        <div style={{ display:'grid', gridTemplateColumns:'1fr 360px', gap:20, alignItems:'start' }}>
+            <form id="disparo-form" onSubmit={submit} style={{ minWidth:0 }}>
             <div className="card">
               <div className="grid-2">
                 <div className="form-group">
@@ -371,6 +371,7 @@ export function Campaigns({ toast }) {
                 </div>
               ))}
             </div>
+            </form>
 
             <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
               <MsgPreview message={form.message} buttons={buttons} fileType={form.fileType} selectedFile={selectedFile} fileUrl={form.fileUrl} />
@@ -413,12 +414,11 @@ export function Campaigns({ toast }) {
                 </div>
               </div>
 
-              <button type="submit" className="btn btn-primary" style={{ justifyContent:'center' }} disabled={loading}>
+              <button type="submit" form="disparo-form" className="btn btn-primary" style={{ justifyContent:'center' }} disabled={loading}>
                 {loading ? 'Enfileirando...' : <><Send size={14}/> Disparar agora</>}
               </button>
             </div>
           </div>
-        </form>
       )}
 
       {tab === 'active' && (
