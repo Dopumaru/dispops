@@ -95,7 +95,7 @@ function resolveParseMode(payload, text, caption) {
   if (payload.parseMode) return payload.parseMode;
   const content = text || caption || "";
   if (/<[bius]>|<\/[bius]>|<code>|<a\s/i.test(content)) return "HTML";
-  if (/\*\*|__|\[.+\]\(/.test(content)) return "Markdown";
+  if (/\*\*|__|  \[.+\]\(/.test(content)) return "Markdown";
   return undefined;
 }
 
@@ -204,6 +204,26 @@ const worker = new Worker(
       return r;
     } catch (err) {
       const msg = err?.message || String(err);
+
+      // ── Trata 429: Too Many Requests — respeita o retry_after do Telegram ──
+      const is429 =
+        err?.response?.statusCode === 429 ||
+        /too many requests/i.test(msg);
+
+      if (is429) {
+        const retryAfterSec = err?.response?.body?.parameters?.retry_after
+          ?? err?.response?.parameters?.retry_after
+          ?? 30;
+        const retryAfterMs = retryAfterSec * 1000;
+        console.warn(
+          `⚠️  Rate limit (429) no job ${job.id} | chatId=${data.chatId} | retry_after=${retryAfterSec}s`
+        );
+        const rateErr = new Error(`TG_RATE_LIMIT:${retryAfterMs}`);
+        rateErr.retryAfter = retryAfterMs;
+        throw rateErr; // BullMQ vai usar backoffStrategy abaixo
+      }
+      // ───────────────────────────────────────────────────────────────────────
+
       const isFatal = /blocked|deactivated|chat not found|user is deactivated/i.test(msg);
       if (isFatal) {
         // Salva falha e continua
@@ -211,7 +231,7 @@ const worker = new Worker(
         await incCampaign(campaignId, "failed");
         return { ok: false, error: msg };
       }
-      throw err; // retry
+      throw err; // retry padrão
     } finally {
       await logCampaignEndIfDone(campaignId, data.startedAt);
     }
@@ -219,6 +239,13 @@ const worker = new Worker(
   {
     connection:  makeRedis(),
     concurrency: WORKER_CONCURRENCY,
+    settings: {
+      // Backoff dinâmico: respeita retry_after do Telegram; exponencial para outros erros
+      backoffStrategy: (attemptsMade, type, err) => {
+        if (err?.retryAfter) return err.retryAfter;
+        return Math.min(1000 * Math.pow(2, attemptsMade), 30_000);
+      },
+    },
   }
 );
 
