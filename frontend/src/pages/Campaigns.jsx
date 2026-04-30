@@ -97,7 +97,7 @@ const MsgEditor = React.memo(function MsgEditor({ onChange, placeholder }) {
       <style>{`[contenteditable]:empty:before{content:attr(data-placeholder);color:var(--muted2);pointer-events:none}`}</style>
     </div>
   )
-}
+})
 
 // ── Preview ───────────────────────────────────────────────────────────────────
 function MsgPreview({ message, buttons }) {
