@@ -95,8 +95,46 @@ function resolveParseMode(payload, text, caption) {
   if (payload.parseMode) return payload.parseMode;
   const content = text || caption || "";
   if (/<[bius]>|<\/[bius]>|<code>|<a\s/i.test(content)) return "HTML";
-  if (/\*\*|__|  \[.+\]\(/.test(content)) return "Markdown";
+  if (/\*\*|__|\[.+\]\(/.test(content)) return "Markdown";
   return undefined;
+}
+
+// ── Detecção de erros fatais do Telegram ────────────────────────────────────────
+//
+// Erros fatais: não adianta retryar, o problema é permanente no destinatário.
+// Fonte: https://core.telegram.org/bots/faq#what-messages-will-my-bot-get
+//
+// Mensagens exatas retornadas pela API do Telegram:
+//   "Forbidden: bot was blocked by the user"
+//   "Forbidden: user is deactivated"
+//   "Forbidden: bot was kicked from the group chat"
+//   "Forbidden: bot was kicked from the supergroup chat"
+//   "Forbidden: bot was kicked from the channel chat"
+//   "Forbidden: bot is not a member of the supergroup chat"
+//   "Forbidden: bot can't send messages to bots"
+//   "Forbidden: have no rights to send a message"
+//   "Bad Request: chat not found"
+//   "Bad Request: PEER_ID_INVALID"
+
+const FATAL_REGEX = /
+  blocked\s+by\s+the\s+user     |
+  user\s+is\s+deactivated        |
+  bot\s+was\s+kicked             |
+  not\s+a\s+member               |
+  can't\s+send\s+messages\s+to\s+bots |
+  have\s+no\s+rights             |
+  chat\s+not\s+found             |
+  PEER_ID_INVALID                |
+  kicked\s+from                  |
+  group\s+chat\s+was\s+upgraded
+/xi;
+
+function isFatalTelegramError(err) {
+  // Verifica tanto err.message quanto err.response.body.description
+  // (node-telegram-bot-api pode colocar a descrição em ambos os lugares)
+  const msg  = err?.message || "";
+  const desc = err?.response?.body?.description || err?.response?.description || "";
+  return FATAL_REGEX.test(msg) || FATAL_REGEX.test(desc);
 }
 
 // ── Envio Telegram ─────────────────────────────────────────────────────────────
@@ -157,23 +195,18 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   const status = canceled > 0 && sent === 0 ? "canceled" : "completed";
   const durationSec = startedAt ? Math.round((Date.now() - startedAt) / 1000) : 0;
 
-  // Finaliza a campanha na tabela dops_campaigns
   await db.finalizeCampaign(campaignId, { sent, failed, canceled, status, durationSec });
 
-  // FIX: marca o agendamento vinculado como "done" (ou "canceled") na tabela dops_scheduled
-  // Sem isso, o registro fica preso em "running" para sempre
   await db.finalizeScheduled(campaignId, status).catch(e =>
     console.error(`❌ finalizeScheduled ${campaignId.slice(0,8)}…:`, e.message)
   );
 
-  // Reschedule com lock distribuído
   const lockKey = `dispops:reschedule_lock:${campaignId}`;
   const lock = await redis.set(lockKey, WORKER_NAME, "NX", "EX", 60).catch(() => null);
   if (lock === "OK") {
     await db.rescheduleIfRecurring(campaignId).catch(() => {});
   }
 
-  // Limpa contadores
   await redis.del(`dispops:campaign:${campaignId}:counters`);
   console.log(`✅ Campanha ${campaignId.slice(0,8)}… finalizada | sent=${sent} failed=${failed} status=${status}`);
 }
@@ -205,7 +238,7 @@ const worker = new Worker(
     } catch (err) {
       const msg = err?.message || String(err);
 
-      // ── Trata 429: Too Many Requests — respeita o retry_after do Telegram ──
+      // ── 1) Rate limit 429: aguarda retry_after e retenta ──────────────────────────
       const is429 =
         err?.response?.statusCode === 429 ||
         /too many requests/i.test(msg);
@@ -215,23 +248,24 @@ const worker = new Worker(
           ?? err?.response?.parameters?.retry_after
           ?? 30;
         const retryAfterMs = retryAfterSec * 1000;
-        console.warn(
-          `⚠️  Rate limit (429) no job ${job.id} | chatId=${data.chatId} | retry_after=${retryAfterSec}s`
-        );
+        console.warn(`⚠️  Rate limit (429) | job=${job.id} chatId=${data.chatId} retry_after=${retryAfterSec}s`);
         const rateErr = new Error(`TG_RATE_LIMIT:${retryAfterMs}`);
         rateErr.retryAfter = retryAfterMs;
-        throw rateErr; // BullMQ vai usar backoffStrategy abaixo
+        throw rateErr;
       }
-      // ───────────────────────────────────────────────────────────────────────
 
-      const isFatal = /blocked|deactivated|chat not found|user is deactivated/i.test(msg);
-      if (isFatal) {
-        // Salva falha e continua
+      // ── 2) Erro fatal: descarta sem retry ────────────────────────────────────────
+      // Erros fatais não devem ser retentados — o destinatário bloqueou, foi
+      // desativado, saiu do grupo, etc. Salva como falha e segue o próximo.
+      if (isFatalTelegramError(err)) {
+        console.info(`🚫 Fatal (sem retry) | job=${job.id} chatId=${data.chatId} | ${msg.slice(0, 80)}`);
         await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId));
         await incCampaign(campaignId, "failed");
-        return { ok: false, error: msg };
+        return { ok: false, fatal: true, error: msg };
       }
-      throw err; // retry padrão
+
+      // ── 3) Demais erros: deixa o BullMQ retentar com backoff ────────────────────
+      throw err;
     } finally {
       await logCampaignEndIfDone(campaignId, data.startedAt);
     }
@@ -240,7 +274,6 @@ const worker = new Worker(
     connection:  makeRedis(),
     concurrency: WORKER_CONCURRENCY,
     settings: {
-      // Backoff dinâmico: respeita retry_after do Telegram; exponencial para outros erros
       backoffStrategy: (attemptsMade, type, err) => {
         if (err?.retryAfter) return err.retryAfter;
         return Math.min(1000 * Math.pow(2, attemptsMade), 30_000);
@@ -250,7 +283,7 @@ const worker = new Worker(
 );
 
 worker.on("failed", (job, err) => {
-  console.error(`❌ Job ${job?.id} falhou: ${err?.message}`);
+  console.error(`❌ Job ${job?.id} falhou definitivamente: ${err?.message}`);
 });
 
 // ── CRON: processa agendamentos ───────────────────────────────────────────────────
@@ -269,7 +302,6 @@ async function runScheduledCampaigns() {
 }
 
 async function processSingleScheduled(sc) {
-  // Verifica delay
   if (sc.delay_minutes > 0) {
     const delayedAt = new Date(sc.scheduled_at).getTime() + sc.delay_minutes * 60000;
     if (Date.now() < delayedAt) return;
@@ -277,7 +309,6 @@ async function processSingleScheduled(sc) {
 
   const effectiveMessage = sc.message_override || sc.message || "";
 
-  // Fetch leads via webhook da API
   const campaignId = require("crypto").randomBytes(10).toString("hex");
   await db.updateScheduledStatus(sc.id, "fetching_leads", { campaign_id: campaignId });
 
