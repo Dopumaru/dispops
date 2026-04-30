@@ -19,7 +19,7 @@ const PAGES = [
 ]
 
 export default function App() {
-  const [auth, setAuth]   = useState(null) // null=loading, false=unauth, true=auth
+  const [auth, setAuth]   = useState(null)
   const [page, setPage]   = useState('dashboard')
   const { toasts, toast } = useToast()
 
@@ -36,8 +36,20 @@ export default function App() {
 
   if (auth === null) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', background: 'var(--bg)', color: 'var(--muted)', fontSize: 13 }}>
-        Carregando…
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        height: '100vh', background: 'var(--bg)', color: 'var(--muted)', fontSize: 13,
+        gap: 10, flexDirection: 'column'
+      }}>
+        <div style={{
+          width: 32, height: 32, borderRadius: 8,
+          background: 'linear-gradient(135deg, #3B7EFF 0%, #6B5EFF 100%)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          boxShadow: '0 0 20px rgba(59,126,255,0.4)'
+        }}>
+          <Zap size={16} color="#fff" strokeWidth={2.5} />
+        </div>
+        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--muted2)' }}>carregando…</span>
       </div>
     )
   }
@@ -46,27 +58,30 @@ export default function App() {
 
   return (
     <div className="layout">
+
       {/* Topbar */}
       <header className="topbar">
-        <div className="topbar-logo">
-          <div style={{
-            width: 26, height: 26, borderRadius: 6,
-            background: 'var(--accent)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            flexShrink: 0,
-          }}>
+        <div className="topbar-brand">
+          <div className="topbar-logo-icon">
             <Zap size={14} color="#fff" strokeWidth={2.5} />
           </div>
-          Disparos<span>Ops</span>
+          <span className="topbar-logo-text">
+            Disparos<span>Ops</span>
+          </span>
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
-          <LogOut size={13} /> Sair
-        </button>
+
+        <div className="topbar-right">
+          <span className="topbar-info" style={{ display: 'none' }} id="topbar-page-label" />
+          <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
+            <LogOut size={13} /> Sair
+          </button>
+        </div>
       </header>
 
       {/* Sidebar */}
       <nav className="sidebar">
         <div className="nav-section">Menu</div>
+
         {PAGES.map(p => {
           const Icon = p.icon
           return (
@@ -80,6 +95,12 @@ export default function App() {
             </button>
           )
         })}
+
+        <div className="sidebar-spacer" />
+
+        <div className="sidebar-footer">
+          <div className="sidebar-version">dispops v1.0</div>
+        </div>
       </nav>
 
       {/* Content */}
