@@ -14,7 +14,8 @@ const API_INTERNAL_URL  = process.env.API_INTERNAL_URL   || "http://dispops-api:
 
 console.log(`🚀 ${WORKER_NAME} iniciando | concurrency=${WORKER_CONCURRENCY}`);
 
-// ── Bot cache ──────────────────────────────────────────────────────────────
+// ── Bot cache ──────────────────────────────────────────────────────
+
 const botCache         = new Map();
 const botUsernameCache = new Map();
 
@@ -37,7 +38,8 @@ async function getBotUsername(bot, tokenKey) {
   } catch { return ""; }
 }
 
-// ── Reply markup ───────────────────────────────────────────────────────────
+// ── Reply markup ─────────────────────────────────────────────────────────
+
 function normalizeButtons(raw) {
   if (!raw) return [];
   const arr = Array.isArray(raw) ? raw : (typeof raw === "string" ? JSON.parse(raw) : []);
@@ -63,14 +65,16 @@ async function buildReplyMarkup(bot, tokenKey, buttons) {
   return { inline_keyboard: row.map(btn => [btn]) };
 }
 
-// ── Cancelamento ───────────────────────────────────────────────────────────
+// ── Cancelamento ──────────────────────────────────────────────────────────
+
 async function isCampaignCanceled(campaignId) {
   if (!campaignId) return false;
   const key = `dispops:campaign:${campaignId}:canceled`;
   return (await redis.exists(key)) === 1;
 }
 
-// ── Contadores ─────────────────────────────────────────────────────────────
+// ── Contadores ─────────────────────────────────────────────────────────────────
+
 async function incCampaign(campaignId, field) {
   if (!campaignId) return;
   await redis.hincrby(`dispops:campaign:${campaignId}:counters`, field, 1);
@@ -85,7 +89,8 @@ async function getCounters(campaignId) {
   };
 }
 
-// ── Parse mode ─────────────────────────────────────────────────────────────
+// ── Parse mode ──────────────────────────────────────────────────────────────
+
 function resolveParseMode(payload, text, caption) {
   if (payload.parseMode) return payload.parseMode;
   const content = text || caption || "";
@@ -94,7 +99,8 @@ function resolveParseMode(payload, text, caption) {
   return undefined;
 }
 
-// ── Envio Telegram ─────────────────────────────────────────────────────────
+// ── Envio Telegram ─────────────────────────────────────────────────────────────
+
 async function sendTelegram(bot, tokenKey, payload) {
   if (await isCampaignCanceled(payload.campaignId)) return { ok: true, canceled: true };
 
@@ -133,7 +139,8 @@ async function sendTelegram(bot, tokenKey, payload) {
   return { ok: true };
 }
 
-// ── Log fim de campanha ────────────────────────────────────────────────────
+// ── Log fim de campanha ───────────────────────────────────────────────────────────
+
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return;
   const doneKey = `dispops:campaign:${campaignId}:done`;
@@ -147,11 +154,17 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   }
 
   const { sent, failed, canceled } = await getCounters(campaignId);
-  const totalProcessed = sent + failed + canceled;
   const status = canceled > 0 && sent === 0 ? "canceled" : "completed";
   const durationSec = startedAt ? Math.round((Date.now() - startedAt) / 1000) : 0;
 
+  // Finaliza a campanha na tabela dops_campaigns
   await db.finalizeCampaign(campaignId, { sent, failed, canceled, status, durationSec });
+
+  // FIX: marca o agendamento vinculado como "done" (ou "canceled") na tabela dops_scheduled
+  // Sem isso, o registro fica preso em "running" para sempre
+  await db.finalizeScheduled(campaignId, status).catch(e =>
+    console.error(`❌ finalizeScheduled ${campaignId.slice(0,8)}…:`, e.message)
+  );
 
   // Reschedule com lock distribuído
   const lockKey = `dispops:reschedule_lock:${campaignId}`;
@@ -165,7 +178,8 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   console.log(`✅ Campanha ${campaignId.slice(0,8)}… finalizada | sent=${sent} failed=${failed} status=${status}`);
 }
 
-// ── Worker principal ───────────────────────────────────────────────────────
+// ── Worker principal ─────────────────────────────────────────────────────────────
+
 const worker = new Worker(
   "dispops",
   async (job) => {
@@ -212,7 +226,8 @@ worker.on("failed", (job, err) => {
   console.error(`❌ Job ${job?.id} falhou: ${err?.message}`);
 });
 
-// ── CRON: processa agendamentos ────────────────────────────────────────────
+// ── CRON: processa agendamentos ───────────────────────────────────────────────────
+
 async function runScheduledCampaigns() {
   try {
     const pending = await db.getPendingScheduled();
@@ -271,7 +286,8 @@ async function processSingleScheduled(sc) {
   }
 }
 
-// ── Inicia CRON ─────────────────────────────────────────────────────────────
+// ── Inicia CRON ────────────────────────────────────────────────────────────────
+
 setTimeout(runScheduledCampaigns, 5000);
 setInterval(runScheduledCampaigns, CRON_INTERVAL_MS);
 
