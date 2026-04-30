@@ -102,6 +102,14 @@ function parseLeadsCsv(buffer, chatIdColumn = "id") {
     .map(r => ({ ...r, id: String(r.id).trim() }));
 }
 
+// ── Velocidade automática por tipo de conteúdo ───────────────────────────────
+// Texto puro:    1.600/min (≈26,7/s) — abaixo do limite global do Telegram de 30 msg/s
+// Qualquer mídia: 900/min (=15/s)   — margem segura para uploads de arquivo
+function getAutoRps(fileType) {
+  const t = String(fileType || "text").toLowerCase();
+  return t === "text" ? (1600 / 60) : (900 / 60);
+}
+
 // ── Utilitário compartilhado: buscar leads do Google Sheets ─────────────────
 async function fetchSheetsLeads(sheetsUrl, tagFilter = "") {
   if (!GOOGLE_SHEETS_API_KEY) throw new Error("GOOGLE_SHEETS_API_KEY não configurada");
@@ -135,7 +143,8 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = "") {
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
 
-  const rps = Math.min(ratePerSecond || 10, 25);
+  // Cap em 27 rps = ceil(1600/60). Nunca ultrapassa o limite do Telegram (30/s).
+  const rps = Math.min(ratePerSecond || getAutoRps(fileType), 27);
   const delayBetween = Math.round(1000 / rps);
 
   const jobs = leads.map((lead, i) => {
@@ -214,7 +223,7 @@ app.delete("/api/bots/:id", requireAuth, async (req, res) => {
 // ── Disparo imediato ──────────────────────────────────────────────────────
 app.post("/api/campaigns", requireAuth, upload.single("csv"), async (req, res) => {
   try {
-    const { botId, message, caption, fileUrl, fileType, parseMode, ratePerMin } = req.body;
+    const { botId, message, caption, fileUrl, fileType, parseMode } = req.body;
     const buttons = parseButtons(req.body.buttons);
     if (!botId) return res.status(400).json({ ok: false, error: "botId obrigatório" });
     const bot = await db.getBot(botId);
@@ -226,7 +235,8 @@ app.post("/api/campaigns", requireAuth, upload.single("csv"), async (req, res) =
     if (!leads.length) return res.status(400).json({ ok: false, error: "Nenhum lead válido" });
 
     const campaignId = crypto.randomBytes(10).toString("hex");
-    const ratePerSec = Math.min((parseInt(ratePerMin) || 300) / 60, 25);
+    // Velocidade automática: texto → 1.600/min | mídia → 900/min
+    const ratePerSec = getAutoRps(fileType);
 
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
@@ -294,7 +304,7 @@ app.post("/api/scheduled", requireAuth, upload.single("csv"), async (req, res) =
   try {
     const {
       botId, label, type, message, caption, fileUrl, fileType,
-      parseMode, scheduledAt, ratePerMin, isRecurring, recurrenceType,
+      parseMode, scheduledAt, isRecurring, recurrenceType,
       recurrenceTime, recurrenceEndDate, leadsSource, tagFilter, sheetsUrl, sheetsTag,
     } = req.body;
     const buttons      = parseButtons(req.body.buttons);
@@ -311,7 +321,8 @@ app.post("/api/scheduled", requireAuth, upload.single("csv"), async (req, res) =
     if (activeCount >= SCHEDULE_LIMIT)
       return res.status(400).json({ ok: false, error: `Limite de ${SCHEDULE_LIMIT} agendamentos ativos atingido` });
 
-    const ratePerSec = Math.min((parseInt(ratePerMin) || 600) / 60, 25);
+    // Velocidade automática: texto → 1.600/min | mídia → 900/min
+    const ratePerSec = getAutoRps(fileType || type);
 
     let leadsJson = null, leadsCount = 0;
     if (req.file) {
@@ -382,7 +393,7 @@ app.get("/api/dashboard", requireAuth, async (req, res) => {
 // ── Interno: worker → api ────────────────────────────────────────────────
 app.post("/internal/schedule-dispatch", requireInternal, async (req, res) => {
   try {
-    const { scheduleId, campaignId, botToken, ratePerSecond,
+    const { scheduleId, campaignId, botToken,
       message, fileUrl, fileType, caption, buttons, parseMode, jitterMs } = req.body;
 
     const sc = await db.getScheduledById(scheduleId);
@@ -405,10 +416,13 @@ app.post("/internal/schedule-dispatch", requireInternal, async (req, res) => {
 
     await db.updateScheduledStatus(scheduleId, "running", { leads_count: leads.length });
 
+    // Usa a velocidade salva no agendamento (definida em getAutoRps no momento da criação)
+    const effectiveRps = sc.rate_per_sec || getAutoRps(sc.file_type);
+
     await enqueueCampaign({
       campaignId, leads,
-      botToken:      botToken      || sc.bot_token,
-      ratePerSecond: ratePerSecond || sc.rate_per_sec || 10,
+      botToken:      botToken   || sc.bot_token,
+      ratePerSecond: effectiveRps,
       message:       sc.message_override || message || sc.message || "",
       fileUrl:       fileUrl   || sc.file_url   || null,
       fileType:      fileType  || sc.file_type  || null,

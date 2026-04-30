@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap } from 'lucide-react'
 import { TestSender } from './Campaigns'
 
 function StatusBadge({ status }) {
@@ -63,7 +63,7 @@ export function Scheduled({ toast }) {
 
   const initForm = {
     botId: '', label: '', type: 'text', message: '', fileUrl: '',
-    scheduledAt: '', ratePerMin: '600',
+    scheduledAt: '',
     leadsSource: 'csv', sheetsUrl: '', sheetsTag: '',
     isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
     recurrenceDays: [], recurrenceEndDate: '', delayMinutes: '0',
@@ -99,8 +99,7 @@ export function Scheduled({ toast }) {
       const fd = new FormData()
       Object.entries(form).forEach(([k, v]) => {
         if (k === 'recurrenceDays') fd.append(k, JSON.stringify(v))
-        // FIX: converter scheduledAt (datetime-local sem timezone) para UTC ISO string
-        // O browser interpreta a string como horário local e toISOString() converte para UTC corretamente
+        // Converter scheduledAt (datetime-local sem timezone) para UTC ISO string
         else if (k === 'scheduledAt' && v) fd.append(k, new Date(v).toISOString())
         else if (typeof v === 'boolean') fd.append(k, String(v))
         else if (v !== '') fd.append(k, v)
@@ -329,8 +328,14 @@ export function Scheduled({ toast }) {
 
                 <div className="grid-2">
                   <div className="form-group">
-                    <label className="label">Velocidade (msg/min)</label>
-                    <input className="input" type="number" min="60" max="1400" value={form.ratePerMin} onChange={e => setF('ratePerMin', e.target.value)} />
+                    <label className="label">Velocidade</label>
+                    <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
+                      <Zap size={12} color="var(--accent)" />
+                      <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
+                        {form.type === 'text' ? '1.600' : '900'}/min
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
                   </div>
                   <div className="form-group">
                     <label className="label">Delay (minutos)</label>

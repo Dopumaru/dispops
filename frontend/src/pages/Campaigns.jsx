@@ -197,7 +197,7 @@ export function Campaigns({ toast }) {
   const [bots, setBots]       = useState([])
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
-  const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text', ratePerMin: '600' })
+  const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
   const [buttons, setButtons] = useState([])
   const [csvFile, setCsvFile] = useState(null)
   const [selectedFile, setSelectedFile] = useState(null)
@@ -347,9 +347,14 @@ export function Campaigns({ toast }) {
                   <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
                 </div>
                 <div>
-                  <label className="label">Msg/min</label>
-                  <input className="input" type="number" min="60" max="1400" value={form.ratePerMin} onChange={e => setF('ratePerMin', e.target.value)} />
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Máx: 1.400</div>
+                  <label className="label">Velocidade</label>
+                  <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
+                    <Zap size={12} color="var(--accent)" />
+                    <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
+                      {form.fileType === 'text' ? '1.600' : '900'}/min
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
                 </div>
               </div>
               <div style={{ marginTop: 14 }}>
