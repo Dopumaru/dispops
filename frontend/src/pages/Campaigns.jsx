@@ -144,6 +144,7 @@ function MsgPreview({ message, buttons }) {
 function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending]       = useState(false)
+  const [selectedFile, setSelectedFile] = useState(null)
   const fileRef = useRef()
 
   async function sendTest(file) {
@@ -197,6 +198,17 @@ function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, message, button
     finally { setSending(false) }
   }
 
+  useEffect(() => { setSelectedFile(null) }, [fileType])
+
+  const acceptMap = {
+    photo: 'image/*',
+    video: 'video/*',
+    audio: 'audio/*',
+    voice: 'audio/*',
+    document: '*/*',
+    video_note: 'video/*',
+  }
+
   return (
     <div className="card">
       <div className="card-title">Enviar teste</div>
@@ -208,37 +220,38 @@ function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, message, button
 
       {fileType !== 'text' && (
         <>
-          <input ref={fileRef} type="file" style={{ display:'none' }}
-            onChange={e => { if (e.target.files[0]) sendTest(e.target.files[0]) }} />
-          {fileUrl && (
+          <input ref={fileRef} type="file" accept={acceptMap[fileType] || '*/*'} style={{ display:'none' }}
+            onChange={e => { if (e.target.files[0]) setSelectedFile(e.target.files[0]) }} />
+
+          {selectedFile ? (
+            <div style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 12px', background:'var(--bg2)', borderRadius:8, marginBottom:8 }}>
+              <Upload size={13} color="var(--accent)" />
+              <span style={{ fontSize:12, flex:1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{selectedFile.name}</span>
+              <button type="button" onClick={() => setSelectedFile(null)} style={{ background:'none', border:'none', color:'var(--muted)', cursor:'pointer' }}><X size={12}/></button>
+            </div>
+          ) : fileUrl ? (
             <div style={{ display:'flex', alignItems:'center', gap:8, padding:'8px 12px', background:'var(--bg2)', borderRadius:8, marginBottom:8 }}>
               <span style={{ fontSize:11, color:'var(--green)', flex:1, fontFamily:'var(--mono)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>✓ file_id: {fileUrl.slice(0,30)}…</span>
               <button type="button" onClick={() => onFileUrl('')} style={{ background:'none', border:'none', color:'var(--muted)', cursor:'pointer' }}><X size={12}/></button>
             </div>
-          )}
+          ) : null}
+
           <button type="button" className="btn btn-ghost w-full" style={{ justifyContent:'center', marginBottom:8 }}
-            disabled={sending} onClick={() => fileRef.current.click()}>
-            <Upload size={13}/> {sending ? 'Enviando...' : fileUrl ? 'Testar com outro arquivo' : 'Selecionar arquivo e testar'}
+            onClick={() => fileRef.current.click()}>
+            <Upload size={13}/> {selectedFile ? 'Trocar arquivo' : 'Selecionar arquivo'}
           </button>
-          {fileUrl && (
-            <button type="button" className="btn btn-ghost w-full" style={{ justifyContent:'center', marginBottom:8 }}
-              disabled={sending} onClick={() => sendTest(null)}>
-              <Send size={13}/> {sending ? 'Enviando...' : 'Testar com file_id atual'}
-            </button>
-          )}
-          <div className="form-group" style={{ marginBottom:0 }}>
+
+          <div className="form-group">
             <label className="label">Ou cole um file_id manualmente</label>
             <input className="input" placeholder="AgACAgIAAxk..." value={fileUrl} onChange={e => onFileUrl(e.target.value)} />
           </div>
         </>
       )}
 
-      {fileType === 'text' && (
-        <button type="button" className="btn btn-ghost w-full" style={{ justifyContent:'center' }}
-          disabled={sending} onClick={() => sendTest(null)}>
-          <Send size={13}/> {sending ? 'Enviando...' : 'Enviar teste completo'}
-        </button>
-      )}
+      <button type="button" className="btn btn-primary w-full" style={{ justifyContent:'center' }}
+        disabled={sending} onClick={() => sendTest(selectedFile)}>
+        <Send size={13}/> {sending ? 'Enviando...' : 'Enviar teste completo'}
+      </button>
     </div>
   )
 }
