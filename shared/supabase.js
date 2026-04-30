@@ -214,6 +214,22 @@ async function updateScheduledStatus(id, status, extra = {}) {
   if (error) console.error("❌ updateScheduledStatus:", error.message);
 }
 
+/**
+ * Marca o agendamento vinculado a uma campanha como "done" (ou "canceled").
+ * Chamado pelo worker ao finalizar todos os jobs da campanha para que o
+ * registro saia do status "running" e apareça no histórico.
+ */
+async function finalizeScheduled(campaignId, campaignStatus) {
+  if (!enabled()) return;
+  const schedStatus = campaignStatus === "canceled" ? "canceled" : "done";
+  const { error } = await db()
+    .from("dops_scheduled")
+    .update({ status: schedStatus, updated_at: new Date().toISOString() })
+    .eq("campaign_id", campaignId)
+    .in("status", ["running", "fetching_leads"]);
+  if (error) console.error("❌ finalizeScheduled:", error.message);
+}
+
 async function updateScheduledOccurrence(id, { delayMinutes, messageOverride } = {}) {
   if (!enabled()) return;
   const updates = { updated_at: new Date().toISOString() };
@@ -406,7 +422,7 @@ module.exports = {
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
-  updateScheduledStatus, updateScheduledOccurrence,
+  updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   cancelScheduled, cancelScheduledSeries,
   countActiveSchedules, rescheduleIfRecurring,
   // leads
