@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Bold, Italic, Underline, Strikethrough, Code } from 'lucide-react'
 
 // ── Editor WYSIWYG ────────────────────────────────────────────────────────────
-function MsgEditor({ value, onChange, placeholder }) {
+const MsgEditor = React.memo(function MsgEditor({ onChange, placeholder }) {
   const editorRef = useRef()
   const isComposing = useRef(false)
 
@@ -49,10 +49,6 @@ function MsgEditor({ value, onChange, placeholder }) {
       .trim()
     onChange(html)
   }
-
-  useEffect(() => {
-    if (value === '' && editorRef.current) editorRef.current.innerHTML = ''
-  }, [value])
 
   const btns = [
     { tag: 'b',    icon: <Bold size={12} />,          title: 'Negrito <b>' },
@@ -145,11 +141,14 @@ function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, message, button
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending]       = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
+  const sendingRef = useRef(false)
   const fileRef = useRef()
 
   async function sendTest(file) {
     if (!botId)      { toast('Selecione um bot primeiro', 'err'); return }
     if (!telegramId) { toast('Informe seu Telegram ID', 'err'); return }
+    if (sendingRef.current) return
+    sendingRef.current = true
     setSending(true)
     try {
       const bot = bots.find(b => b.id === botId)
@@ -195,7 +194,7 @@ function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, message, button
         else toast('Teste enviado!', 'ok')
       }
     } catch (e) { toast(e.message, 'err') }
-    finally { setSending(false) }
+    finally { sendingRef.current = false; setSending(false) }
   }
 
   useEffect(() => { setSelectedFile(null) }, [fileType])
@@ -364,7 +363,7 @@ export function Campaigns({ toast }) {
 
               <div className="form-group">
                 <label className="label">{form.fileType==='text' ? 'Mensagem' : 'Legenda'}</label>
-                <MsgEditor value={form.message} onChange={v => setF('message',v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" />
+                <MsgEditor onChange={v => setF('message',v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" />
               </div>
 
               <div className="divider" />
