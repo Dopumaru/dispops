@@ -99,6 +99,9 @@ export function Scheduled({ toast }) {
       const fd = new FormData()
       Object.entries(form).forEach(([k, v]) => {
         if (k === 'recurrenceDays') fd.append(k, JSON.stringify(v))
+        // FIX: converter scheduledAt (datetime-local sem timezone) para UTC ISO string
+        // O browser interpreta a string como horário local e toISOString() converte para UTC corretamente
+        else if (k === 'scheduledAt' && v) fd.append(k, new Date(v).toISOString())
         else if (typeof v === 'boolean') fd.append(k, String(v))
         else if (v !== '') fd.append(k, v)
       })
