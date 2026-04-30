@@ -44,13 +44,6 @@ export default function App() {
 
   if (!auth) return <Login onLogin={() => setAuth(true)} />
 
-  const PageComp = {
-    dashboard: () => <Dashboard />,
-    campaigns: () => <Campaigns toast={toast} />,
-    scheduled: () => <Scheduled toast={toast} />,
-    bots:      () => <Bots toast={toast} />,
-  }[page] || (() => null)
-
   return (
     <div className="layout">
       {/* Topbar */}
@@ -91,7 +84,10 @@ export default function App() {
 
       {/* Content */}
       <main className="main">
-        <PageComp />
+        {page === 'dashboard' && <Dashboard />}
+        {page === 'campaigns' && <Campaigns toast={toast} />}
+        {page === 'scheduled' && <Scheduled toast={toast} />}
+        {page === 'bots'      && <Bots toast={toast} />}
       </main>
 
       <ToastList toasts={toasts} />
