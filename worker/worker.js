@@ -13,6 +13,9 @@ const DEFAULT_TOKEN      = process.env.TELEGRAM_BOT_TOKEN || ''
 const CRON_INTERVAL_MS   = parseInt(process.env.CRON_INTERVAL_MS   || '15000')
 const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api:3000'
 
+// Delay de recheck quando a campanha está pausada (ms)
+const PAUSE_RECHECK_MS = parseInt(process.env.PAUSE_RECHECK_MS || '5000')
+
 log.boot('WORKER', `${WORKER_NAME} iniciando`, {
   concurrency: WORKER_CONCURRENCY,
   cron:        CRON_INTERVAL_MS / 1000 + 's',
@@ -133,11 +136,20 @@ async function buildReplyMarkup(bot, tokenKey, buttons) {
   return { inline_keyboard: row.map(btn => [btn]) }
 }
 
-// ── Cancelamento ──────────────────────────────────────────────────────────────
+// ── Cancelamento e Pausa ──────────────────────────────────────────────────────
 
 async function isCampaignCanceled(campaignId) {
   if (!campaignId) return false
   return (await redis.exists(`dispops:campaign:${campaignId}:canceled`)) === 1
+}
+
+/**
+ * Verifica se a campanha está pausada.
+ * Retorna true se a flag 'paused' existir no Redis.
+ */
+async function isCampaignPaused(campaignId) {
+  if (!campaignId) return false
+  return (await redis.exists(`dispops:campaign:${campaignId}:paused`)) === 1
 }
 
 // ── Contadores ────────────────────────────────────────────────────────────────
@@ -349,6 +361,12 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   const already = await redis.set(doneKey, '1', 'NX', 'EX', 120)
   if (already !== 'OK') return
 
+  // Se a campanha está pausada não finalizamos — ainda há trabalho pendente
+  if (await isCampaignPaused(campaignId)) {
+    await redis.del(doneKey)
+    return
+  }
+
   const remaining = await redis.llen(`dispops:campaign:${campaignId}:queue`)
   if (remaining > 0) {
     await redis.del(doneKey)
@@ -409,6 +427,20 @@ const worker = new Worker(
     if (await isCampaignCanceled(campaignId)) {
       await incCampaign(campaignId, 'canceled')
       return { ok: true, canceled: true }
+    }
+
+    // ── Pausa: reagenda o job para daqui a PAUSE_RECHECK_MS ─────────────────
+    // O job não é descartado nem contado — simplesmente volta para a fila
+    // atrasado. Assim, ao retomar, todos os jobs pendentes são processados
+    // normalmente sem precisar reenfileirar nada.
+    if (await isCampaignPaused(campaignId)) {
+      log.info('WORKER', 'Campanha pausada — reagendando job', {
+        job:      job.id,
+        campaign: campaignId.slice(0, 8) + '…',
+        recheck:  Math.round(PAUSE_RECHECK_MS / 1000) + 's',
+      })
+      await job.moveToDelayed(Date.now() + PAUSE_RECHECK_MS, job.token)
+      return { ok: false, paused: true }
     }
 
     if (await isThrottled(tokenKey)) {
