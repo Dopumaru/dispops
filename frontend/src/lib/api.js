@@ -28,6 +28,8 @@ export const api = {
   getCampaigns:    ()     => req('GET', '/api/campaigns'),
   getCampaignStatus: (id) => req('GET', `/api/campaigns/${id}/status`),
   cancelCampaign:  (id)   => req('POST', `/api/campaigns/${id}/cancel`),
+  pauseCampaign:   (id)   => req('POST', `/api/campaigns/${id}/pause`),
+  resumeCampaign:  (id)   => req('POST', `/api/campaigns/${id}/resume`),
   createCampaign:  (form) => req('POST', '/api/campaigns', form, true),
 
   // Agendamentos
