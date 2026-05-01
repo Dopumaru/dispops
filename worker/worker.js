@@ -16,21 +16,6 @@ console.log(`🚀 ${WORKER_NAME} iniciando | concurrency=${WORKER_CONCURRENCY}`)
 
 // ────────────────────────────────────────────────────────────────────────────────
 // RATE LIMITER ADAPTATIVO (AIMD — Additive Increase / Multiplicative Decrease)
-//
-// Mesmo algoritmo do TCP para descobrir o throughput máximo sem congestionamento.
-//
-// Estado por bot-token (chaves no Redis, compartilhadas entre workers):
-//   dispops:rl:{token}:rate      → taxa atual em msgs/s  (float, default=10)
-//   dispops:rl:{token}:ok_streak → envios bem-sucedidos consecutivos
-//   dispops:rl:{token}:throttle  → existe = token em cooldown (TTL = retry_after)
-//   dispops:rl:{token}:delay_ms  → delay mínimo atual entre jobs (ms)
-//
-// Regras AIMD:
-//   Sucesso: a cada AIMD_INCREASE_EVERY sucessos, rate += AIMD_STEP (max AIMD_MAX)
-//   429:     rate = max(rate * AIMD_FACTOR, AIMD_MIN)  +  throttle por retry_after
-//
-// O "delay entre jobs" é calculado como 1000/rate ms e fica em Redis para que
-// TODOS os workers do mesmo token respeitem a mesma cadencia via sleepIfNeeded().
 // ────────────────────────────────────────────────────────────────────────────────
 
 const AIMD_MIN            = 1;
@@ -167,28 +152,34 @@ function resolveParseMode(payload, text, caption) {
   if (payload.parseMode) return payload.parseMode;
   const content = text || caption || "";
   if (/<[bius]>|<\/[bius]>|<code>|<a\s/i.test(content)) return "HTML";
-  if (/\*\*|__|\[.+\]\(/.test(content)) return "Markdown";
+  if (/\*\*|__|  \[.+\]\(/.test(content)) return "Markdown";
   return undefined;
 }
 
-// ── Erros fatais do Telegram ─────────────────────────────────────────────────────
-
-const FATAL_REGEX = /
-  blocked\s+by\s+the\s+user          |
-  user\s+is\s+deactivated             |
-  bot\s+was\s+kicked                  |
-  not\s+a\s+member                    |
-  can't\s+send\s+messages\s+to\s+bots |
-  have\s+no\s+rights                  |
-  chat\s+not\s+found                  |
-  PEER_ID_INVALID                     |
-  kicked\s+from                       |
-  group\s+chat\s+was\s+upgraded       |
-  wrong\s+file\s+identifier           |
-  wrong\s+type\s+of\s+the\s+web\s+page|
-  failed\s+to\s+get\s+HTTP\s+URL      |
-  URL\s+host\s+is\s+inaccessible
-/xi;
+// ── Erros fatais do Telegram ─────────────────────────────────────────────────
+//
+// IMPORTANTE: JavaScript NÃO suporta a flag "x" (verbose/extended) nem regex
+// literais multilinha. Por isso usamos new RegExp() com array de strings.
+//
+const FATAL_REGEX = new RegExp(
+  [
+    "blocked\\s+by\\s+the\\s+user",
+    "user\\s+is\\s+deactivated",
+    "bot\\s+was\\s+kicked",
+    "can't\\s+send\\s+messages\\s+to\\s+bots",
+    "not\\s+a\\s+member",
+    "have\\s+no\\s+rights",
+    "chat\\s+not\\s+found",
+    "PEER_ID_INVALID",
+    "kicked\\s+from",
+    "group\\s+chat\\s+was\\s+upgraded",
+    "wrong\\s+file\\s+identifier",
+    "wrong\\s+type\\s+of\\s+the\\s+web\\s+page",
+    "failed\\s+to\\s+get\\s+HTTP\\s+URL",
+    "URL\\s+host\\s+is\\s+inaccessible",
+  ].join("|"),
+  "i"
+);
 
 function isFatalTelegramError(err) {
   const msg  = err?.message || "";
@@ -196,13 +187,7 @@ function isFatalTelegramError(err) {
   return FATAL_REGEX.test(msg) || FATAL_REGEX.test(desc);
 }
 
-// ── Tipos de mídia suportados ───────────────────────────────────────────────────────
-//
-// Matriz de capacidades por tipo:
-//   caption  → suporta legenda
-//   markup   → suporta inline_keyboard (reply_markup)
-//   fileReq  → requer fileUrl não-vazio
-//
+// ── Tipos de mídia suportados ───────────────────────────────────────────────
 const MEDIA_CAPS = {
   text:       { caption: false, markup: true,  fileReq: false },
   photo:      { caption: true,  markup: true,  fileReq: true  },
@@ -210,12 +195,11 @@ const MEDIA_CAPS = {
   audio:      { caption: true,  markup: true,  fileReq: true  },
   voice:      { caption: true,  markup: true,  fileReq: true  },
   document:   { caption: true,  markup: true,  fileReq: true  },
-  animation:  { caption: true,  markup: true,  fileReq: true  }, // GIF
-  // video_note (círculo): NÃO aceita caption nem reply_markup — API retorna 400
+  animation:  { caption: true,  markup: true,  fileReq: true  },
   video_note: { caption: false, markup: false, fileReq: true  },
 };
 
-// ── Envio Telegram ──────────────────────────────────────────────────────────────
+// ── Envio Telegram ──────────────────────────────────────────────────────────
 
 async function sendTelegram(bot, tokenKey, payload) {
   if (await isCampaignCanceled(payload.campaignId)) return { ok: true, canceled: true };
@@ -229,10 +213,8 @@ async function sendTelegram(bot, tokenKey, payload) {
 
   if (!chatId) throw new Error("chatId ausente");
 
-  // Capacidades do tipo atual (cai em "text" se desconhecido)
   const caps = MEDIA_CAPS[fileType] || MEDIA_CAPS.text;
 
-  // fileUrl vazio em tipo que exige arquivo → erro fatal imediato (sem retry)
   if (caps.fileReq && !fileUrl) {
     throw Object.assign(
       new Error(`fileUrl ausente para fileType="${fileType}"`),
@@ -240,7 +222,6 @@ async function sendTelegram(bot, tokenKey, payload) {
     );
   }
 
-  // Monta opts respeitando as capacidades do tipo
   const reply_markup = caps.markup
     ? await buildReplyMarkup(bot, tokenKey, payload.buttons)
     : null;
@@ -249,7 +230,6 @@ async function sendTelegram(bot, tokenKey, payload) {
   if (parseMode)    baseOpts.parse_mode   = parseMode;
   if (reply_markup) baseOpts.reply_markup = reply_markup;
 
-  // Opts para mídia com caption
   const captionText = caption || text || "";
   const mediaOpts   = caps.caption
     ? { caption: captionText, ...baseOpts }
@@ -275,16 +255,12 @@ async function sendTelegram(bot, tokenKey, payload) {
       await bot.sendDocument(chatId, fileUrl, mediaOpts);
       break;
     case "animation":
-      // sendAnimation não existe no node-telegram-bot-api — usa sendDocument
-      // com force_document=false para que o Telegram renderize como GIF animado
       await bot.sendDocument(chatId, fileUrl, { ...mediaOpts, disable_content_type_detection: false });
       break;
     case "video_note":
-      // video_note: sem caption, sem reply_markup (400 se enviado)
       await bot.sendVideoNote(chatId, fileUrl);
       break;
     default:
-      // Tipo desconhecido → tenta como mensagem de texto com fallback
       console.warn(`⚠️  Tipo de mídia desconhecido: "${fileType}" — enviando como texto`);
       await bot.sendMessage(chatId, text || "", baseOpts);
   }
@@ -292,7 +268,7 @@ async function sendTelegram(bot, tokenKey, payload) {
   return { ok: true };
 }
 
-// ── Log fim de campanha ────────────────────────────────────────────────────────────
+// ── Log fim de campanha ──────────────────────────────────────────────────────
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return;
@@ -325,7 +301,7 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   console.log(`✅ Campanha ${campaignId.slice(0,8)}… finalizada | sent=${sent} failed=${failed} status=${status}`);
 }
 
-// ── Worker principal ────────────────────────────────────────────────────────────────
+// ── Worker principal ─────────────────────────────────────────────────────────
 
 const worker = new Worker(
   "dispops",
@@ -380,7 +356,7 @@ const worker = new Worker(
         return { ok: false, throttled: true };
       }
 
-      // ── 2) Erro fatal: _forceFatal (ex: fileUrl vazio) ou erro do Telegram ──
+      // ── 2) Erro fatal ────────────────────────────────────────────────
       if (err._forceFatal || isFatalTelegramError(err)) {
         console.info(`🚫 Fatal | job=${job.id} chatId=${data.chatId} | ${msg.slice(0, 120)}`);
         await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId));
@@ -388,7 +364,7 @@ const worker = new Worker(
         return { ok: false, fatal: true, error: msg };
       }
 
-      // ── 3) Outros erros: backoff exponencial via BullMQ ──────────────────
+      // ── 3) Outros erros: backoff exponencial via BullMQ ──────────────
       throw err;
 
     } finally {
@@ -399,7 +375,7 @@ const worker = new Worker(
     connection:  makeRedis(),
     concurrency: WORKER_CONCURRENCY,
     settings: {
-      backoffStrategy: (attemptsMade, type, err) => {
+      backoffStrategy: (attemptsMade, _type, err) => {
         if (err?.retryAfter) return err.retryAfter;
         return Math.min(1000 * Math.pow(2, attemptsMade), 30_000);
       },
@@ -411,7 +387,7 @@ worker.on("failed", (job, err) => {
   console.error(`❌ Job ${job?.id} falhou definitivamente: ${err?.message}`);
 });
 
-// ── CRON: processa agendamentos ─────────────────────────────────────────────────────
+// ── CRON: processa agendamentos ──────────────────────────────────────────────
 
 async function runScheduledCampaigns() {
   try {
@@ -467,7 +443,7 @@ async function processSingleScheduled(sc) {
   }
 }
 
-// ── Inicia CRON ───────────────────────────────────────────────────────────────────
+// ── Inicia CRON ───────────────────────────────────────────────────────────────
 
 setTimeout(runScheduledCampaigns, 5000);
 setInterval(runScheduledCampaigns, CRON_INTERVAL_MS);
