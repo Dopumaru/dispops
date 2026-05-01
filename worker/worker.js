@@ -13,8 +13,8 @@ const DEFAULT_TOKEN      = process.env.TELEGRAM_BOT_TOKEN || ''
 const CRON_INTERVAL_MS   = parseInt(process.env.CRON_INTERVAL_MS   || '15000')
 const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api:3000'
 
-// Delay de recheck quando a campanha está pausada (ms)
-const PAUSE_RECHECK_MS = parseInt(process.env.PAUSE_RECHECK_MS || '5000')
+// Intervalo de polling enquanto a campanha está pausada (ms)
+const PAUSE_POLL_MS = parseInt(process.env.PAUSE_RECHECK_MS || '3000')
 
 log.boot('WORKER', `${WORKER_NAME} iniciando`, {
   concurrency: WORKER_CONCURRENCY,
@@ -143,13 +143,39 @@ async function isCampaignCanceled(campaignId) {
   return (await redis.exists(`dispops:campaign:${campaignId}:canceled`)) === 1
 }
 
-/**
- * Verifica se a campanha está pausada.
- * Retorna true se a flag 'paused' existir no Redis.
- */
 async function isCampaignPaused(campaignId) {
   if (!campaignId) return false
   return (await redis.exists(`dispops:campaign:${campaignId}:paused`)) === 1
+}
+
+/**
+ * Bloqueia a execução do job fazendo polling no Redis enquanto a campanha
+ * estiver pausada. Ao retomar, o job continua normalmente sem ser reagendado.
+ * Isso evita completamente o erro "Missing lock" do BullMQ que ocorre quando
+ * se usa moveToDelayed() dentro do processor.
+ */
+async function waitWhilePaused(campaignId) {
+  if (!await isCampaignPaused(campaignId)) return
+
+  log.info('WORKER', 'Campanha pausada — aguardando retomada', {
+    campaign: campaignId.slice(0, 8) + '…',
+    poll:     PAUSE_POLL_MS / 1000 + 's',
+  })
+
+  while (true) {
+    await new Promise(r => setTimeout(r, PAUSE_POLL_MS))
+
+    // Se foi cancelada enquanto pausada, sai do loop
+    if (await isCampaignCanceled(campaignId)) return
+
+    // Saiu da pausa: continua processando
+    if (!await isCampaignPaused(campaignId)) {
+      log.info('WORKER', 'Campanha retomada — continuando envio', {
+        campaign: campaignId.slice(0, 8) + '…',
+      })
+      return
+    }
+  }
 }
 
 // ── Contadores ────────────────────────────────────────────────────────────────
@@ -179,10 +205,7 @@ function resolveParseMode(payload, text, caption) {
 }
 
 // ── Erros fatais do Telegram ──────────────────────────────────────────────────
-//
-// JS não suporta flag 'x' (verbose) nem regex literais multilinha.
-// Usamos new RegExp() com array de strings para manter legibilidade.
-//
+
 const FATAL_REGEX = new RegExp(
   [
     'blocked\\s+by\\s+the\\s+user',
@@ -292,11 +315,7 @@ async function sendTelegram(bot, tokenKey, payload) {
 }
 
 // ── Progresso de campanha (milestones) ───────────────────────────────────────
-//
-// Loga o progresso nos marcos: 10%, 25%, 50%, 75%, 90%.
-// Usa Redis NX para garantir que cada marco seja logado apenas uma vez,
-// mesmo com múltiplos workers processando jobs em paralelo.
-//
+
 async function logCampaignProgress(campaignId) {
   if (!campaignId) return
   try {
@@ -361,7 +380,6 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   const already = await redis.set(doneKey, '1', 'NX', 'EX', 120)
   if (already !== 'OK') return
 
-  // Se a campanha está pausada não finalizamos — ainda há trabalho pendente
   if (await isCampaignPaused(campaignId)) {
     await redis.del(doneKey)
     return
@@ -429,18 +447,15 @@ const worker = new Worker(
       return { ok: true, canceled: true }
     }
 
-    // ── Pausa: reagenda o job para daqui a PAUSE_RECHECK_MS ─────────────────
-    // O job não é descartado nem contado — simplesmente volta para a fila
-    // atrasado. Assim, ao retomar, todos os jobs pendentes são processados
-    // normalmente sem precisar reenfileirar nada.
-    if (await isCampaignPaused(campaignId)) {
-      log.info('WORKER', 'Campanha pausada — reagendando job', {
-        job:      job.id,
-        campaign: campaignId.slice(0, 8) + '…',
-        recheck:  Math.round(PAUSE_RECHECK_MS / 1000) + 's',
-      })
-      await job.moveToDelayed(Date.now() + PAUSE_RECHECK_MS, job.token)
-      return { ok: false, paused: true }
+    // ── Pausa: bloqueia o job com sleep-loop até retomar ────────────────────
+    // Não usa moveToDelayed() pois isso causa "Missing lock" no BullMQ.
+    // O job fica segurando o lock e fazendo polling leve no Redis.
+    await waitWhilePaused(campaignId)
+
+    // Após sair da pausa, re-checa cancelamento
+    if (await isCampaignCanceled(campaignId)) {
+      await incCampaign(campaignId, 'canceled')
+      return { ok: true, canceled: true }
     }
 
     if (await isThrottled(tokenKey)) {
@@ -457,7 +472,6 @@ const worker = new Worker(
 
     await waitForSlot(tokenKey)
 
-    // Loga início da campanha apenas no primeiro job processado
     await logCampaignStart(campaignId)
 
     const bot = getBot(data.botToken)
