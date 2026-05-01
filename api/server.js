@@ -355,11 +355,81 @@ app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
     await redis.set(`dispops:campaign:${id}:canceled`, '1', 'EX', 7200)
+    // Remove flag de pausa caso estivesse pausada
+    await redis.del(`dispops:campaign:${id}:paused`)
     await db.finalizeCampaign(id, { sent: 0, failed: 0, canceled: 0, status: 'canceled', durationSec: 0 })
     log.warn('API', 'Campanha cancelada manualmente', { id: id.slice(0, 8) + '…' })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'POST /api/campaigns/:id/cancel', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Pausa / Retomada de campanha ──────────────────────────────────────────────
+
+/**
+ * POST /api/campaigns/:id/pause
+ * Pausa uma campanha em andamento. Os jobs já enfileirados permanecem na fila
+ * porém o worker os reagenda ao detectar a flag, evitando novos envios até o
+ * resume. O status no banco muda para 'paused'.
+ */
+app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
+  try {
+    const id = req.params.id
+    const c  = await db.getCampaign(id)
+    if (!c)                   return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+    if (c.status !== 'running') return res.status(400).json({ ok: false, error: `Campanha não está em andamento (status: ${c.status})` })
+
+    // TTL de 24 h — suficiente para qualquer pausa humana razoável.
+    // Se não retomar dentro desse prazo os jobs já terão expirado naturalmente.
+    await redis.set(`dispops:campaign:${id}:paused`, '1', 'EX', 86400)
+    await db.pauseCampaign(id)
+
+    log.warn('API', 'Campanha pausada', { id: id.slice(0, 8) + '…' })
+    return res.json({ ok: true, status: 'paused' })
+  } catch (e) {
+    log.error('API', 'POST /api/campaigns/:id/pause', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+/**
+ * POST /api/campaigns/:id/resume
+ * Remove a flag de pausa, volta o status para 'running' e devolve a estimativa
+ * de conclusão atualizada com base nos jobs ainda pendentes na fila.
+ */
+app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
+  try {
+    const id = req.params.id
+    const c  = await db.getCampaign(id)
+    if (!c)                   return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+    if (c.status !== 'paused') return res.status(400).json({ ok: false, error: `Campanha não está pausada (status: ${c.status})` })
+
+    await redis.del(`dispops:campaign:${id}:paused`)
+    await db.resumeCampaign(id)
+
+    // Recalcula ETA com base no que ainda falta processar
+    const raw      = await redis.hgetall(`dispops:campaign:${id}:counters`)
+    const sent     = parseInt(raw?.sent     || c.sent     || 0)
+    const failed   = parseInt(raw?.failed   || c.failed   || 0)
+    const canceled = parseInt(raw?.canceled || c.canceled || 0)
+    const done     = sent + failed + canceled
+    const total    = c.leads_count || 0
+    const eta      = await calcEta(c.bot_token || '', total, done, c.rate_per_sec)
+
+    log.ok('API', 'Campanha retomada', { id: id.slice(0, 8) + '…' })
+    return res.json({
+      ok: true, status: 'running',
+      eta: {
+        estimatedSeconds:  eta.estimatedSeconds,
+        estimatedFinishAt: eta.estimatedFinishAt,
+        currentRate:       parseFloat(eta.currentRate.toFixed(2)),
+        formatted:         formatEta(eta.estimatedSeconds),
+      },
+    })
+  } catch (e) {
+    log.error('API', 'POST /api/campaigns/:id/resume', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })

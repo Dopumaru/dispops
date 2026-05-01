@@ -111,18 +111,49 @@ async function finalizeCampaign(id, { sent, failed, canceled, status, durationSe
   if (error) console.error("❌ finalizeCampaign:", error.message);
 }
 
+/**
+ * Pausa uma campanha em andamento: muda status para 'paused'.
+ * Os jobs na fila BullMQ são preservados — o worker os reagenda
+ * ao detectar a flag Redis enquanto a campanha está pausada.
+ */
+async function pauseCampaign(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_campaigns").update({
+    status:     "paused",
+    updated_at: new Date().toISOString(),
+  }).eq("id", id);
+  if (error) console.error("❌ pauseCampaign:", error.message);
+}
+
+/**
+ * Retoma uma campanha pausada: volta status para 'running'.
+ */
+async function resumeCampaign(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_campaigns").update({
+    status:     "running",
+    updated_at: new Date().toISOString(),
+  }).eq("id", id);
+  if (error) console.error("❌ resumeCampaign:", error.message);
+}
+
 async function getCampaign(id) {
   if (!enabled()) return null;
   const { data } = await db().from("dops_campaigns").select("*").eq("id", id).maybeSingle();
   return data;
 }
 
+/**
+ * Retorna campanhas em andamento ou pausadas.
+ * Status 'paused' é incluído para que o frontend mostre corretamente
+ * campanhas que foram suspensas pelo usuário.
+ */
 async function getActiveCampaigns() {
   if (!enabled()) return [];
   const { data } = await db()
     .from("dops_campaigns")
     .select("*")
-    .eq("status", "running")
+    .in("status", ["running", "paused"])
     .order("created_at", { ascending: false });
   return data || [];
 }
@@ -453,6 +484,7 @@ module.exports = {
   listBots, getBot, getBotByToken, createBot, deleteBot,
   // campanhas
   createCampaign, updateCampaignCounters, finalizeCampaign,
+  pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
