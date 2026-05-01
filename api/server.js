@@ -103,11 +103,48 @@ function parseLeadsCsv(buffer, chatIdColumn = "id") {
 }
 
 // ── Velocidade automática por tipo de conteúdo ───────────────────────────────
-// Texto puro:    1.600/min (≈26,7/s) — abaixo do limite global do Telegram de 30 msg/s
-// Qualquer mídia: 900/min (=15/s)   — margem segura para uploads de arquivo
 function getAutoRps(fileType) {
   const t = String(fileType || "text").toLowerCase();
   return t === "text" ? (1600 / 60) : (900 / 60);
+}
+
+// ── ETA: estimativa de tempo ─────────────────────────────────────────────────
+//
+// Calcula quanto tempo falta para concluir a campanha.
+// Usa o rate AIMD atual do Redis (ajustado dinamicamente pelo worker);
+// se não houver, cai no rate inicial salvo na campanha.
+//
+// Retorna:
+//   estimatedSeconds  → segundos restantes
+//   estimatedFinishAt → timestamp Unix (ms) do término previsto
+//   currentRate       → taxa atual em msgs/s usada no cálculo
+//
+async function calcEta(tokenKey, total, done, initialRps) {
+  const remaining = Math.max(0, total - done);
+  if (remaining === 0) return { estimatedSeconds: 0, estimatedFinishAt: null, currentRate: 0 };
+
+  // Tenta ler o rate AIMD atual do Redis (atualizado pelo worker em tempo real)
+  const aimdRaw = await redis.get(`dispops:rl:${tokenKey}:rate`).catch(() => null);
+  const currentRate = aimdRaw ? parseFloat(aimdRaw) : (initialRps || 10);
+
+  const estimatedSeconds  = Math.ceil(remaining / currentRate);
+  const estimatedFinishAt = Date.now() + estimatedSeconds * 1000;
+
+  return { estimatedSeconds, estimatedFinishAt, currentRate };
+}
+
+// Formata segundos em string legível (ex: "2m 30s", "1h 5m")
+function formatEta(seconds) {
+  if (!seconds || seconds <= 0) return "concluído";
+  if (seconds < 60)  return `${seconds}s`;
+  if (seconds < 3600) {
+    const m = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
 // ── Utilitário compartilhado: buscar leads do Google Sheets ─────────────────
@@ -143,7 +180,6 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = "") {
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
 
-  // Cap em 27 rps = ceil(1600/60). Nunca ultrapassa o limite do Telegram (30/s).
   const rps = Math.min(ratePerSecond || getAutoRps(fileType), 27);
   const delayBetween = Math.round(1000 / rps);
 
@@ -164,7 +200,19 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   });
 
   await queue.addBulk(jobs);
-  return { queued: jobs.length };
+
+  // Estimativa inicial baseada no rate configurado
+  const estimatedSeconds  = Math.ceil(leads.length / rps);
+  const estimatedFinishAt = Date.now() + jitterMs + estimatedSeconds * 1000;
+
+  // Persiste metadados de ETA no Redis para o endpoint de status usar
+  await redis.set(
+    `dispops:campaign:${campaignId}:eta_meta`,
+    JSON.stringify({ total: leads.length, rps, startedAt: Date.now(), tokenKey: botToken || "" }),
+    "EX", 86400
+  );
+
+  return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps };
 }
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
@@ -234,9 +282,8 @@ app.post("/api/campaigns", requireAuth, upload.single("csv"), async (req, res) =
     else if (req.body.leads) leads = JSON.parse(req.body.leads);
     if (!leads.length) return res.status(400).json({ ok: false, error: "Nenhum lead válido" });
 
-    const campaignId = crypto.randomBytes(10).toString("hex");
-    // Velocidade automática: texto → 1.600/min | mídia → 900/min
-    const ratePerSec = getAutoRps(fileType);
+    const campaignId  = crypto.randomBytes(10).toString("hex");
+    const ratePerSec  = getAutoRps(fileType);
 
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
@@ -245,11 +292,24 @@ app.post("/api/campaigns", requireAuth, upload.single("csv"), async (req, res) =
       parseMode: parseMode || null, leadsSource: "csv", leadsCount: leads.length, ratePerSec,
     });
 
-    await enqueueCampaign({ campaignId, leads, botToken: bot.token, ratePerSecond: ratePerSec,
-      message: message || "", fileUrl: fileUrl || null, fileType: fileType || null,
-      caption: caption || null, buttons, parseMode: parseMode || null });
+    const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
+      await enqueueCampaign({
+        campaignId, leads, botToken: bot.token, ratePerSecond: ratePerSec,
+        message: message || "", fileUrl: fileUrl || null, fileType: fileType || null,
+        caption: caption || null, buttons, parseMode: parseMode || null,
+      });
 
-    return res.json({ ok: true, campaignId, total: leads.length });
+    return res.json({
+      ok: true,
+      campaignId,
+      total: leads.length,
+      eta: {
+        estimatedSeconds,
+        estimatedFinishAt,
+        currentRate,
+        formatted: formatEta(estimatedSeconds),
+      },
+    });
   } catch (e) {
     console.error("❌ POST /api/campaigns:", e.message);
     return res.status(500).json({ ok: false, error: e.message });
@@ -264,16 +324,41 @@ app.get("/api/campaigns", requireAuth, async (req, res) => {
   } catch (e) { return res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// ── Status da campanha com ETA dinâmico ───────────────────────────────────────
+// O ETA é recalculado a cada requisição usando o rate AIMD atual do Redis,
+// que é atualizado pelo worker em tempo real conforme a campanha progride.
 app.get("/api/campaigns/:id/status", requireAuth, async (req, res) => {
   try {
     const c = await db.getCampaign(req.params.id);
     if (!c) return res.status(404).json({ ok: false, error: "Não encontrado" });
-    const raw = await redis.hgetall(`dispops:campaign:${req.params.id}:counters`);
+
+    const raw  = await redis.hgetall(`dispops:campaign:${req.params.id}:counters`);
+    const sent     = parseInt(raw?.sent     || c.sent     || 0);
+    const failed   = parseInt(raw?.failed   || c.failed   || 0);
+    const canceled = parseInt(raw?.canceled || c.canceled || 0);
+    const done     = sent + failed + canceled;
+    const total    = c.leads_count || 0;
+
+    // Lê o token do bot para buscar o rate AIMD atual no Redis
+    const tokenKey = c.bot_token || "";
+    const eta = c.status === "running"
+      ? await calcEta(tokenKey, total, done, c.rate_per_sec)
+      : { estimatedSeconds: 0, estimatedFinishAt: null, currentRate: c.rate_per_sec || 0 };
+
     return res.json({
-      ok: true, status: c.status, total: c.leads_count,
-      sent: parseInt(raw?.sent || c.sent || 0),
-      failed: parseInt(raw?.failed || c.failed || 0),
-      canceled: parseInt(raw?.canceled || c.canceled || 0),
+      ok: true,
+      status:   c.status,
+      total,
+      sent,
+      failed,
+      canceled,
+      progress: total > 0 ? Math.round((done / total) * 100) : 0,
+      eta: {
+        estimatedSeconds:  eta.estimatedSeconds,
+        estimatedFinishAt: eta.estimatedFinishAt,
+        currentRate:       parseFloat(eta.currentRate.toFixed(2)),
+        formatted:         formatEta(eta.estimatedSeconds),
+      },
     });
   } catch (e) { return res.status(500).json({ ok: false, error: e.message }); }
 });
@@ -300,6 +385,41 @@ app.get("/api/scheduled/history", requireAuth, async (req, res) => {
   } catch (e) { return res.status(500).json({ ok: false, error: e.message }); }
 });
 
+// ── Estimativa de agendamento antes de criar ──────────────────────────────────
+// GET /api/scheduled/estimate?leads=5000&fileType=text
+// Retorna uma estimativa de duração antes mesmo de criar o agendamento,
+// útil para mostrar no frontend enquanto o usuário preenche o formulário.
+app.get("/api/scheduled/estimate", requireAuth, async (req, res) => {
+  try {
+    const leads    = parseInt(req.query.leads    || 0);
+    const fileType = req.query.fileType || "text";
+    const botToken = req.query.botToken || "";
+
+    if (!leads || leads <= 0)
+      return res.status(400).json({ ok: false, error: "leads deve ser > 0" });
+
+    // Tenta usar o rate AIMD atual do token (se já tiver histórico)
+    const aimdRaw = botToken
+      ? await redis.get(`dispops:rl:${botToken}:rate`).catch(() => null)
+      : null;
+    const rate = aimdRaw ? parseFloat(aimdRaw) : getAutoRps(fileType);
+
+    const estimatedSeconds  = Math.ceil(leads / rate);
+    const estimatedFinishAt = Date.now() + estimatedSeconds * 1000;
+
+    return res.json({
+      ok: true,
+      leads,
+      eta: {
+        estimatedSeconds,
+        estimatedFinishAt,
+        currentRate: parseFloat(rate.toFixed(2)),
+        formatted:   formatEta(estimatedSeconds),
+      },
+    });
+  } catch (e) { return res.status(500).json({ ok: false, error: e.message }); }
+});
+
 app.post("/api/scheduled", requireAuth, upload.single("csv"), async (req, res) => {
   try {
     const {
@@ -321,7 +441,6 @@ app.post("/api/scheduled", requireAuth, upload.single("csv"), async (req, res) =
     if (activeCount >= SCHEDULE_LIMIT)
       return res.status(400).json({ ok: false, error: `Limite de ${SCHEDULE_LIMIT} agendamentos ativos atingido` });
 
-    // Velocidade automática: texto → 1.600/min | mídia → 900/min
     const ratePerSec = getAutoRps(fileType || type);
 
     let leadsJson = null, leadsCount = 0;
@@ -350,7 +469,22 @@ app.post("/api/scheduled", requireAuth, upload.single("csv"), async (req, res) =
         await db.saveLeadsBatch(sc.id, leadsJson.slice(i, i + CHUNK), Math.floor(i / CHUNK));
     }
 
-    return res.json({ ok: true, scheduled: sc });
+    // Estimativa inicial baseada no rate configurado e leads conhecidos
+    const estimatedSeconds  = leadsCount > 0 ? Math.ceil(leadsCount / ratePerSec) : null;
+    const estimatedFinishAt = estimatedSeconds
+      ? new Date(scheduledAt).getTime() + estimatedSeconds * 1000
+      : null;
+
+    return res.json({
+      ok: true,
+      scheduled: sc,
+      eta: estimatedSeconds ? {
+        estimatedSeconds,
+        estimatedFinishAt,
+        currentRate: parseFloat(ratePerSec.toFixed(2)),
+        formatted:   formatEta(estimatedSeconds),
+      } : null,
+    });
   } catch (e) {
     console.error("❌ POST /api/scheduled:", e.message);
     return res.status(500).json({ ok: false, error: e.message });
@@ -416,23 +550,33 @@ app.post("/internal/schedule-dispatch", requireInternal, async (req, res) => {
 
     await db.updateScheduledStatus(scheduleId, "running", { leads_count: leads.length });
 
-    // Usa a velocidade salva no agendamento (definida em getAutoRps no momento da criação)
     const effectiveRps = sc.rate_per_sec || getAutoRps(sc.file_type);
 
-    await enqueueCampaign({
-      campaignId, leads,
-      botToken:      botToken   || sc.bot_token,
-      ratePerSecond: effectiveRps,
-      message:       sc.message_override || message || sc.message || "",
-      fileUrl:       fileUrl   || sc.file_url   || null,
-      fileType:      fileType  || sc.file_type  || null,
-      caption:       caption   || sc.caption    || null,
-      buttons:       buttons   || sc.buttons    || [],
-      parseMode:     parseMode || sc.parse_mode || null,
-      jitterMs:      jitterMs  || 0,
-    });
+    const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
+      await enqueueCampaign({
+        campaignId, leads,
+        botToken:      botToken   || sc.bot_token,
+        ratePerSecond: effectiveRps,
+        message:       sc.message_override || message || sc.message || "",
+        fileUrl:       fileUrl   || sc.file_url   || null,
+        fileType:      fileType  || sc.file_type  || null,
+        caption:       caption   || sc.caption    || null,
+        buttons:       buttons   || sc.buttons    || [],
+        parseMode:     parseMode || sc.parse_mode || null,
+        jitterMs:      jitterMs  || 0,
+      });
 
-    return res.json({ ok: true, campaignId, total: leads.length });
+    return res.json({
+      ok: true,
+      campaignId,
+      total: leads.length,
+      eta: {
+        estimatedSeconds,
+        estimatedFinishAt,
+        currentRate,
+        formatted: formatEta(estimatedSeconds),
+      },
+    });
   } catch (e) {
     console.error("❌ /internal/schedule-dispatch:", e.message);
     return res.status(500).json({ ok: false, error: e.message });
