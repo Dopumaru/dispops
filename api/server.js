@@ -154,6 +154,14 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
   return leads
 }
 
+/**
+ * Enfileira jobs de uma campanha com jobId baseado em campaignId+chatId.
+ *
+ * O jobId usa APENAS campaignId:chatId (sem índice), garantindo que um mesmo
+ * lead nunca seja reenfileirado duas vezes na mesma campanha — mesmo após
+ * crash + recovery do worker. O BullMQ silenciosamente ignora addBulk para
+ * jobIds já existentes na fila.
+ */
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
 
@@ -172,7 +180,9 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
         fileType: fileType || undefined, buttons: buttons || [],
         parseMode: parseMode || undefined, startedAt: Date.now(),
       },
-      opts: { delay: jitterMs + i * delayBetween, jobId: `${campaignId}:${lead.id}:${i}` },
+      // jobId baseado em campaignId+chatId — idempotente, sem o índice i.
+      // Isso garante que reenfileirar após crash não duplica envios.
+      opts: { delay: jitterMs + i * delayBetween, jobId: `${campaignId}:${lead.id}` },
     }
   })
 
@@ -188,6 +198,51 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   )
 
   return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps }
+}
+
+// ── Crash recovery na inicialização ──────────────────────────────────────────
+//
+// Se a API reinicia com campanhas marcadas como 'running' no Supabase mas sem
+// jobs ativos na fila BullMQ (crash antes de concluir), marcamos como
+// 'interrupted' para que o operador possa inspecionar ou reativar.
+// Campanhas pausadas são mantidas no estado 'paused' intactas.
+//
+async function recoverInterruptedCampaigns() {
+  try {
+    const active = await db.getActiveCampaigns().catch(() => [])
+    if (!active.length) return
+
+    const waiting  = await queue.getWaiting(0, -1).catch(() => [])
+    const delayed  = await queue.getDelayed(0, -1).catch(() => [])
+    const active_q = await queue.getActive(0, -1).catch(() => [])
+
+    const inQueue = new Set([
+      ...waiting,
+      ...delayed,
+      ...active_q,
+    ].map(j => j?.data?.campaignId).filter(Boolean))
+
+    for (const c of active) {
+      // Campanhas pausadas: mantém o estado — os workers estão em sleep-loop
+      if (c.status === 'paused') continue
+
+      // Campanha running mas sem nenhum job na fila → crash sem finalizar
+      if (!inQueue.has(c.id)) {
+        log.warn('API', 'Campanha interrompida detectada no boot — marcando como interrupted', {
+          id: c.id.slice(0, 8) + '…',
+        })
+        await db.finalizeCampaign(c.id, {
+          sent:        c.sent        || 0,
+          failed:      c.failed      || 0,
+          canceled:    c.canceled    || 0,
+          status:      'interrupted',
+          durationSec: 0,
+        }).catch(e => log.error('API', 'recoverInterruptedCampaigns: finalizeCampaign falhou', { erro: e.message }))
+      }
+    }
+  } catch (e) {
+    log.error('API', 'recoverInterruptedCampaigns falhou', { erro: e.message })
+  }
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -261,18 +316,33 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
 })
 
 // ── Disparo imediato ───────────────────────────────────────────────────────────
+//
+// Aceita leads de duas fontes:
+//   1. CSV  — campo multipart 'csv' (comportamento original)
+//   2. Sheets — leadsSource=sheets + sheetsUrl (+ sheetsTag opcional)
+//
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
-    const { botId, message, caption, fileUrl, fileType, parseMode } = req.body
+    const { botId, message, caption, fileUrl, fileType, parseMode,
+            leadsSource, sheetsUrl, sheetsTag } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
     let leads = []
-    if (req.file) leads = parseLeadsCsv(req.file.buffer)
-    else if (req.body.leads) leads = JSON.parse(req.body.leads)
-    if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido' })
+    const source = leadsSource || (req.file ? 'csv' : 'sheets')
+
+    if (source === 'sheets') {
+      if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
+      leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
+    } else {
+      // CSV (padrão)
+      if (req.file)        leads = parseLeadsCsv(req.file.buffer)
+      else if (req.body.leads) leads = JSON.parse(req.body.leads)
+    }
+
+    if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
 
     const campaignId = crypto.randomBytes(10).toString('hex')
     const ratePerSec = getAutoRps(fileType)
@@ -281,7 +351,7 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       id: campaignId, botId: bot.id, botToken: bot.token,
       type: fileType || 'text', message: message || '', caption: caption || null,
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
-      parseMode: parseMode || null, leadsSource: 'csv', leadsCount: leads.length, ratePerSec,
+      parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
     })
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
@@ -292,12 +362,13 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       })
 
     log.campaign('API', 'Campanha criada', {
-      id:    campaignId.slice(0, 8) + '…',
-      bot:   '@' + (bot.username || bot.name),
-      leads: queued,
-      tipo:  fileType || 'text',
-      rate:  currentRate.toFixed(1) + 'msg/s',
-      eta:   formatEta(estimatedSeconds),
+      id:     campaignId.slice(0, 8) + '…',
+      bot:    '@' + (bot.username || bot.name),
+      leads:  queued,
+      fonte:  source,
+      tipo:   fileType || 'text',
+      rate:   currentRate.toFixed(1) + 'msg/s',
+      eta:    formatEta(estimatedSeconds),
     })
 
     return res.json({
@@ -368,12 +439,6 @@ app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
 
 // ── Pausa / Retomada de campanha ──────────────────────────────────────────────
 
-/**
- * POST /api/campaigns/:id/pause
- * Pausa uma campanha em andamento. Os jobs já enfileirados permanecem na fila
- * porém o worker os reagenda ao detectar a flag, evitando novos envios até o
- * resume. O status no banco muda para 'paused'.
- */
 app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
@@ -381,8 +446,6 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
     if (!c)                   return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
     if (c.status !== 'running') return res.status(400).json({ ok: false, error: `Campanha não está em andamento (status: ${c.status})` })
 
-    // TTL de 24 h — suficiente para qualquer pausa humana razoável.
-    // Se não retomar dentro desse prazo os jobs já terão expirado naturalmente.
     await redis.set(`dispops:campaign:${id}:paused`, '1', 'EX', 86400)
     await db.pauseCampaign(id)
 
@@ -394,11 +457,6 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
   }
 })
 
-/**
- * POST /api/campaigns/:id/resume
- * Remove a flag de pausa, volta o status para 'running' e devolve a estimativa
- * de conclusão atualizada com base nos jobs ainda pendentes na fila.
- */
 app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
@@ -409,7 +467,6 @@ app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
     await redis.del(`dispops:campaign:${id}:paused`)
     await db.resumeCampaign(id)
 
-    // Recalcula ETA com base no que ainda falta processar
     const raw      = await redis.hgetall(`dispops:campaign:${id}:counters`)
     const sent     = parseInt(raw?.sent     || c.sent     || 0)
     const failed   = parseInt(raw?.failed   || c.failed   || 0)
@@ -684,6 +741,8 @@ app.get('/health', (req, res) => res.json({ ok: true, service: 'dispops-api' }))
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/dist/index.html')))
 
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   log.boot('API', `dispops-api rodando`, { porta: PORT, env: process.env.NODE_ENV || 'development' })
+  // Aguarda 3s para o BullMQ conectar antes de checar campanhas órfãs
+  setTimeout(recoverInterruptedCampaigns, 3000)
 })
