@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play } from 'lucide-react'
 
 /* ── Editor WYSIWYG ─────────────────────────────────────────────────────────── */
 function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
@@ -59,7 +59,6 @@ function Preview({ message, buttons, fileType, selectedFile }) {
   }, [selectedFile])
 
   const validBtns = (buttons || []).filter(b => b.text && b.value)
-  const hasContent = message || selectedFile || objUrl
 
   function MediaEl() {
     if (!selectedFile && !objUrl) return null
@@ -191,6 +190,56 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
+/* ── SheetsLeadsPicker ──────────────────────────────────────────────────────── */
+// Componente reutilizável para selecionar leads via Google Sheets
+function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div>
+        <label className="label">URL do Google Sheets *</label>
+        <input
+          className="input"
+          placeholder="https://docs.google.com/spreadsheets/d/..."
+          value={sheetsUrl}
+          onChange={e => onSheetsUrl(e.target.value)}
+        />
+        <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>
+          A planilha deve ter colunas: <span className="mono">user_id</span>, <span className="mono">first_name</span> (e opcionalmente <span className="mono">tag</span>)
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'flex-end' }}>
+        <div>
+          <label className="label">Filtrar por tag <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(opcional)</span></label>
+          <input className="input" placeholder="ex: vip, grupo_a" value={sheetsTag} onChange={e => onSheetsTag(e.target.value)} />
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!sheetsUrl || loading}
+          onClick={onLoad}
+          style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+        >
+          <Table2 size={13} /> {loading ? 'Carregando...' : 'Carregar leads'}
+        </button>
+      </div>
+      {sheetsTotal !== null && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '8px 12px',
+          background: sheetsTotal > 0 ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.06)',
+          border: `1px solid ${sheetsTotal > 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}`,
+          borderRadius: 8, fontSize: 12,
+          color: sheetsTotal > 0 ? 'var(--green)' : 'var(--red)',
+        }}>
+          {sheetsTotal > 0
+            ? <><Table2 size={12} /> {sheetsTotal.toLocaleString('pt-BR')} leads encontrados</>
+            : <>Nenhum lead encontrado com esses critérios</>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /* ── Campaigns ──────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
@@ -199,8 +248,14 @@ export function Campaigns({ toast }) {
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
   const [buttons, setButtons] = useState([])
-  const [csvFile, setCsvFile] = useState(null)
-  const [selectedFile, setSelectedFile] = useState(null)
+  // Fonte de leads: 'csv' | 'sheets'
+  const [leadsSource, setLeadsSource] = useState('csv')
+  const [csvFile, setCsvFile]         = useState(null)
+  const [sheetsUrl, setSheetsUrl]     = useState('')
+  const [sheetsTag, setSheetsTag]     = useState('')
+  const [sheetsTotal, setSheetsTotal] = useState(null)
+  const [sheetsLoading, setSheetsLoading] = useState(false)
+  const [selectedFile, setSelectedFile]   = useState(null)
   const [loading, setLoading] = useState(false)
   const csvRef = useRef()
 
@@ -220,26 +275,76 @@ export function Campaigns({ toast }) {
   async function loadHistory() { try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {} }
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
+  // Reseta preview ao trocar de fonte
+  function switchLeadsSource(src) {
+    setLeadsSource(src)
+    setSheetsTotal(null)
+    setCsvFile(null)
+  }
+
+  async function loadSheetsLeads() {
+    if (!sheetsUrl) return
+    setSheetsLoading(true)
+    setSheetsTotal(null)
+    try {
+      const params = new URLSearchParams({ url: sheetsUrl })
+      if (sheetsTag) params.append('tag', sheetsTag)
+      const d = await api.get(`/api/sheets-leads?${params}`)
+      setSheetsTotal(d.total ?? 0)
+      if (!d.total) toast('Nenhum lead encontrado', 'warn')
+      else toast(`${d.total.toLocaleString('pt-BR')} leads carregados`, 'ok')
+    } catch (e) {
+      toast(e.message, 'err')
+      setSheetsTotal(0)
+    } finally {
+      setSheetsLoading(false)
+    }
+  }
+
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
-    if (!csvFile)    { toast('Selecione um arquivo CSV', 'err'); return }
+
+    if (leadsSource === 'csv') {
+      if (!csvFile) { toast('Selecione um arquivo CSV', 'err'); return }
+    } else {
+      if (!sheetsUrl) { toast('Informe a URL do Google Sheets', 'err'); return }
+      if (sheetsTotal === null) { toast('Clique em "Carregar leads" antes de disparar', 'warn'); return }
+      if (sheetsTotal === 0)   { toast('Nenhum lead encontrado na planilha', 'err'); return }
+    }
+
     if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
     setLoading(true)
     try {
       const fd = new FormData()
-      fd.append('csv', csvFile)
+      if (leadsSource === 'csv') {
+        fd.append('csv', csvFile)
+        fd.append('leadsSource', 'csv')
+      } else {
+        fd.append('leadsSource', 'sheets')
+        fd.append('sheetsUrl', sheetsUrl)
+        if (sheetsTag) fd.append('sheetsTag', sheetsTag)
+      }
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       const d = await api.createCampaign(fd)
       toast(`Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads`, 'ok')
-      setCsvFile(null); setTab('active'); loadActive()
+      setCsvFile(null); setSheetsTotal(null); setSheetsUrl(''); setSheetsTag('')
+      setTab('active'); loadActive()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
   }
 
   async function cancel(id) {
     try { await api.cancelCampaign(id); toast('Campanha cancelada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+  }
+
+  async function pause(id) {
+    try { await api.post(`/api/campaigns/${id}/pause`); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+  }
+
+  async function resume(id) {
+    try { await api.post(`/api/campaigns/${id}/resume`); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
   const addBtn    = ()       => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
@@ -250,7 +355,7 @@ export function Campaigns({ toast }) {
     <div className="page">
       <div className="page-header">
         <div className="page-title">Disparos</div>
-        <div className="page-sub">Envio imediato para CSV</div>
+        <div className="page-sub">Envio imediato</div>
       </div>
 
       <div className="tabs">
@@ -327,36 +432,78 @@ export function Campaigns({ toast }) {
               }
             </div>
 
-            {/* CSV + velocidade + disparar */}
+            {/* Fonte de leads + disparar */}
             <div className="card" style={{ padding: '16px 20px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 12, alignItems: 'flex-end' }}>
-                <div>
-                  <label className="label">Arquivo CSV *</label>
-                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
-                  {csvFile ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
-                      <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
-                      <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
-                      <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
-                    </div>
-                  ) : (
-                    <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
-                      <Upload size={13} /> Selecionar CSV
-                    </button>
-                  )}
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
-                </div>
-                <div>
-                  <label className="label">Velocidade</label>
-                  <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
-                    <Zap size={12} color="var(--accent)" />
-                    <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
-                      {form.fileType === 'text' ? '1.600' : '900'}/min
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
-                </div>
+
+              {/* Toggle CSV / Sheets */}
+              <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => switchLeadsSource('csv')}
+                  style={{
+                    flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
+                    background: leadsSource === 'csv' ? 'var(--bg2)' : 'transparent',
+                    color: leadsSource === 'csv' ? 'var(--text)' : 'var(--muted)',
+                    boxShadow: leadsSource === 'csv' ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
+                  }}
+                >
+                  <Upload size={12} /> CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchLeadsSource('sheets')}
+                  style={{
+                    flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
+                    background: leadsSource === 'sheets' ? 'var(--bg2)' : 'transparent',
+                    color: leadsSource === 'sheets' ? 'var(--text)' : 'var(--muted)',
+                    boxShadow: leadsSource === 'sheets' ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
+                  }}
+                >
+                  <Table2 size={12} /> Google Sheets
+                </button>
               </div>
+
+              {leadsSource === 'csv' ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 12, alignItems: 'flex-end' }}>
+                  <div>
+                    <label className="label">Arquivo CSV *</label>
+                    <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
+                    {csvFile ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
+                        <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+                        <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
+                        <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
+                      </div>
+                    ) : (
+                      <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
+                        <Upload size={13} /> Selecionar CSV
+                      </button>
+                    )}
+                    <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
+                  </div>
+                  <div>
+                    <label className="label">Velocidade</label>
+                    <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
+                      <Zap size={12} color="var(--accent)" />
+                      <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
+                        {form.fileType === 'text' ? '1.600' : '900'}/min
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
+                  </div>
+                </div>
+              ) : (
+                <SheetsLeadsPicker
+                  sheetsUrl={sheetsUrl} onSheetsUrl={setSheetsUrl}
+                  sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
+                  sheetsTotal={sheetsTotal}
+                  onLoad={loadSheetsLeads}
+                  loading={sheetsLoading}
+                />
+              )}
+
               <div style={{ marginTop: 14 }}>
                 <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
                   {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
@@ -388,13 +535,15 @@ export function Campaigns({ toast }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>ID</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th></th></tr></thead>
+                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th></th></tr></thead>
                   <tbody>
                     {active.map(c => {
                       const pct = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
+                      const isPaused = c.status === 'paused'
                       return (
                         <tr key={c.id}>
                           <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
+                          <td><StatusBadge status={c.status} /></td>
                           <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
                           <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
                           <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
@@ -404,7 +553,15 @@ export function Campaigns({ toast }) {
                               <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
                             </div>
                           </td>
-                          <td><button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)}><StopCircle size={12} /> Cancelar</button></td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {isPaused
+                                ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} title="Retomar"><Play size={12} /> Retomar</button>
+                                : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} title="Pausar"><Pause size={12} /> Pausar</button>
+                              }
+                              <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)}><StopCircle size={12} /> Cancelar</button>
+                            </div>
+                          </td>
                         </tr>
                       )
                     })}
@@ -448,7 +605,13 @@ export function Campaigns({ toast }) {
 }
 
 function StatusBadge({ status }) {
-  const map = { completed: ['badge-green', 'Concluído'], canceled: ['badge-yellow', 'Cancelado'], failed: ['badge-red', 'Falhou'], running: ['badge-blue', 'Rodando'] }
+  const map = {
+    completed: ['badge-green', 'Concluído'],
+    canceled:  ['badge-yellow', 'Cancelado'],
+    failed:    ['badge-red', 'Falhou'],
+    running:   ['badge-blue', 'Rodando'],
+    paused:    ['badge-yellow', 'Pausado'],
+  }
   const [cls, label] = map[status] || ['badge-gray', status]
   return <span className={`badge ${cls}`}>{label}</span>
 }

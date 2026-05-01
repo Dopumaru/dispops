@@ -261,18 +261,33 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
 })
 
 // ── Disparo imediato ───────────────────────────────────────────────────────────
+//
+// Aceita leads de duas fontes:
+//   1. CSV  — campo multipart 'csv' (comportamento original)
+//   2. Sheets — leadsSource=sheets + sheetsUrl (+ sheetsTag opcional)
+//
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
-    const { botId, message, caption, fileUrl, fileType, parseMode } = req.body
+    const { botId, message, caption, fileUrl, fileType, parseMode,
+            leadsSource, sheetsUrl, sheetsTag } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
     let leads = []
-    if (req.file) leads = parseLeadsCsv(req.file.buffer)
-    else if (req.body.leads) leads = JSON.parse(req.body.leads)
-    if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido' })
+    const source = leadsSource || (req.file ? 'csv' : 'sheets')
+
+    if (source === 'sheets') {
+      if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
+      leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
+    } else {
+      // CSV (padrão)
+      if (req.file)        leads = parseLeadsCsv(req.file.buffer)
+      else if (req.body.leads) leads = JSON.parse(req.body.leads)
+    }
+
+    if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
 
     const campaignId = crypto.randomBytes(10).toString('hex')
     const ratePerSec = getAutoRps(fileType)
@@ -281,7 +296,7 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       id: campaignId, botId: bot.id, botToken: bot.token,
       type: fileType || 'text', message: message || '', caption: caption || null,
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
-      parseMode: parseMode || null, leadsSource: 'csv', leadsCount: leads.length, ratePerSec,
+      parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
     })
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
@@ -292,12 +307,13 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       })
 
     log.campaign('API', 'Campanha criada', {
-      id:    campaignId.slice(0, 8) + '…',
-      bot:   '@' + (bot.username || bot.name),
-      leads: queued,
-      tipo:  fileType || 'text',
-      rate:  currentRate.toFixed(1) + 'msg/s',
-      eta:   formatEta(estimatedSeconds),
+      id:     campaignId.slice(0, 8) + '…',
+      bot:    '@' + (bot.username || bot.name),
+      leads:  queued,
+      fonte:  source,
+      tipo:   fileType || 'text',
+      rate:   currentRate.toFixed(1) + 'msg/s',
+      eta:    formatEta(estimatedSeconds),
     })
 
     return res.json({
@@ -368,12 +384,6 @@ app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
 
 // ── Pausa / Retomada de campanha ──────────────────────────────────────────────
 
-/**
- * POST /api/campaigns/:id/pause
- * Pausa uma campanha em andamento. Os jobs já enfileirados permanecem na fila
- * porém o worker os reagenda ao detectar a flag, evitando novos envios até o
- * resume. O status no banco muda para 'paused'.
- */
 app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
@@ -381,8 +391,6 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
     if (!c)                   return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
     if (c.status !== 'running') return res.status(400).json({ ok: false, error: `Campanha não está em andamento (status: ${c.status})` })
 
-    // TTL de 24 h — suficiente para qualquer pausa humana razoável.
-    // Se não retomar dentro desse prazo os jobs já terão expirado naturalmente.
     await redis.set(`dispops:campaign:${id}:paused`, '1', 'EX', 86400)
     await db.pauseCampaign(id)
 
@@ -394,11 +402,6 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
   }
 })
 
-/**
- * POST /api/campaigns/:id/resume
- * Remove a flag de pausa, volta o status para 'running' e devolve a estimativa
- * de conclusão atualizada com base nos jobs ainda pendentes na fila.
- */
 app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
@@ -409,7 +412,6 @@ app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
     await redis.del(`dispops:campaign:${id}:paused`)
     await db.resumeCampaign(id)
 
-    // Recalcula ETA com base no que ainda falta processar
     const raw      = await redis.hgetall(`dispops:campaign:${id}:counters`)
     const sent     = parseInt(raw?.sent     || c.sent     || 0)
     const failed   = parseInt(raw?.failed   || c.failed   || 0)
