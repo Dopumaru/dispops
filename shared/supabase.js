@@ -18,7 +18,7 @@ function db() {
 
 function enabled() { return !!db(); }
 
-// ── Bots ─────────────────────────────────────────────────────────────────────
+// ── Bots ────────────────────────────────────────────────────────────────────────────────
 
 async function listBots() {
   if (!enabled()) return [];
@@ -68,7 +68,7 @@ async function deleteBot(id) {
   if (error) throw error;
 }
 
-// ── Campanhas ────────────────────────────────────────────────────────────────
+// ── Campanhas ────────────────────────────────────────────────────────────────────
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec }) {
@@ -138,7 +138,7 @@ async function getCampaignHistory(limit = 50) {
   return data || [];
 }
 
-// ── Agendamentos ─────────────────────────────────────────────────────────────
+// ── Agendamentos ───────────────────────────────────────────────────────────────────
 
 async function createScheduled(fields) {
   if (!enabled()) return null;
@@ -214,11 +214,6 @@ async function updateScheduledStatus(id, status, extra = {}) {
   if (error) console.error("❌ updateScheduledStatus:", error.message);
 }
 
-/**
- * Marca o agendamento vinculado a uma campanha como "done" (ou "canceled").
- * Chamado pelo worker ao finalizar todos os jobs da campanha para que o
- * registro saia do status "running" e apareça no histórico.
- */
 async function finalizeScheduled(campaignId, campaignStatus) {
   if (!enabled()) return;
   const schedStatus = campaignStatus === "canceled" ? "canceled" : "done";
@@ -273,7 +268,6 @@ async function rescheduleIfRecurring(campaignId) {
   if (!sc || !sc.is_recurring) return null;
   if (sc.recurrence_end_date && new Date(sc.scheduled_at) >= new Date(sc.recurrence_end_date)) return null;
 
-  // Calcular próximo horário
   const base = new Date(sc.scheduled_at);
   let nextAt = null;
   if (sc.recurrence_type === "daily") {
@@ -298,7 +292,6 @@ async function rescheduleIfRecurring(campaignId) {
 
   const rootId = sc.recurring_parent_id || sc.id;
 
-  // Deduplicação
   const { data: existing } = await db()
     .from("dops_scheduled")
     .select("id")
@@ -308,7 +301,6 @@ async function rescheduleIfRecurring(campaignId) {
     .limit(1);
   if (existing && existing.length > 0) return null;
 
-  // Limite de agendamentos ativos
   const SCHEDULE_LIMIT = Number(process.env.SCHEDULE_LIMIT) || 20;
   const activeCount = await countActiveSchedules();
   if (activeCount >= SCHEDULE_LIMIT) {
@@ -355,7 +347,7 @@ async function rescheduleIfRecurring(campaignId) {
   return nextRow;
 }
 
-// ── Leads persistidos ────────────────────────────────────────────────────────
+// ── Leads persistidos ───────────────────────────────────────────────────────────────────
 
 async function saveLeadsBatch(scheduleId, leads, batchIndex = 0) {
   if (!enabled()) return;
@@ -383,33 +375,76 @@ async function deleteLeadsBatches(scheduleId) {
   await db().from("dops_scheduled_leads").delete().eq("schedule_id", scheduleId);
 }
 
-// ── Métricas ─────────────────────────────────────────────────────────────────
+// ── Métricas do Dashboard ─────────────────────────────────────────────────────────────
 
 async function getDashboardStats() {
   if (!enabled()) return {};
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const [campaigns, scheduled, botsRes] = await Promise.all([
+  const [
+    campaignsRes,
+    scheduledRes,
+    botsRes,
+    recentRes,
+    nextSchedRes,
+    allTimeRes,
+  ] = await Promise.all([
+    // Campanhas de hoje
     db().from("dops_campaigns")
-      .select("id, sent, failed, status, created_at")
+      .select("id, sent, failed, status, created_at, type, duration_sec, leads_count")
       .gte("created_at", today.toISOString()),
+
+    // Agendamentos ativos
     db().from("dops_scheduled")
       .select("id, status")
       .in("status", ["pending", "running", "fetching_leads"]),
-    db().from("dops_bots").select("id", { count: "exact", head: true }),
+
+    // Total de bots
+    db().from("dops_bots")
+      .select("id", { count: "exact", head: true }),
+
+    // Histórico recente (5 últimas campanhas concluídas)
+    db().from("dops_campaigns")
+      .select("id, sent, failed, status, created_at, type, duration_sec, leads_count")
+      .in("status", ["completed", "canceled", "failed"])
+      .order("created_at", { ascending: false })
+      .limit(5),
+
+    // Próximo agendamento pendente
+    db().from("dops_scheduled")
+      .select("id, label, scheduled_at, leads_count, bot_username, is_recurring, recurrence_type")
+      .eq("status", "pending")
+      .order("scheduled_at", { ascending: true })
+      .limit(1),
+
+    // Total enviado histórico (todas campanhas concluídas)
+    db().from("dops_campaigns")
+      .select("sent")
+      .eq("status", "completed"),
   ]);
 
-  const todayCampaigns = campaigns.data || [];
-  const totalSent   = todayCampaigns.reduce((a, c) => a + (c.sent   || 0), 0);
-  const totalFailed = todayCampaigns.reduce((a, c) => a + (c.failed || 0), 0);
+  const todayCampaigns = campaignsRes.data || [];
+  const totalSent      = todayCampaigns.reduce((a, c) => a + (c.sent   || 0), 0);
+  const totalFailed    = todayCampaigns.reduce((a, c) => a + (c.failed || 0), 0);
+  const successRate    = (totalSent + totalFailed) > 0
+    ? Math.round((totalSent / (totalSent + totalFailed)) * 100)
+    : null;
+  const totalSentAllTime = (allTimeRes.data || []).reduce((a, c) => a + (c.sent || 0), 0);
 
   return {
+    // Hoje
     todayCampaigns:    todayCampaigns.length,
     todaySent:         totalSent,
     todayFailed:       totalFailed,
-    activeSchedules:   (scheduled.data || []).length,
+    successRate,
+    // Geral
+    activeSchedules:   (scheduledRes.data || []).length,
     totalBots:         botsRes.count || 0,
+    totalSentAllTime,
+    // Listas
+    recentCampaigns:   recentRes.data  || [],
+    nextScheduled:     (nextSchedRes.data || [])[0] || null,
   };
 }
 
