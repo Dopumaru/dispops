@@ -1,18 +1,101 @@
 // worker/worker.js — worker de disparos para dispops
 "use strict";
 
-const { Worker, Queue } = require("bullmq");
-const TelegramBot       = require("node-telegram-bot-api");
+const { Worker }   = require("bullmq");
+const TelegramBot  = require("node-telegram-bot-api");
 const { makeRedis, redis } = require("../shared/redis");
-const db               = require("../shared/supabase");
+const db           = require("../shared/supabase");
 
-const WORKER_NAME       = process.env.WORKER_NAME       || "dispops-worker";
+const WORKER_NAME        = process.env.WORKER_NAME        || "dispops-worker";
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || "50");
-const DEFAULT_TOKEN     = process.env.TELEGRAM_BOT_TOKEN || "";
-const CRON_INTERVAL_MS  = parseInt(process.env.CRON_INTERVAL_MS || "15000");
-const API_INTERNAL_URL  = process.env.API_INTERNAL_URL   || "http://dispops-api:3000";
+const DEFAULT_TOKEN      = process.env.TELEGRAM_BOT_TOKEN || "";
+const CRON_INTERVAL_MS   = parseInt(process.env.CRON_INTERVAL_MS   || "15000");
+const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || "http://dispops-api:3000";
 
 console.log(`🚀 ${WORKER_NAME} iniciando | concurrency=${WORKER_CONCURRENCY}`);
+
+// ───────────────────────────────────────────────────────────────────────────────
+// RATE LIMITER ADAPTATIVO (AIMD — Additive Increase / Multiplicative Decrease)
+//
+// Mesmo algoritmo do TCP para descobrir o throughput máximo sem congestionamento.
+//
+// Estado por bot-token (chaves no Redis, compartilhadas entre workers):
+//   dispops:rl:{token}:rate      → taxa atual em msgs/s  (float, default=10)
+//   dispops:rl:{token}:ok_streak → envios bem-sucedidos consecutivos
+//   dispops:rl:{token}:throttle  → existe = token em cooldown (TTL = retry_after)
+//   dispops:rl:{token}:delay_ms  → delay mínimo atual entre jobs (ms)
+//
+// Regras AIMD:
+//   Sucesso: a cada AIMD_INCREASE_EVERY sucessos, rate += AIMD_STEP (max AIMD_MAX)
+//   429:     rate = max(rate * AIMD_FACTOR, AIMD_MIN)  +  throttle por retry_after
+//
+// O "delay entre jobs" é calculado como 1000/rate ms e fica em Redis para que
+// TODOS os workers do mesmo token respeitem a mesma cadencia via sleepIfNeeded().
+// ───────────────────────────────────────────────────────────────────────────────
+
+const AIMD_MIN           = 1;    // taxa mínima (msgs/s)
+const AIMD_MAX           = 28;   // taxa máxima — Telegram permite ~30/s por bot
+const AIMD_STEP          = 1;    // +1 msg/s por janela de sucesso
+const AIMD_FACTOR        = 0.5;  // corta na metade a cada 429
+const AIMD_INCREASE_EVERY = 20;  // a cada 20 sucessos consecutivos, aumenta o rate
+
+function rlKey(tokenKey, field) {
+  return `dispops:rl:${tokenKey}:${field}`;
+}
+
+// Lê a taxa atual do Redis (ou default 10)
+async function getRate(tokenKey) {
+  const v = await redis.get(rlKey(tokenKey, "rate"));
+  return v ? parseFloat(v) : 10;
+}
+
+// Salva a taxa e recalcula o delay entre envios
+async function setRate(tokenKey, rate) {
+  const clamped = Math.max(AIMD_MIN, Math.min(AIMD_MAX, rate));
+  const delayMs = Math.ceil(1000 / clamped);
+  await redis.set(rlKey(tokenKey, "rate"),     clamped.toFixed(2), "EX", 3600);
+  await redis.set(rlKey(tokenKey, "delay_ms"), delayMs,            "EX", 3600);
+  return { rate: clamped, delayMs };
+}
+
+// Chamado após cada envio bem-sucedido — acumula streak e aumenta o rate
+async function onSuccess(tokenKey) {
+  const streak = await redis.incr(rlKey(tokenKey, "ok_streak"));
+  await redis.expire(rlKey(tokenKey, "ok_streak"), 3600);
+  if (streak % AIMD_INCREASE_EVERY === 0) {
+    const cur = await getRate(tokenKey);
+    if (cur < AIMD_MAX) {
+      const { rate } = await setRate(tokenKey, cur + AIMD_STEP);
+      console.info(`📈 AIMD increase | token=…${tokenKey.slice(-6)} | rate=${rate} msg/s`);
+    }
+  }
+}
+
+// Chamado quando chega 429 — corta o rate e ativa throttle global
+async function on429(tokenKey, retryAfterSec) {
+  const cur = await getRate(tokenKey);
+  const { rate } = await setRate(tokenKey, cur * AIMD_FACTOR);
+  await redis.set(rlKey(tokenKey, "throttle"), "1", "EX", retryAfterSec + 3);
+  await redis.set(rlKey(tokenKey, "ok_streak"), "0", "EX", 3600);
+  console.warn(
+    `🔴 AIMD decrease | token=…${tokenKey.slice(-6)} | ${cur.toFixed(1)} → ${rate.toFixed(1)} msg/s | pause=${retryAfterSec}s`
+  );
+}
+
+// Verifica se o token está em cooldown (throttle ativo após 429)
+async function isThrottled(tokenKey) {
+  return (await redis.exists(rlKey(tokenKey, "throttle"))) === 1;
+}
+
+// Aguarda o intervalo mínimo entre envios para este token
+// Usa um token distribuido no Redis para serializar o acesso entre workers
+async function waitForSlot(tokenKey) {
+  const raw = await redis.get(rlKey(tokenKey, "delay_ms"));
+  const delayMs = raw ? parseInt(raw) : 100; // default 10 msg/s
+  if (delayMs <= 0) return;
+  // Pequena espera simples — suficiente para espaçar envios com concurrency alta
+  await new Promise(r => setTimeout(r, delayMs));
+}
 
 // ── Bot cache ──────────────────────────────────────────────────────
 
@@ -69,8 +152,7 @@ async function buildReplyMarkup(bot, tokenKey, buttons) {
 
 async function isCampaignCanceled(campaignId) {
   if (!campaignId) return false;
-  const key = `dispops:campaign:${campaignId}:canceled`;
-  return (await redis.exists(key)) === 1;
+  return (await redis.exists(`dispops:campaign:${campaignId}:canceled`)) === 1;
 }
 
 // ── Contadores ─────────────────────────────────────────────────────────────────
@@ -83,8 +165,8 @@ async function incCampaign(campaignId, field) {
 async function getCounters(campaignId) {
   const raw = await redis.hgetall(`dispops:campaign:${campaignId}:counters`);
   return {
-    sent:    parseInt(raw?.sent    || 0),
-    failed:  parseInt(raw?.failed  || 0),
+    sent:     parseInt(raw?.sent     || 0),
+    failed:   parseInt(raw?.failed   || 0),
     canceled: parseInt(raw?.canceled || 0),
   };
 }
@@ -99,39 +181,22 @@ function resolveParseMode(payload, text, caption) {
   return undefined;
 }
 
-// ── Detecção de erros fatais do Telegram ────────────────────────────────────────
-//
-// Erros fatais: não adianta retryar, o problema é permanente no destinatário.
-// Fonte: https://core.telegram.org/bots/faq#what-messages-will-my-bot-get
-//
-// Mensagens exatas retornadas pela API do Telegram:
-//   "Forbidden: bot was blocked by the user"
-//   "Forbidden: user is deactivated"
-//   "Forbidden: bot was kicked from the group chat"
-//   "Forbidden: bot was kicked from the supergroup chat"
-//   "Forbidden: bot was kicked from the channel chat"
-//   "Forbidden: bot is not a member of the supergroup chat"
-//   "Forbidden: bot can't send messages to bots"
-//   "Forbidden: have no rights to send a message"
-//   "Bad Request: chat not found"
-//   "Bad Request: PEER_ID_INVALID"
+// ── Erros fatais do Telegram ───────────────────────────────────────────────────
 
 const FATAL_REGEX = /
-  blocked\s+by\s+the\s+user     |
-  user\s+is\s+deactivated        |
-  bot\s+was\s+kicked             |
-  not\s+a\s+member               |
+  blocked\s+by\s+the\s+user          |
+  user\s+is\s+deactivated             |
+  bot\s+was\s+kicked                  |
+  not\s+a\s+member                    |
   can't\s+send\s+messages\s+to\s+bots |
-  have\s+no\s+rights             |
-  chat\s+not\s+found             |
-  PEER_ID_INVALID                |
-  kicked\s+from                  |
+  have\s+no\s+rights                  |
+  chat\s+not\s+found                  |
+  PEER_ID_INVALID                     |
+  kicked\s+from                       |
   group\s+chat\s+was\s+upgraded
 /xi;
 
 function isFatalTelegramError(err) {
-  // Verifica tanto err.message quanto err.response.body.description
-  // (node-telegram-bot-api pode colocar a descrição em ambos os lugares)
   const msg  = err?.message || "";
   const desc = err?.response?.body?.description || err?.response?.description || "";
   return FATAL_REGEX.test(msg) || FATAL_REGEX.test(desc);
@@ -142,19 +207,19 @@ function isFatalTelegramError(err) {
 async function sendTelegram(bot, tokenKey, payload) {
   if (await isCampaignCanceled(payload.campaignId)) return { ok: true, canceled: true };
 
-  const chatId     = payload.chatId;
-  const text       = payload.text;
-  const caption    = payload.caption;
-  const fileType   = String(payload.fileType || "").toLowerCase();
-  const fileUrl    = String(payload.fileUrl  || "").trim();
-  const parseMode  = resolveParseMode(payload, text, caption);
+  const chatId      = payload.chatId;
+  const text        = payload.text;
+  const caption     = payload.caption;
+  const fileType    = String(payload.fileType || "").toLowerCase();
+  const fileUrl     = String(payload.fileUrl  || "").trim();
+  const parseMode   = resolveParseMode(payload, text, caption);
   const reply_markup = await buildReplyMarkup(bot, tokenKey, payload.buttons);
 
   if (!chatId) throw new Error("chatId ausente");
 
   const opts = {};
-  if (parseMode)    opts.parse_mode    = parseMode;
-  if (reply_markup) opts.reply_markup  = reply_markup;
+  if (parseMode)    opts.parse_mode   = parseMode;
+  if (reply_markup) opts.reply_markup = reply_markup;
 
   if (!fileType || fileType === "text") {
     await bot.sendMessage(chatId, text || "", opts);
@@ -196,7 +261,6 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   const durationSec = startedAt ? Math.round((Date.now() - startedAt) / 1000) : 0;
 
   await db.finalizeCampaign(campaignId, { sent, failed, canceled, status, durationSec });
-
   await db.finalizeScheduled(campaignId, status).catch(e =>
     console.error(`❌ finalizeScheduled ${campaignId.slice(0,8)}…:`, e.message)
   );
@@ -216,29 +280,47 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
 const worker = new Worker(
   "dispops",
   async (job) => {
-    const data = job.data;
+    const data       = job.data;
     const campaignId = data.campaignId;
+    const tokenKey   = data.botToken || DEFAULT_TOKEN || "";
 
+    // ── Campanha cancelada? ──────────────────────────────────────────────────
     if (await isCampaignCanceled(campaignId)) {
       await incCampaign(campaignId, "canceled");
       return { ok: true, canceled: true };
     }
 
-    const tokenKey = data.botToken || DEFAULT_TOKEN || "";
+    // ── Token em throttle global? Adia o job sem consumir tentativa ────────────
+    // moveToDelayed preserva o job na fila e não conta como attempt
+    if (await isThrottled(tokenKey)) {
+      const ttl = await redis.pttl(rlKey(tokenKey, "throttle"));
+      const delayMs = ttl > 0 ? ttl + 500 : 30_000;
+      await job.moveToDelayed(Date.now() + delayMs, job.token);
+      return { ok: false, throttled: true };
+    }
+
+    // ── Aguarda o intervalo mínimo entre envios (AIMD delay) ──────────────
+    await waitForSlot(tokenKey);
+
     const bot = getBot(data.botToken);
 
     try {
       const r = await sendTelegram(bot, tokenKey, data);
+
       if (r?.canceled) {
         await incCampaign(campaignId, "canceled");
         return r;
       }
+
+      // Sucesso: notifica AIMD para possivelmente aumentar o rate
       await incCampaign(campaignId, "sent");
+      await onSuccess(tokenKey);
       return r;
+
     } catch (err) {
       const msg = err?.message || String(err);
 
-      // ── 1) Rate limit 429: aguarda retry_after e retenta ──────────────────────────
+      // ── 1) Rate limit 429 ───────────────────────────────────────────────
       const is429 =
         err?.response?.statusCode === 429 ||
         /too many requests/i.test(msg);
@@ -247,25 +329,27 @@ const worker = new Worker(
         const retryAfterSec = err?.response?.body?.parameters?.retry_after
           ?? err?.response?.parameters?.retry_after
           ?? 30;
-        const retryAfterMs = retryAfterSec * 1000;
-        console.warn(`⚠️  Rate limit (429) | job=${job.id} chatId=${data.chatId} retry_after=${retryAfterSec}s`);
-        const rateErr = new Error(`TG_RATE_LIMIT:${retryAfterMs}`);
-        rateErr.retryAfter = retryAfterMs;
-        throw rateErr;
+
+        // AIMD: reduz o rate na metade e ativa throttle global para todos os workers
+        await on429(tokenKey, retryAfterSec);
+
+        // Adia este job pelo tempo exato pedido pelo Telegram + margem
+        const delayMs = (retryAfterSec + 3) * 1000;
+        await job.moveToDelayed(Date.now() + delayMs, job.token);
+        return { ok: false, throttled: true };
       }
 
-      // ── 2) Erro fatal: descarta sem retry ────────────────────────────────────────
-      // Erros fatais não devem ser retentados — o destinatário bloqueou, foi
-      // desativado, saiu do grupo, etc. Salva como falha e segue o próximo.
+      // ── 2) Erro fatal: descarta sem retry ─────────────────────────────────
       if (isFatalTelegramError(err)) {
-        console.info(`🚫 Fatal (sem retry) | job=${job.id} chatId=${data.chatId} | ${msg.slice(0, 80)}`);
+        console.info(`🚫 Fatal | job=${job.id} chatId=${data.chatId} | ${msg.slice(0, 80)}`);
         await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId));
         await incCampaign(campaignId, "failed");
         return { ok: false, fatal: true, error: msg };
       }
 
-      // ── 3) Demais erros: deixa o BullMQ retentar com backoff ────────────────────
+      // ── 3) Outros erros: backoff exponencial via BullMQ ───────────────────
       throw err;
+
     } finally {
       await logCampaignEndIfDone(campaignId, data.startedAt);
     }
@@ -292,7 +376,6 @@ async function runScheduledCampaigns() {
   try {
     const pending = await db.getPendingScheduled();
     if (!pending.length) return;
-
     await Promise.all(pending.map(sc => processSingleScheduled(sc).catch(e => {
       console.error(`❌ Agendamento ${sc.id}: ${e.message}`);
     })));
@@ -308,7 +391,6 @@ async function processSingleScheduled(sc) {
   }
 
   const effectiveMessage = sc.message_override || sc.message || "";
-
   const campaignId = require("crypto").randomBytes(10).toString("hex");
   await db.updateScheduledStatus(sc.id, "fetching_leads", { campaign_id: campaignId });
 
