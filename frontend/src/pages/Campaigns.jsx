@@ -191,7 +191,6 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
 }
 
 /* ── SheetsLeadsPicker ──────────────────────────────────────────────────────── */
-// Componente reutilizável para selecionar leads via Google Sheets
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -248,7 +247,6 @@ export function Campaigns({ toast }) {
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
   const [buttons, setButtons] = useState([])
-  // Fonte de leads: 'csv' | 'sheets'
   const [leadsSource, setLeadsSource] = useState('csv')
   const [csvFile, setCsvFile]         = useState(null)
   const [sheetsUrl, setSheetsUrl]     = useState('')
@@ -275,7 +273,6 @@ export function Campaigns({ toast }) {
   async function loadHistory() { try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {} }
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
-  // Reseta preview ao trocar de fonte
   function switchLeadsSource(src) {
     setLeadsSource(src)
     setSheetsTotal(null)
@@ -287,9 +284,8 @@ export function Campaigns({ toast }) {
     setSheetsLoading(true)
     setSheetsTotal(null)
     try {
-      const params = new URLSearchParams({ url: sheetsUrl })
-      if (sheetsTag) params.append('tag', sheetsTag)
-      const d = await api.get(`/api/sheets-leads?${params}`)
+      // FIX: usa api.getSheetsLeads() em vez de api.get() inexistente
+      const d = await api.getSheetsLeads(sheetsUrl, sheetsTag)
       setSheetsTotal(d.total ?? 0)
       if (!d.total) toast('Nenhum lead encontrado', 'warn')
       else toast(`${d.total.toLocaleString('pt-BR')} leads carregados`, 'ok')
@@ -340,11 +336,13 @@ export function Campaigns({ toast }) {
   }
 
   async function pause(id) {
-    try { await api.post(`/api/campaigns/${id}/pause`); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+    // FIX: usa api.pauseCampaign() em vez de api.post() inexistente
+    try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
   async function resume(id) {
-    try { await api.post(`/api/campaigns/${id}/resume`); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+    // FIX: usa api.resumeCampaign() em vez de api.post() inexistente
+    try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
   const addBtn    = ()       => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
