@@ -3,6 +3,63 @@ import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock } from 'lucide-react'
 import { TestSender } from './Campaigns'
 
+/* ── Limites de velocidade por tipo (espelhado de Campaigns) ─────────────────── */
+const RATE_LIMITS = {
+  text:       { min: 100, mid: 860,  max: 1600 },
+  photo:      { min: 60,  mid: 480,  max: 900  },
+  video:      { min: 60,  mid: 480,  max: 900  },
+  audio:      { min: 60,  mid: 480,  max: 900  },
+  voice:      { min: 60,  mid: 480,  max: 900  },
+  document:   { min: 60,  mid: 480,  max: 900  },
+  animation:  { min: 60,  mid: 480,  max: 900  },
+  video_note: { min: 60,  mid: 480,  max: 900  },
+}
+function getLimits(type) { return RATE_LIMITS[type] || RATE_LIMITS.text }
+function tickToRate(tick, type) {
+  const { min, mid, max } = getLimits(type)
+  return [min, mid, max][tick] ?? max
+}
+function rateToMsg(rps) {
+  if (rps >= 1000) return `${(rps/1000).toFixed(1).replace(/\.0$/, '')}k/min`
+  return `${rps}/min`
+}
+
+/* ── SpeedSlider ─────────────────────────────────────────────────────────────── */
+function SpeedSlider({ tick, onChange, fileType }) {
+  const { min, mid, max } = getLimits(fileType)
+  const labels = [
+    { t: 0, label: 'Mín',   val: min },
+    { t: 1, label: 'Médio', val: mid },
+    { t: 2, label: 'Máx',   val: max },
+  ]
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <label className="label" style={{ margin: 0 }}>Velocidade</label>
+        <span style={{ fontSize: 12, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 4 }}>
+          <Zap size={11} />{rateToMsg(tickToRate(tick, fileType))}
+        </span>
+      </div>
+      <div style={{ position: 'relative', paddingBottom: 20 }}>
+        <input
+          type="range" min={0} max={2} step={1} value={tick}
+          onChange={e => onChange(Number(e.target.value))}
+          style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer', height: 4 }}
+        />
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
+          {labels.map(({ t, label, val }) => (
+            <div key={t} onClick={() => onChange(t)}
+              style={{ display: 'flex', flexDirection: 'column', alignItems: t === 0 ? 'flex-start' : t === 2 ? 'flex-end' : 'center', cursor: 'pointer', userSelect: 'none' }}>
+              <span style={{ fontSize: 10, fontWeight: 600, color: tick === t ? 'var(--accent)' : 'var(--muted)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>{label}</span>
+              <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: tick === t ? 'var(--accent)' : 'var(--muted2)' }}>{rateToMsg(val)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function StatusBadge({ status }) {
   const map = {
     pending:        ['badge-yellow', 'Pendente'],
@@ -51,7 +108,6 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 90 }) {
   )
 }
 
-/* ───── Prévia de mensagem estilo Telegram ───── */
 function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
   const mediaUrl = useMemo(() => {
     if (selectedFile) return URL.createObjectURL(selectedFile)
@@ -59,7 +115,6 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
   }, [selectedFile, fileUrl])
 
   const hasContent = message || mediaUrl || (buttons && buttons.length > 0)
-
   const mediaIcon = {
     photo: <Image size={32} color="var(--muted)" />,
     video: <Video size={32} color="var(--muted)" />,
@@ -77,9 +132,7 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
       </div>
       <div style={{ background: 'var(--bg3)', borderRadius: 12, padding: '14px 12px', minHeight: 80, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
         {!hasContent ? (
-          <div style={{ width: '100%', textAlign: 'center', color: 'var(--muted2)', fontSize: 12, padding: '16px 0' }}>
-            Preencha a mensagem para ver a prévia
-          </div>
+          <div style={{ width: '100%', textAlign: 'center', color: 'var(--muted2)', fontSize: 12, padding: '16px 0' }}>Preencha a mensagem para ver a prévia</div>
         ) : (
           <div style={{ maxWidth: '92%' }}>
             <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: message && !mediaUrl ? '8px 12px' : '6px', boxShadow: '0 1px 3px rgba(0,0,0,0.12)', minWidth: 80 }}>
@@ -111,8 +164,7 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
                 </div>
               )}
               {message && (
-                <div
-                  style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: type !== 'text' ? '4px 6px 2px' : 0 }}
+                <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: type !== 'text' ? '4px 6px 2px' : 0 }}
                   dangerouslySetInnerHTML={{ __html: message.replace(/\n/g, '<br/>') }}
                 />
               )}
@@ -123,9 +175,7 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
             {buttons && buttons.filter(b => b.text).length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
                 {buttons.filter(b => b.text).map((b, i) => (
-                  <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
-                    {b.text}
-                  </div>
+                  <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>{b.text}</div>
                 ))}
               </div>
             )}
@@ -136,7 +186,6 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
   )
 }
 
-/* ───── Modal de delay inline (na tabela de ativos) ───── */
 function DelayModal({ schedule, onClose, onSave, toast }) {
   const [minutes, setMinutes] = useState(String(schedule.delay_minutes || 0))
   const [saving, setSaving]   = useState(false)
@@ -164,17 +213,10 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
         <div style={{ padding: '20px 24px' }}>
           <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16, lineHeight: 1.5 }}>
             Minutos a aguardar <strong>após o horário agendado</strong> antes de iniciar o disparo.
-            Útil para atrasar um agendamento já criado sem precisar editá-lo.
           </p>
           <div className="form-group">
             <label className="label">Minutos de delay</label>
-            <input
-              className="input"
-              type="number" min="0" step="1"
-              value={minutes}
-              onChange={e => setMinutes(e.target.value)}
-              autoFocus
-            />
+            <input className="input" type="number" min="0" step="1" value={minutes} onChange={e => setMinutes(e.target.value)} autoFocus />
           </div>
           {parseInt(minutes) > 0 && (
             <div style={{ fontSize: 12, color: 'var(--accent)', marginTop: -8, marginBottom: 8 }}>
@@ -184,9 +226,7 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
         </div>
         <div className="modal-footer">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn btn-primary" onClick={save} disabled={saving}>
-            {saving ? 'Salvando...' : 'Salvar'}
-          </button>
+          <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button>
         </div>
       </div>
     </div>
@@ -201,7 +241,7 @@ export function Scheduled({ toast }) {
   const [modal, setModal]     = useState(false)
   const [loading, setLoading] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
-  const [delayTarget, setDelayTarget]   = useState(null)  // { schedule } para o modal de delay
+  const [delayTarget, setDelayTarget]   = useState(null)
   const fileRef = useRef()
 
   const initForm = {
@@ -212,6 +252,7 @@ export function Scheduled({ toast }) {
     recurrenceDays: [], recurrenceEndDate: '',
   }
   const [form, setForm]       = useState(initForm)
+  const [speedTick, setSpeedTick] = useState(2)   // 0=min 1=mid 2=max
   const [buttons, setButtons] = useState([])
   const [csvFile, setCsvFile] = useState(null)
 
@@ -222,9 +263,16 @@ export function Scheduled({ toast }) {
     return () => clearInterval(t)
   }, [])
 
-  async function loadList()    { try { const d = await api.getScheduled();          setList(d.scheduled || []) } catch {} }
-  async function loadHistory() { try { const d = await api.getScheduledHistory(50); setHistory(d.history || []) } catch {} }
+  async function loadList()    { try { const d = await api.getScheduled();           setList(d.scheduled || []) } catch {} }
+  async function loadHistory() { try { const d = await api.getScheduledHistory(50);  setHistory(d.history || []) } catch {} }
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
+
+  function changeType(t) {
+    setF('type', t)
+    setF('fileUrl', '')
+    setSelectedFile(null)
+    setSpeedTick(2)
+  }
 
   function toggleDay(d) {
     setForm(f => ({ ...f, recurrenceDays: f.recurrenceDays.includes(d) ? f.recurrenceDays.filter(x => x !== d) : [...f.recurrenceDays, d] }))
@@ -232,13 +280,16 @@ export function Scheduled({ toast }) {
 
   const days = [{ v: '0', l: 'Dom' }, { v: '1', l: 'Seg' }, { v: '2', l: 'Ter' }, { v: '3', l: 'Qua' }, { v: '4', l: 'Qui' }, { v: '5', l: 'Sex' }, { v: '6', l: 'Sáb' }]
 
-  function openModal() { setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); setModal(true) }
+  function openModal() { setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); setSpeedTick(2); setModal(true) }
 
   async function create(e) {
     e.preventDefault()
     if (form.leadsSource === 'csv' && !csvFile) { toast('Selecione um CSV', 'err'); return }
     setLoading(true)
     try {
+      const ratePerMinute = tickToRate(speedTick, form.type)
+      const ratePerSecond = Math.max(1, Math.round(ratePerMinute / 60))
+
       const fd = new FormData()
       Object.entries(form).forEach(([k, v]) => {
         if (k === 'recurrenceDays') fd.append(k, JSON.stringify(v))
@@ -246,17 +297,18 @@ export function Scheduled({ toast }) {
         else if (typeof v === 'boolean') fd.append(k, String(v))
         else if (v !== '') fd.append(k, v)
       })
+      fd.append('ratePerSecond', String(ratePerSecond))
       if (csvFile) fd.append('csv', csvFile)
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       await api.createScheduled(fd)
       toast('Agendamento criado', 'ok')
-      setModal(false); setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); loadList()
+      setModal(false); setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); setSpeedTick(2); loadList()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
   }
 
-  async function cancelOne(id)   { try { await api.cancelScheduled(id); toast('Cancelado', 'ok'); loadList() } catch (e) { toast(e.message, 'err') } }
+  async function cancelOne(id)    { try { await api.cancelScheduled(id); toast('Cancelado', 'ok'); loadList() } catch (e) { toast(e.message, 'err') } }
   async function cancelSeries(id) {
     if (!confirm('Cancelar toda a série?')) return
     try { await api.cancelSeries(id); toast('Série cancelada', 'ok'); loadList() } catch (e) { toast(e.message, 'err') }
@@ -266,8 +318,8 @@ export function Scheduled({ toast }) {
     setList(l => l.map(s => s.id === id ? { ...s, delay_minutes: mins } : s))
   }
 
-  const addBtn    = ()       => setButtons(b => [...b, { text: '', type: 'url', value: '' }])
-  const removeBtn = i        => setButtons(b => b.filter((_, j) => j !== i))
+  const addBtn    = ()        => setButtons(b => [...b, { text: '', type: 'url', value: '' }])
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
   return (
@@ -300,10 +352,7 @@ export function Scheduled({ toast }) {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr>
-                      <th>Label</th><th>Bot</th><th>Tipo</th><th>Status</th>
-                      <th>Agendado para</th><th>Delay</th><th>Recorrência</th><th></th>
-                    </tr>
+                    <tr><th>Label</th><th>Bot</th><th>Tipo</th><th>Status</th><th>Agendado para</th><th>Delay</th><th>Recorrência</th><th></th></tr>
                   </thead>
                   <tbody>
                     {list.map(s => (
@@ -314,14 +363,9 @@ export function Scheduled({ toast }) {
                         <td><StatusBadge status={s.status} /></td>
                         <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
                         <td>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setDelayTarget(s)}
-                            title="Configurar delay"
-                            style={{ gap: 4, color: s.delay_minutes > 0 ? 'var(--accent)' : 'var(--muted)' }}
-                          >
-                            <Clock size={11} />
-                            {s.delay_minutes > 0 ? `+${s.delay_minutes}min` : '—'}
+                          <button className="btn btn-ghost btn-sm" onClick={() => setDelayTarget(s)} title="Configurar delay"
+                            style={{ gap: 4, color: s.delay_minutes > 0 ? 'var(--accent)' : 'var(--muted)' }}>
+                            <Clock size={11} />{s.delay_minutes > 0 ? `+${s.delay_minutes}min` : '—'}
                           </button>
                         </td>
                         <td>
@@ -376,14 +420,8 @@ export function Scheduled({ toast }) {
         </div>
       )}
 
-      {/* Modal de delay */}
       {delayTarget && (
-        <DelayModal
-          schedule={delayTarget}
-          onClose={() => setDelayTarget(null)}
-          onSave={mins => updateDelayInList(delayTarget.id, mins)}
-          toast={toast}
-        />
+        <DelayModal schedule={delayTarget} onClose={() => setDelayTarget(null)} onSave={mins => updateDelayInList(delayTarget.id, mins)} toast={toast} />
       )}
 
       {modal && (
@@ -395,7 +433,7 @@ export function Scheduled({ toast }) {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', flex: 1, overflow: 'hidden' }}>
-              {/* Esquerda: formulário */}
+              {/* Esquerda */}
               <form id="sched-form" onSubmit={create} style={{ overflowY: 'auto', padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
 
                 <div className="grid-2">
@@ -415,7 +453,7 @@ export function Scheduled({ toast }) {
                 <div className="grid-2">
                   <div className="form-group">
                     <label className="label">Tipo de mensagem</label>
-                    <select className="select" value={form.type} onChange={e => { setF('type', e.target.value); setF('fileUrl', ''); setSelectedFile(null) }}>
+                    <select className="select" value={form.type} onChange={e => changeType(e.target.value)}>
                       <option value="text">Texto</option>
                       <option value="photo">Foto</option>
                       <option value="video">Vídeo</option>
@@ -436,7 +474,7 @@ export function Scheduled({ toast }) {
                   <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
                 </div>
 
-                {/* Botões */}
+                {/* Botões inline */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <span className="label" style={{ margin: 0 }}>Botões inline</span>
                   {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Botão</button>}
@@ -498,19 +536,14 @@ export function Scheduled({ toast }) {
                   </div>
                 )}
 
-                <div className="form-group">
-                  <label className="label">Velocidade</label>
-                  <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
-                    <Zap size={12} color="var(--accent)" />
-                    <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
-                      {form.type === 'text' ? '1.600' : '900'}/min
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
+                {/* Slider de velocidade */}
+                <div style={{ padding: '12px 14px', background: 'var(--bg3)', borderRadius: 10, marginBottom: 8, border: '1px solid var(--border)' }}>
+                  <SpeedSlider tick={speedTick} onChange={setSpeedTick} fileType={form.type} />
                 </div>
 
                 <div className="divider" />
 
+                {/* Recorrência */}
                 <div className="form-group">
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
                     <input type="checkbox" checked={form.isRecurring} onChange={e => setF('isRecurring', e.target.checked)} />
@@ -557,13 +590,7 @@ export function Scheduled({ toast }) {
 
               {/* Direita: prévia + teste */}
               <div style={{ overflowY: 'auto', padding: '20px 16px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: 0 }}>
-                <MessagePreview
-                  type={form.type}
-                  message={form.message}
-                  buttons={buttons}
-                  fileUrl={form.fileUrl}
-                  selectedFile={selectedFile}
-                />
+                <MessagePreview type={form.type} message={form.message} buttons={buttons} fileUrl={form.fileUrl} selectedFile={selectedFile} />
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
                   <TestSender
                     botId={form.botId} bots={bots}

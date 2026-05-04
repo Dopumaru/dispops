@@ -2,7 +2,68 @@ import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play } from 'lucide-react'
 
-/* ── Editor WYSIWYG ──────────────────────────────────────────────────────────────────── */
+/* ── Limites de velocidade por tipo ─────────────────────────────────────────── */
+const RATE_LIMITS = {
+  text:       { min: 100, mid: 860,  max: 1600 },
+  photo:      { min: 60,  mid: 480,  max: 900  },
+  video:      { min: 60,  mid: 480,  max: 900  },
+  audio:      { min: 60,  mid: 480,  max: 900  },
+  voice:      { min: 60,  mid: 480,  max: 900  },
+  document:   { min: 60,  mid: 480,  max: 900  },
+  animation:  { min: 60,  mid: 480,  max: 900  },
+  video_note: { min: 60,  mid: 480,  max: 900  },
+}
+function getLimits(type) { return RATE_LIMITS[type] || RATE_LIMITS.text }
+
+/* slider step 0=min 1=mid 2=max */
+function tickToRate(tick, type) {
+  const { min, mid, max } = getLimits(type)
+  return [min, mid, max][tick] ?? max
+}
+function rateToMsg(rps) {
+  if (rps >= 1000) return `${(rps/1000).toFixed(1).replace(/\.0$/, '')}k/min`
+  return `${rps}/min`
+}
+
+/* ── SpeedSlider ─────────────────────────────────────────────────────────────── */
+function SpeedSlider({ tick, onChange, fileType }) {
+  const { min, mid, max } = getLimits(fileType)
+  const labels = [
+    { t: 0, label: 'Mín', val: min },
+    { t: 1, label: 'Médio', val: mid },
+    { t: 2, label: 'Máx', val: max },
+  ]
+  const pct = tick * 50
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <label className="label" style={{ margin: 0 }}>Velocidade</label>
+        <span style={{ fontSize: 12, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 4 }}>
+          <Zap size={11} />{rateToMsg(tickToRate(tick, fileType))}
+        </span>
+      </div>
+      <div style={{ position: 'relative', paddingBottom: 20 }}>
+        <input
+          type="range" min={0} max={2} step={1} value={tick}
+          onChange={e => onChange(Number(e.target.value))}
+          style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer', height: 4 }}
+        />
+        {/* tick labels */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
+          {labels.map(({ t, label, val }) => (
+            <div key={t} onClick={() => onChange(t)}
+              style={{ display: 'flex', flexDirection: 'column', alignItems: t === 0 ? 'flex-start' : t === 2 ? 'flex-end' : 'center', cursor: 'pointer', userSelect: 'none' }}>
+              <span style={{ fontSize: 10, fontWeight: 600, color: tick === t ? 'var(--accent)' : 'var(--muted)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>{label}</span>
+              <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: tick === t ? 'var(--accent)' : 'var(--muted2)' }}>{rateToMsg(val)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ── Editor WYSIWYG ──────────────────────────────────────────────────────────── */
 function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
@@ -37,7 +98,7 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── Preview ────────────────────────────────────────────────────────────────────────── */
+/* ── Preview ─────────────────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -90,7 +151,7 @@ function MediaChip({ icon, label }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
 }
 
-/* ── TestSender ───────────────────────────────────────────────────────────────────────── */
+/* ── TestSender ──────────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
@@ -190,7 +251,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ─────────────────────────────────────────────────────────────────── */
+/* ── SheetsLeadsPicker ───────────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -239,13 +300,14 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
   )
 }
 
-/* ── Campaigns ─────────────────────────────────────────────────────────────────────── */
+/* ── Campaigns ───────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
+  const [speedTick, setSpeedTick]   = useState(2)   // 0=min 1=mid 2=max
   const [buttons, setButtons] = useState([])
   const [leadsSource, setLeadsSource] = useState('csv')
   const [csvFile, setCsvFile]         = useState(null)
@@ -255,8 +317,16 @@ export function Campaigns({ toast }) {
   const [sheetsLoading, setSheetsLoading] = useState(false)
   const [selectedFile, setSelectedFile]   = useState(null)
   const [loading, setLoading]   = useState(false)
-  const [canceling, setCanceling] = useState(null)  // id da campanha sendo cancelada
+  const [canceling, setCanceling] = useState(null)
   const csvRef = useRef()
+
+  // Quando muda o tipo de arquivo, reseta o slider para máximo do novo tipo
+  function changeFileType(t) {
+    setF('fileType', t)
+    setF('fileUrl', '')
+    setSelectedFile(null)
+    setSpeedTick(2)
+  }
 
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
@@ -311,6 +381,9 @@ export function Campaigns({ toast }) {
     if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
     setLoading(true)
     try {
+      const ratePerMinute = tickToRate(speedTick, form.fileType)
+      const ratePerSecond = Math.max(1, Math.round(ratePerMinute / 60))
+
       const fd = new FormData()
       if (leadsSource === 'csv') {
         fd.append('csv', csvFile)
@@ -321,6 +394,7 @@ export function Campaigns({ toast }) {
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
       }
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
+      fd.append('ratePerSecond', String(ratePerSecond))
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       const d = await api.createCampaign(fd)
@@ -331,39 +405,31 @@ export function Campaigns({ toast }) {
     finally { setLoading(false) }
   }
 
-  // Cancela a campanha e drena a fila do Redis imediatamente.
   async function cancel(id) {
     if (canceling) return
     setCanceling(id)
     try {
       await api.cancelCampaign(id)
-      try {
-        await api.drainQueue()
-      } catch (drainErr) {
+      try { await api.drainQueue() } catch (drainErr) {
         console.warn('drain falhou:', drainErr.message)
         toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
-        loadActive()
-        return
+        loadActive(); return
       }
       toast('Campanha cancelada e fila limpa', 'ok')
       loadActive()
-    } catch (e) {
-      toast(e.message, 'err')
-    } finally {
-      setCanceling(null)
-    }
+    } catch (e) { toast(e.message, 'err') }
+    finally { setCanceling(null) }
   }
 
   async function pause(id) {
     try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
-
   async function resume(id) {
     try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
-  const addBtn    = ()       => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
-  const removeBtn = i        => setButtons(b => b.filter((_, j) => j !== i))
+  const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
   return (
@@ -406,7 +472,7 @@ export function Campaigns({ toast }) {
                 </div>
                 <div>
                   <label className="label">Tipo de mensagem</label>
-                  <select className="select" value={form.fileType} onChange={e => { setF('fileType', e.target.value); setF('fileUrl', ''); setSelectedFile(null) }}>
+                  <select className="select" value={form.fileType} onChange={e => changeFileType(e.target.value)}>
                     <option value="text">Texto</option>
                     <option value="photo">Foto</option>
                     <option value="video">Vídeo</option>
@@ -447,83 +513,61 @@ export function Campaigns({ toast }) {
               }
             </div>
 
-            {/* Fonte de leads + disparar */}
+            {/* Leads + velocidade + disparar */}
             <div className="card" style={{ padding: '16px 20px' }}>
 
               {/* Toggle CSV / Sheets */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
-                <button
-                  type="button"
-                  onClick={() => switchLeadsSource('csv')}
-                  style={{
-                    flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
-                    background: leadsSource === 'csv' ? 'var(--bg2)' : 'transparent',
-                    color: leadsSource === 'csv' ? 'var(--text)' : 'var(--muted)',
-                    boxShadow: leadsSource === 'csv' ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
-                  }}
-                >
-                  <Upload size={12} /> CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchLeadsSource('sheets')}
-                  style={{
-                    flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
-                    background: leadsSource === 'sheets' ? 'var(--bg2)' : 'transparent',
-                    color: leadsSource === 'sheets' ? 'var(--text)' : 'var(--muted)',
-                    boxShadow: leadsSource === 'sheets' ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
-                  }}
-                >
-                  <Table2 size={12} /> Google Sheets
-                </button>
+                {[['csv', 'CSV', <Upload size={12} />], ['sheets', 'Google Sheets', <Table2 size={12} />]].map(([v, l, icon]) => (
+                  <button key={v} type="button" onClick={() => switchLeadsSource(v)}
+                    style={{
+                      flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
+                      background: leadsSource === v ? 'var(--bg2)' : 'transparent',
+                      color: leadsSource === v ? 'var(--text)' : 'var(--muted)',
+                      boxShadow: leadsSource === v ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
+                    }}
+                  >{icon} {l}</button>
+                ))}
               </div>
 
               {leadsSource === 'csv' ? (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 12, alignItems: 'flex-end' }}>
-                  <div>
-                    <label className="label">Arquivo CSV *</label>
-                    <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
-                    {csvFile ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
-                        <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
-                        <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
-                        <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
-                      </div>
-                    ) : (
-                      <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
-                        <Upload size={13} /> Selecionar CSV
-                      </button>
-                    )}
-                    <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
-                  </div>
-                  <div>
-                    <label className="label">Velocidade</label>
-                    <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
-                      <Zap size={12} color="var(--accent)" />
-                      <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
-                        {form.fileType === 'text' ? '1.600' : '900'}/min
-                      </span>
+                <div>
+                  <label className="label">Arquivo CSV *</label>
+                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
+                  {csvFile ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 4 }}>
+                      <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+                      <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
+                      <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0 }}><X size={12} /></button>
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
-                  </div>
+                  ) : (
+                    <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center', marginBottom: 4 }} onClick={() => csvRef.current.click()}>
+                      <Upload size={13} /> Selecionar CSV
+                    </button>
+                  )}
+                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 16 }}>Coluna obrigatória: <span className="mono">id</span></div>
                 </div>
               ) : (
-                <SheetsLeadsPicker
-                  sheetsUrl={sheetsUrl} onSheetsUrl={setSheetsUrl}
-                  sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
-                  sheetsTotal={sheetsTotal}
-                  onLoad={loadSheetsLeads}
-                  loading={sheetsLoading}
-                />
+                <div style={{ marginBottom: 16 }}>
+                  <SheetsLeadsPicker
+                    sheetsUrl={sheetsUrl} onSheetsUrl={setSheetsUrl}
+                    sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
+                    sheetsTotal={sheetsTotal}
+                    onLoad={loadSheetsLeads}
+                    loading={sheetsLoading}
+                  />
+                </div>
               )}
 
-              <div style={{ marginTop: 14 }}>
-                <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
-                  {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
-                </button>
+              {/* Slider de velocidade */}
+              <div style={{ padding: '12px 14px', background: 'var(--bg3)', borderRadius: 10, marginBottom: 14, border: '1px solid var(--border)' }}>
+                <SpeedSlider tick={speedTick} onChange={setSpeedTick} fileType={form.fileType} />
               </div>
+
+              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
+                {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
+              </button>
             </div>
           </div>
 
@@ -572,17 +616,11 @@ export function Campaigns({ toast }) {
                           <td>
                             <div style={{ display: 'flex', gap: 6 }}>
                               {isPaused
-                                ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} title="Retomar"><Play size={12} /> Retomar</button>
-                                : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} title="Pausar"><Pause size={12} /> Pausar</button>
+                                ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)}><Play size={12} /> Retomar</button>
+                                : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)}><Pause size={12} /> Pausar</button>
                               }
-                              <button
-                                className="btn btn-danger btn-sm"
-                                onClick={() => cancel(c.id)}
-                                disabled={isCanceling}
-                                title="Cancela e limpa a fila do Redis"
-                              >
-                                <StopCircle size={12} />
-                                {isCanceling ? 'Cancelando...' : 'Cancelar'}
+                              <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)} disabled={isCanceling}>
+                                <StopCircle size={12} />{isCanceling ? 'Cancelando...' : 'Cancelar'}
                               </button>
                             </div>
                           </td>
