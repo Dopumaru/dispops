@@ -25,22 +25,29 @@ export const api = {
   deleteBot:   (id)       => req('DELETE', `/api/bots/${id}`),
 
   // Campanhas
-  getCampaigns:    ()     => req('GET', '/api/campaigns'),
+  getCampaigns:      ()   => req('GET', '/api/campaigns'),
   getCampaignStatus: (id) => req('GET', `/api/campaigns/${id}/status`),
-  cancelCampaign:  (id)   => req('POST', `/api/campaigns/${id}/cancel`),
-  createCampaign:  (form) => req('POST', '/api/campaigns', form, true),
+  createCampaign:    (form) => req('POST', '/api/campaigns', form, true),
+  cancelCampaign:    (id) => req('POST', `/api/campaigns/${id}/cancel`),
+  pauseCampaign:     (id) => req('POST', `/api/campaigns/${id}/pause`),
+  resumeCampaign:    (id) => req('POST', `/api/campaigns/${id}/resume`),
+
+  // Admin
+  // Drena todos os jobs da fila BullMQ e limpa as flags Redis de campanha.
+  // Chamado automaticamente após cancelar uma campanha.
+  drainQueue: () => req('POST', '/api/admin/queue/drain'),
 
   // Agendamentos
-  getScheduled:    ()     => req('GET', '/api/scheduled'),
+  getScheduled:        ()          => req('GET', '/api/scheduled'),
   getScheduledHistory: (limit = 50) => req('GET', `/api/scheduled/history?limit=${limit}`),
-  createScheduled: (form) => req('POST', '/api/scheduled', form, true),
-  patchScheduled:  (id, data) => req('PATCH', `/api/scheduled/${id}`, data),
-  cancelScheduled: (id)   => req('POST', `/api/scheduled/${id}/cancel`),
-  cancelSeries:    (id)   => req('POST', `/api/scheduled/${id}/cancel-series`),
+  createScheduled:     (form)      => req('POST', '/api/scheduled', form, true),
+  patchScheduled:      (id, data)  => req('PATCH', `/api/scheduled/${id}`, data),
+  cancelScheduled:     (id)        => req('POST', `/api/scheduled/${id}/cancel`),
+  cancelSeries:        (id)        => req('POST', `/api/scheduled/${id}/cancel-series`),
 
   // Sheets
-  getSheetsLeads:  (url, tag) => req('GET', `/api/sheets-leads?url=${encodeURIComponent(url)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`),
+  getSheetsLeads: (url, tag) => req('GET', `/api/sheets-leads?url=${encodeURIComponent(url)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`),
 
   // Dashboard
-  getDashboard:    ()     => req('GET', '/api/dashboard'),
+  getDashboard: () => req('GET', '/api/dashboard'),
 }
