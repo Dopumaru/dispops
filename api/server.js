@@ -108,6 +108,31 @@ function getAutoRps(fileType) {
   return t === 'text' ? (1600 / 60) : (900 / 60)
 }
 
+// Limites por tipo de mídia — espelha o SpeedSlider do frontend
+const RPS_LIMITS = {
+  text:       { min: 5,  max: 28 },
+  photo:      { min: 3,  max: 15 },
+  video:      { min: 2,  max: 10 },
+  audio:      { min: 2,  max: 10 },
+  voice:      { min: 2,  max: 10 },
+  document:   { min: 2,  max: 12 },
+  animation:  { min: 2,  max: 10 },
+  video_note: { min: 1,  max: 8  },
+}
+
+/**
+ * Valida e normaliza o ratePerSecond enviado pelo cliente.
+ * Se não informado, usa o máximo permitido para o tipo.
+ * Sempre clamp entre min e max do tipo.
+ */
+function resolveRps(ratePerSecond, fileType) {
+  const t      = String(fileType || 'text').toLowerCase()
+  const limits = RPS_LIMITS[t] || RPS_LIMITS.text
+  const parsed = parseFloat(ratePerSecond)
+  if (!parsed || isNaN(parsed)) return limits.max
+  return Math.max(limits.min, Math.min(limits.max, parsed))
+}
+
 function formatEta(seconds) {
   if (!seconds || seconds <= 0) return 'concluído'
   if (seconds < 60)  return `${seconds}s`
@@ -157,7 +182,7 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
 
-  const rps = Math.min(ratePerSecond || getAutoRps(fileType), 27)
+  const rps = resolveRps(ratePerSecond, fileType)
   const delayBetween = Math.round(1000 / rps)
 
   const jobs = leads.map((lead, i) => {
@@ -171,6 +196,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
         caption: caption || undefined, fileUrl: fileUrl || undefined,
         fileType: fileType || undefined, buttons: buttons || [],
         parseMode: parseMode || undefined, startedAt: Date.now(),
+        maxRps: rps,
       },
       opts: { delay: jitterMs + i * delayBetween, jobId: `${campaignId}:${lead.id}:${i}` },
     }
@@ -183,7 +209,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
 
   await redis.set(
     `dispops:campaign:${campaignId}:eta_meta`,
-    JSON.stringify({ total: leads.length, rps, startedAt: Date.now(), tokenKey: botToken || '' }),
+    JSON.stringify({ total: leads.length, rps, maxRps: rps, startedAt: Date.now(), tokenKey: botToken || '' }),
     'EX', 86400
   )
 
@@ -317,7 +343,9 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
     if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
 
     const campaignId = crypto.randomBytes(10).toString('hex')
-    const ratePerSec = getAutoRps(fileType)
+
+    // Usa o ratePerSecond enviado pelo frontend, validado pelos limites do tipo
+    const ratePerSec = resolveRps(req.body.ratePerSecond, fileType)
 
     const acquired = await acquireBotLock(bot.token, campaignId)
     if (!acquired) {
@@ -587,7 +615,7 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
     if (activeCount >= SCHEDULE_LIMIT)
       return res.status(400).json({ ok: false, error: `Limite de ${SCHEDULE_LIMIT} agendamentos ativos atingido` })
 
-    const ratePerSec = getAutoRps(fileType || type)
+    const ratePerSec = resolveRps(req.body.ratePerSecond, fileType || type)
 
     let leadsJson = null, leadsCount = 0
     if (req.file) {
@@ -754,7 +782,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
 
     await db.updateScheduledStatus(scheduleId, 'running', { leads_count: leads.length })
 
-    const effectiveRps = sc.rate_per_sec || getAutoRps(sc.file_type)
+    const effectiveRps = resolveRps(sc.rate_per_sec, sc.file_type)
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({

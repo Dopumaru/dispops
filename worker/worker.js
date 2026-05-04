@@ -17,9 +17,6 @@ const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api
 const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
 const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
-// CRON_ENABLED=true  → este worker roda o cron de agendamentos
-// CRON_ENABLED=false → este worker só processa jobs da fila (scale horizontal)
-// Default: true para manter compatibilidade com deploy de instância única
 const CRON_ENABLED = (process.env.CRON_ENABLED ?? 'true') === 'true'
 
 log.boot('WORKER', `${WORKER_NAME} iniciando`, {
@@ -28,9 +25,6 @@ log.boot('WORKER', `${WORKER_NAME} iniciando`, {
 })
 
 // ── AIMD ──────────────────────────────────────────────────────────────────────
-// Controla taxa de envio por token de bot de forma adaptativa:
-// sobe +1 msg/s a cada 20 envios com sucesso, cai ×0.5 ao receber 429.
-// Estado fica no Redis → compartilhado entre todos os workers.
 
 const AIMD_MIN            = 1
 const AIMD_MAX            = 28
@@ -89,16 +83,26 @@ async function isThrottled(tokenKey) {
   return (await redis.exists(rlKey(tokenKey, 'throttle'))) === 1
 }
 
-async function waitForSlot(tokenKey) {
+/**
+ * Aguarda o slot de envio respeitando:
+ * 1. O delay AIMD global do token (compartilhado via Redis entre workers)
+ * 2. O teto maxRps configurado pelo usuário para esta campanha
+ *    — o AIMD pode subir livremente, mas o delay nunca ficará abaixo
+ *    do mínimo imposto por maxRps.
+ */
+async function waitForSlot(tokenKey, maxRps) {
   const raw = await redis.get(rlKey(tokenKey, 'delay_ms'))
-  const delayMs = raw ? parseInt(raw) : 100
+  const aimdDelayMs = raw ? parseInt(raw) : 100
+
+  // Se o usuário configurou um teto, garante que o delay nunca seja menor
+  const minDelayFromCap = maxRps && maxRps > 0 ? Math.ceil(1000 / maxRps) : 0
+  const delayMs = Math.max(aimdDelayMs, minDelayFromCap)
+
   if (delayMs <= 0) return
   await new Promise(r => setTimeout(r, delayMs))
 }
 
 // ── Bot cache ──────────────────────────────────────────────────────────────────
-// Instâncias de TelegramBot são criadas uma vez por token e reutilizadas.
-// O cache é local ao processo — cada worker mantém o seu.
 
 const botCache         = new Map()
 const botUsernameCache = new Map()
@@ -159,17 +163,6 @@ async function isCampaignPaused(campaignId) {
   return (await redis.exists(`dispops:campaign:${campaignId}:paused`)) === 1
 }
 
-/**
- * Bloqueia o job com sleep-loop enquanto a campanha estiver pausada.
- * Não usa moveToDelayed() — isso causaria "Missing lock" no BullMQ porque
- * o job já está com o lock adquirido. O job segura o slot e faz polling leve
- * no Redis até o resume() remover a flag de pausa.
- *
- * Com múltiplos workers: cada worker que tiver um job dessa campanha
- * vai pausar individualmente. O slot é liberado quando a campanha retomar.
- * Para campanhas 100k+ com concurrency=30, isso é aceitável — o overhead
- * de 30 sleeps paralelos de 3s é mínimo comparado ao custo de reagendar jobs.
- */
 async function waitWhilePaused(campaignId) {
   if (!await isCampaignPaused(campaignId)) return
 
@@ -193,7 +186,6 @@ async function waitWhilePaused(campaignId) {
 }
 
 // ── Contadores ────────────────────────────────────────────────────────────────
-// HINCRBY é atômico no Redis — seguro com múltiplos workers.
 
 async function incCampaign(campaignId, field) {
   if (!campaignId) return
@@ -330,7 +322,6 @@ async function sendTelegram(bot, tokenKey, payload) {
 }
 
 // ── Progresso de campanha (milestones) ───────────────────────────────────────
-// SET NX garante que apenas um worker loga cada milestone.
 
 async function logCampaignProgress(campaignId) {
   if (!campaignId) return
@@ -370,7 +361,7 @@ async function logCampaignProgress(campaignId) {
   } catch { /* não bloqueia o job */ }
 }
 
-// ── Log início de campanha (apenas uma vez, via SET NX) ──────────────────────
+// ── Log início de campanha ────────────────────────────────────────────────────
 
 async function logCampaignStart(campaignId) {
   if (!campaignId) return
@@ -384,6 +375,7 @@ async function logCampaignStart(campaignId) {
         id:     campaignId.slice(0, 8) + '…',
         leads:  meta.total || '?',
         rate:   (meta.rps || '?') + 'msg/s',
+        maxRps: meta.maxRps ? meta.maxRps + 'msg/s (cap)' : 'sem cap',
         worker: WORKER_NAME,
       })
     }
@@ -391,7 +383,6 @@ async function logCampaignStart(campaignId) {
 }
 
 // ── Log fim de campanha ───────────────────────────────────────────────────────
-// SET NX garante que apenas um dos workers finaliza a campanha no banco.
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return
@@ -462,14 +453,13 @@ const worker = new Worker(
     const data       = job.data
     const campaignId = data.campaignId
     const tokenKey   = data.botToken || DEFAULT_TOKEN || ''
+    const maxRps     = data.maxRps || null
 
     if (await isCampaignCanceled(campaignId)) {
       await incCampaign(campaignId, 'canceled')
       return { ok: true, canceled: true }
     }
 
-    // Pausa: segura o lock do job com sleep-loop até retomar.
-    // Seguro com múltiplos workers — cada um pausa/retoma independentemente.
     await waitWhilePaused(campaignId)
 
     if (await isCampaignCanceled(campaignId)) {
@@ -490,10 +480,8 @@ const worker = new Worker(
       return { ok: false, throttled: true }
     }
 
-    // waitForSlot respeita o delay AIMD do token — compartilhado via Redis.
-    // Com múltiplos workers disputando o mesmo token, o delay por slot
-    // distribui naturalmente o ritmo entre os workers.
-    await waitForSlot(tokenKey)
+    // Respeita tanto o AIMD do token quanto o teto máximo configurado pelo usuário
+    await waitForSlot(tokenKey, maxRps)
 
     await logCampaignStart(campaignId)
 
@@ -580,12 +568,9 @@ worker.on('error', err => {
 })
 
 // ── CRON: agendamentos ────────────────────────────────────────────────────────
-// Apenas o worker com CRON_ENABLED=true roda o cron.
-// Lock distribuído Redis (SET NX EX) garante que em caso de race condition
-// entre múltiplos workers com cron ativo, apenas um processa cada ciclo.
 
 const CRON_LOCK_KEY = 'dispops:cron:lock'
-const CRON_LOCK_TTL = Math.ceil(CRON_INTERVAL_MS / 1000) + 5  // TTL ligeiramente maior que o intervalo
+const CRON_LOCK_TTL = Math.ceil(CRON_INTERVAL_MS / 1000) + 5
 
 async function acquireCronLock() {
   const result = await redis.set(CRON_LOCK_KEY, WORKER_NAME, 'NX', 'EX', CRON_LOCK_TTL)
@@ -594,7 +579,7 @@ async function acquireCronLock() {
 
 async function runScheduledCampaigns() {
   const acquired = await acquireCronLock()
-  if (!acquired) return  // outro worker está rodando este ciclo
+  if (!acquired) return
 
   try {
     const pending = await db.getPendingScheduled()
@@ -617,8 +602,6 @@ async function runScheduledCampaigns() {
 }
 
 async function recoverStuckFetchingLeads() {
-  // Só roda no worker com CRON ativo — não precisa de lock separado
-  // pois já está dentro do contexto do cron lock acima.
   try {
     const stuck = await db.getStuckFetchingLeads(STUCK_FETCHING_MS)
     if (!stuck.length) return
@@ -695,9 +678,7 @@ async function processSingleScheduled(sc) {
   }
 }
 
-// ── Recovery no boot: campanhas zumbi ─────────────────────────────────────────
-// Detecta campanhas que ficaram 'running' após crash e as finaliza.
-// Roda apenas no worker com CRON ativo para evitar race condition no boot.
+// ── Recovery no boot ──────────────────────────────────────────────────────────
 
 async function recoverZombieCampaigns() {
   if (!CRON_ENABLED) return
@@ -741,7 +722,7 @@ async function recoverZombieCampaigns() {
   }
 }
 
-// ── Inicia CRON (somente se CRON_ENABLED) ────────────────────────────────────
+// ── Inicia CRON ───────────────────────────────────────────────────────────────
 
 if (CRON_ENABLED) {
   setTimeout(async () => {
