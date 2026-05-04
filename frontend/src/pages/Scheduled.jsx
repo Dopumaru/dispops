@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye } from 'lucide-react'
 import { TestSender } from './Campaigns'
 
 function StatusBadge({ status }) {
@@ -47,6 +47,140 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 90 }) {
       <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
         style={{ width: '100%', minHeight, padding: '9px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
       />
+    </div>
+  )
+}
+
+/* ───── Prévia de mensagem estilo Telegram ───── */
+function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
+  const mediaUrl = useMemo(() => {
+    if (selectedFile) return URL.createObjectURL(selectedFile)
+    return fileUrl || null
+  }, [selectedFile, fileUrl])
+
+  const hasContent = message || mediaUrl || (buttons && buttons.length > 0)
+
+  const mediaIcon = {
+    photo: <Image size={32} color="var(--muted)" />,
+    video: <Video size={32} color="var(--muted)" />,
+    video_note: <Video size={32} color="var(--muted)" />,
+    audio: <Mic size={32} color="var(--muted)" />,
+    voice: <Mic size={32} color="var(--muted)" />,
+    document: <FileText size={32} color="var(--muted)" />,
+  }
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+        <Eye size={13} color="var(--muted)" />
+        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Prévia</span>
+      </div>
+
+      {/* Fundo simulando chat */}
+      <div style={{
+        background: 'var(--bg3)',
+        borderRadius: 12,
+        padding: '14px 12px',
+        minHeight: 80,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+      }}>
+        {!hasContent ? (
+          <div style={{ width: '100%', textAlign: 'center', color: 'var(--muted2)', fontSize: 12, padding: '16px 0' }}>
+            Preencha a mensagem para ver a prévia
+          </div>
+        ) : (
+          <div style={{ maxWidth: '92%' }}>
+            {/* Balão */}
+            <div style={{
+              background: 'var(--bg2)',
+              border: '1px solid var(--border)',
+              borderRadius: '4px 14px 14px 14px',
+              padding: message && !mediaUrl ? '8px 12px' : '6px',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
+              minWidth: 80,
+            }}>
+              {/* Mídia */}
+              {(type !== 'text') && (
+                <div style={{
+                  borderRadius: 10,
+                  overflow: 'hidden',
+                  marginBottom: message ? 6 : 0,
+                  background: 'var(--bg3)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: 90,
+                }}>
+                  {mediaUrl && (type === 'photo') && (
+                    <img src={mediaUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />
+                  )}
+                  {mediaUrl && (type === 'video' || type === 'video_note') && (
+                    <video src={mediaUrl} style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} controls={false} muted />
+                  )}
+                  {mediaUrl && (type === 'audio' || type === 'voice') && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
+                      <Mic size={18} color="var(--accent)" />
+                      <div style={{ flex: 1, height: 3, background: 'var(--border)', borderRadius: 4 }}>
+                        <div style={{ width: '35%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} />
+                      </div>
+                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>0:00</span>
+                    </div>
+                  )}
+                  {mediaUrl && type === 'document' && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
+                      <FileText size={20} color="var(--accent)" />
+                      <span style={{ fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>
+                        {selectedFile ? selectedFile.name : 'documento'}
+                      </span>
+                    </div>
+                  )}
+                  {!mediaUrl && (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 20, opacity: 0.5 }}>
+                      {mediaIcon[type] || <Image size={32} color="var(--muted)" />}
+                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>Sem arquivo</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Texto */}
+              {message && (
+                <div
+                  style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: type !== 'text' ? '4px 6px 2px' : 0 }}
+                  dangerouslySetInnerHTML={{ __html: message.replace(/\n/g, '<br/>') }}
+                />
+              )}
+
+              {/* Horário simulado */}
+              <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
+                {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
+              </div>
+            </div>
+
+            {/* Botões inline */}
+            {buttons && buttons.filter(b => b.text).length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
+                {buttons.filter(b => b.text).map((b, i) => (
+                  <div key={i} style={{
+                    background: 'var(--bg2)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 8,
+                    padding: '6px 12px',
+                    fontSize: 12,
+                    color: 'var(--accent)',
+                    textAlign: 'center',
+                    fontWeight: 500,
+                  }}>
+                    {b.text}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -99,7 +233,6 @@ export function Scheduled({ toast }) {
       const fd = new FormData()
       Object.entries(form).forEach(([k, v]) => {
         if (k === 'recurrenceDays') fd.append(k, JSON.stringify(v))
-        // Converter scheduledAt (datetime-local sem timezone) para UTC ISO string
         else if (k === 'scheduledAt' && v) fd.append(k, new Date(v).toISOString())
         else if (typeof v === 'boolean') fd.append(k, String(v))
         else if (v !== '') fd.append(k, v)
@@ -216,13 +349,13 @@ export function Scheduled({ toast }) {
 
       {modal && (
         <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
-          <div className="modal" style={{ maxWidth: 820, maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <div className="modal" style={{ maxWidth: 860, maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             <div className="modal-header">
               <span className="modal-title">Novo agendamento</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 280px', flex: 1, overflow: 'hidden' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', flex: 1, overflow: 'hidden' }}>
               {/* Esquerda: formulário */}
               <form id="sched-form" onSubmit={create} style={{ overflowY: 'auto', padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
 
@@ -389,14 +522,24 @@ export function Scheduled({ toast }) {
                 )}
               </form>
 
-              {/* Direita: teste */}
-              <div style={{ overflowY: 'auto', padding: '20px 16px', background: 'var(--bg)' }}>
-                <TestSender
-                  botId={form.botId} bots={bots}
-                  fileType={form.type} fileUrl={form.fileUrl} onFileUrl={v => setF('fileUrl', v)}
-                  selectedFile={selectedFile} onSelectedFile={setSelectedFile}
-                  message={form.message} buttons={buttons} toast={toast}
+              {/* Direita: prévia + teste */}
+              <div style={{ overflowY: 'auto', padding: '20px 16px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: 0 }}>
+                <MessagePreview
+                  type={form.type}
+                  message={form.message}
+                  buttons={buttons}
+                  fileUrl={form.fileUrl}
+                  selectedFile={selectedFile}
                 />
+
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
+                  <TestSender
+                    botId={form.botId} bots={bots}
+                    fileType={form.type} fileUrl={form.fileUrl} onFileUrl={v => setF('fileUrl', v)}
+                    selectedFile={selectedFile} onSelectedFile={setSelectedFile}
+                    message={form.message} buttons={buttons} toast={toast}
+                  />
+                </div>
               </div>
             </div>
 
