@@ -3,7 +3,7 @@ import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
-/* ── StatusBadge ─────────────────────────────────────────────────────────── */
+/* ── StatusBadge ─────────────────────────────────────────────────────────────── */
 function StatusBadge({ status }) {
   const map = {
     pending:        ['badge-yellow', 'Pendente'],
@@ -20,7 +20,7 @@ function StatusBadge({ status }) {
   return <span className={`badge ${cls}`}>{label}</span>
 }
 
-/* ── fmtDur ──────────────────────────────────────────────────────────────── */
+/* ── fmtDur ──────────────────────────────────────────────────────────────────── */
 function fmtDur(sec) {
   if (!sec) return '—'
   if (sec < 60) return `${sec}s`
@@ -28,7 +28,7 @@ function fmtDur(sec) {
   return s > 0 ? `${m}m ${s}s` : `${m}m`
 }
 
-/* ── fmtEta ──────────────────────────────────────────────────────────────── */
+/* ── fmtEta ──────────────────────────────────────────────────────────────────── */
 function fmtEta(sec) {
   if (!sec || sec <= 0) return 'concluído'
   if (sec < 60)  return `${sec}s`
@@ -40,7 +40,23 @@ function fmtEta(sec) {
   return m > 0 ? `${h}h ${m}m` : `${h}h`
 }
 
-/* ── EtaEstimate (painel de estimativa no formulário) ────────────────────── */
+/* ── countCsvIds — conta IDs numéricos válidos no CSV (browser) ─────────────── */
+function countCsvIds(text) {
+  const lines = text.split(/\r?\n/).filter(l => l.trim())
+  if (lines.length < 2) return 0
+  const headers = lines[0].split(',').map(h => h.trim().toLowerCase())
+  const idCol   = headers.indexOf('id') !== -1 ? headers.indexOf('id')
+                : headers.indexOf('chat_id') !== -1 ? headers.indexOf('chat_id') : 0
+  let count = 0
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].split(',')
+    const val  = (cols[idCol] || '').trim()
+    if (/^\d+$/.test(val)) count++
+  }
+  return count
+}
+
+/* ── EtaEstimate (painel de estimativa no formulário) ────────────────────────── */
 function EtaEstimate({ leadsCount, ratePerSecond }) {
   if (!leadsCount || leadsCount <= 0 || !ratePerSecond) return null
   const estimatedSeconds = Math.ceil(leadsCount / ratePerSecond)
@@ -67,7 +83,7 @@ function EtaEstimate({ leadsCount, ratePerSecond }) {
   )
 }
 
-/* ── EtaCell (célula da tabela com polling live) ─────────────────────────── */
+/* ── EtaCell (célula da tabela com polling live) ─────────────────────────────── */
 function EtaCell({ campaignId, status }) {
   const [eta, setEta] = useState(null)
 
@@ -102,7 +118,7 @@ function EtaCell({ campaignId, status }) {
   )
 }
 
-/* ── renderTelegramHtml ──────────────────────────────────────────────────── */
+/* ── renderTelegramHtml ──────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -114,7 +130,7 @@ function renderTelegramHtml(t) {
     .replace(/\n/g, '<br/>')
 }
 
-/* ── MsgEditor ───────────────────────────────────────────────────────────── */
+/* ── MsgEditor ───────────────────────────────────────────────────────────────── */
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
@@ -149,7 +165,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── MediaChip ───────────────────────────────────────────────────────────── */
+/* ── MediaChip ───────────────────────────────────────────────────────────────── */
 function MediaChip({ icon, label }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}>
@@ -159,7 +175,7 @@ function MediaChip({ icon, label }) {
   )
 }
 
-/* ── Preview (prévia no formulário de criação) ───────────────────────────── */
+/* ── Preview (prévia no formulário de criação) ───────────────────────────────── */
 function Preview({ message, buttons, fileType, selectedFile }) {
   const [objUrl, setObjUrl] = useState(null)
   useEffect(() => {
@@ -197,7 +213,7 @@ function Preview({ message, buttons, fileType, selectedFile }) {
   )
 }
 
-/* ── MessagePreviewModal ─────────────────────────────────────────────────── */
+/* ── MessagePreviewModal ─────────────────────────────────────────────────────── */
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
 
@@ -315,7 +331,7 @@ export function MessagePreviewModal({ item, onClose }) {
   )
 }
 
-/* ── TestSender ──────────────────────────────────────────────────────────── */
+/* ── TestSender ──────────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
@@ -389,7 +405,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
             onChange={e => { if (e.target.files[0] && onSelectedFile) onSelectedFile(e.target.files[0]) }} />
 
           {selectedFile ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', borderRadius: 8, border: '1px solid var(--border)', marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8 }}>
               <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
               <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedFile.name}</span>
               <button type="button" onClick={() => onSelectedFile && onSelectedFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
@@ -416,7 +432,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ───────────────────────────────────────────────────── */
+/* ── SheetsLeadsPicker ───────────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -453,7 +469,7 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
   )
 }
 
-/* ── Campaigns ───────────────────────────────────────────────────────────── */
+/* ── Campaigns ───────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
@@ -463,30 +479,46 @@ export function Campaigns({ toast }) {
   const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
   const [buttons, setButtons] = useState([])
   const [leadsSource, setLeadsSource] = useState('csv')
-  const [csvFile, setCsvFile]         = useState(null)
-  const [sheetsUrl, setSheetsUrl]     = useState('')
-  const [sheetsTag, setSheetsTag]     = useState('')
-  const [sheetsTotal, setSheetsTotal] = useState(null)
+  const [csvFile, setCsvFile]           = useState(null)
+  const [csvLeadsCount, setCsvLeadsCount] = useState(null)   // ← contagem parsada no browser
+  const [sheetsUrl, setSheetsUrl]       = useState('')
+  const [sheetsTag, setSheetsTag]       = useState('')
+  const [sheetsTotal, setSheetsTotal]   = useState(null)
   const [sheetsLoading, setSheetsLoading] = useState(false)
-  const [selectedFile, setSelectedFile]   = useState(null)
+  const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading]     = useState(false)
   const [canceling, setCanceling] = useState(null)
   const [toggling, setToggling]   = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
-  // ETA do disparo recém-iniciado (retornado pelo POST /api/campaigns)
   const [launchEta, setLaunchEta] = useState(null)
   const csvRef = useRef()
 
-  // Conta leads disponíveis para estimativa na montagem
-  const leadsCountForEta = leadsSource === 'csv'
-    ? (csvFile ? null : null)   // CSV: não sabemos sem parsear; mostra só ao confirmar
-    : (sheetsTotal ?? null)
+  // Total de leads disponível para EtaEstimate
+  const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount : sheetsTotal
 
   function handleFileTypeChange(newType) {
     setF('fileType', newType)
     setF('fileUrl', '')
     setSelectedFile(null)
     setRatePerSecond(getDefaultRate(newType))
+  }
+
+  // Parse do CSV no browser para extrair contagem de IDs válidos
+  function handleCsvSelect(file) {
+    setCsvFile(file)
+    setCsvLeadsCount(null)
+    setLaunchEta(null)
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = e => {
+      try {
+        const count = countCsvIds(e.target.result)
+        setCsvLeadsCount(count > 0 ? count : null)
+      } catch {
+        setCsvLeadsCount(null)
+      }
+    }
+    reader.readAsText(file, 'utf-8')
   }
 
   useEffect(() => {
@@ -514,6 +546,7 @@ export function Campaigns({ toast }) {
     setLeadsSource(src)
     setSheetsTotal(null)
     setCsvFile(null)
+    setCsvLeadsCount(null)
     setLaunchEta(null)
   }
 
@@ -567,7 +600,8 @@ export function Campaigns({ toast }) {
         'ok'
       )
       if (d.eta) setLaunchEta(d.eta)
-      setCsvFile(null); setSheetsTotal(null); setSheetsUrl(''); setSheetsTag('')
+      setCsvFile(null); setCsvLeadsCount(null)
+      setSheetsTotal(null); setSheetsUrl(''); setSheetsTag('')
       setTab('active'); loadActive()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
@@ -711,12 +745,18 @@ export function Campaigns({ toast }) {
               {leadsSource === 'csv' ? (
                 <div style={{ marginBottom: 16 }}>
                   <label className="label">Arquivo CSV *</label>
-                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => { setCsvFile(e.target.files[0]); setLaunchEta(null) }} />
+                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }}
+                    onChange={e => handleCsvSelect(e.target.files[0] || null)} />
                   {csvFile ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
                       <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
                       <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
-                      <button type="button" onClick={() => { setCsvFile(null); setLaunchEta(null) }} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
+                      {csvLeadsCount !== null && (
+                        <span style={{ fontSize: 11, color: 'var(--green)', fontFamily: 'var(--mono)', whiteSpace: 'nowrap', marginRight: 4 }}>
+                          {csvLeadsCount.toLocaleString('pt-BR')} ids
+                        </span>
+                      )}
+                      <button type="button" onClick={() => { setCsvFile(null); setCsvLeadsCount(null); setLaunchEta(null) }} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
                     </div>
                   ) : (
                     <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
@@ -743,9 +783,9 @@ export function Campaigns({ toast }) {
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
                 </div>
 
-                {/* ── ETA estimado (Google Sheets com leads já carregados) ── */}
-                {leadsSource === 'sheets' && sheetsTotal > 0 && (
-                  <EtaEstimate leadsCount={sheetsTotal} ratePerSecond={ratePerSecond} />
+                {/* ── ETA estimado (CSV ou Sheets com leads disponíveis) ── */}
+                {leadsCountForEta > 0 && !launchEta && (
+                  <EtaEstimate leadsCount={leadsCountForEta} ratePerSecond={ratePerSecond} />
                 )}
 
                 {/* ── ETA retornado após disparo confirmado ── */}
