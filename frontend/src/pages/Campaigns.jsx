@@ -1,69 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play } from 'lucide-react'
+import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
-/* ── Limites de velocidade por tipo ─────────────────────────────────────────── */
-const RATE_LIMITS = {
-  text:       { min: 100, mid: 860,  max: 1600 },
-  photo:      { min: 60,  mid: 480,  max: 900  },
-  video:      { min: 60,  mid: 480,  max: 900  },
-  audio:      { min: 60,  mid: 480,  max: 900  },
-  voice:      { min: 60,  mid: 480,  max: 900  },
-  document:   { min: 60,  mid: 480,  max: 900  },
-  animation:  { min: 60,  mid: 480,  max: 900  },
-  video_note: { min: 60,  mid: 480,  max: 900  },
-}
-function getLimits(type) { return RATE_LIMITS[type] || RATE_LIMITS.text }
-
-/* slider step 0=min 1=mid 2=max */
-function tickToRate(tick, type) {
-  const { min, mid, max } = getLimits(type)
-  return [min, mid, max][tick] ?? max
-}
-function rateToMsg(rps) {
-  if (rps >= 1000) return `${(rps/1000).toFixed(1).replace(/\.0$/, '')}k/min`
-  return `${rps}/min`
-}
-
-/* ── SpeedSlider ─────────────────────────────────────────────────────────────── */
-function SpeedSlider({ tick, onChange, fileType }) {
-  const { min, mid, max } = getLimits(fileType)
-  const labels = [
-    { t: 0, label: 'Mín', val: min },
-    { t: 1, label: 'Médio', val: mid },
-    { t: 2, label: 'Máx', val: max },
-  ]
-  const pct = tick * 50
-  return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-        <label className="label" style={{ margin: 0 }}>Velocidade</label>
-        <span style={{ fontSize: 12, fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 4 }}>
-          <Zap size={11} />{rateToMsg(tickToRate(tick, fileType))}
-        </span>
-      </div>
-      <div style={{ position: 'relative', paddingBottom: 20 }}>
-        <input
-          type="range" min={0} max={2} step={1} value={tick}
-          onChange={e => onChange(Number(e.target.value))}
-          style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer', height: 4 }}
-        />
-        {/* tick labels */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
-          {labels.map(({ t, label, val }) => (
-            <div key={t} onClick={() => onChange(t)}
-              style={{ display: 'flex', flexDirection: 'column', alignItems: t === 0 ? 'flex-start' : t === 2 ? 'flex-end' : 'center', cursor: 'pointer', userSelect: 'none' }}>
-              <span style={{ fontSize: 10, fontWeight: 600, color: tick === t ? 'var(--accent)' : 'var(--muted)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>{label}</span>
-              <span style={{ fontSize: 10, fontFamily: 'var(--mono)', color: tick === t ? 'var(--accent)' : 'var(--muted2)' }}>{rateToMsg(val)}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/* ── Editor WYSIWYG ──────────────────────────────────────────────────────────── */
+/* ── Editor WYSIWYG ─────────────────────────────────────────────────────── */
 function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
@@ -98,7 +38,7 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── Preview ─────────────────────────────────────────────────────────────────── */
+/* ── Preview ────────────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -151,7 +91,7 @@ function MediaChip({ icon, label }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
 }
 
-/* ── TestSender ──────────────────────────────────────────────────────────────── */
+/* ── TestSender ─────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
@@ -205,7 +145,6 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   return (
     <div className="card">
       <div className="card-title">Enviar teste</div>
-
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
         <div style={{ flex: 1 }}>
           <label className="label">Telegram ID</label>
@@ -251,7 +190,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ───────────────────────────────────────────────────────── */
+/* ── SheetsLeadsPicker ──────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -300,14 +239,14 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
   )
 }
 
-/* ── Campaigns ───────────────────────────────────────────────────────────────── */
+/* ── Campaigns ──────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
-  const [speedTick, setSpeedTick]   = useState(2)   // 0=min 1=mid 2=max
+  const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
   const [buttons, setButtons] = useState([])
   const [leadsSource, setLeadsSource] = useState('csv')
   const [csvFile, setCsvFile]         = useState(null)
@@ -320,12 +259,12 @@ export function Campaigns({ toast }) {
   const [canceling, setCanceling] = useState(null)
   const csvRef = useRef()
 
-  // Quando muda o tipo de arquivo, reseta o slider para máximo do novo tipo
-  function changeFileType(t) {
-    setF('fileType', t)
+  // Quando muda o tipo, reseta a velocidade para o máximo do novo tipo
+  function handleFileTypeChange(newType) {
+    setF('fileType', newType)
     setF('fileUrl', '')
     setSelectedFile(null)
-    setSpeedTick(2)
+    setRatePerSecond(getDefaultRate(newType))
   }
 
   useEffect(() => {
@@ -369,7 +308,6 @@ export function Campaigns({ toast }) {
 
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
-
     if (leadsSource === 'csv') {
       if (!csvFile) { toast('Selecione um arquivo CSV', 'err'); return }
     } else {
@@ -377,13 +315,9 @@ export function Campaigns({ toast }) {
       if (sheetsTotal === null) { toast('Clique em "Carregar leads" antes de disparar', 'warn'); return }
       if (sheetsTotal === 0)   { toast('Nenhum lead encontrado na planilha', 'err'); return }
     }
-
     if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
     setLoading(true)
     try {
-      const ratePerMinute = tickToRate(speedTick, form.fileType)
-      const ratePerSecond = Math.max(1, Math.round(ratePerMinute / 60))
-
       const fd = new FormData()
       if (leadsSource === 'csv') {
         fd.append('csv', csvFile)
@@ -394,7 +328,7 @@ export function Campaigns({ toast }) {
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
       }
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
-      fd.append('ratePerSecond', String(ratePerSecond))
+      fd.append('ratePerSecond', String(ratePerSecond))  // ← envia a velocidade escolhida
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       const d = await api.createCampaign(fd)
@@ -411,7 +345,6 @@ export function Campaigns({ toast }) {
     try {
       await api.cancelCampaign(id)
       try { await api.drainQueue() } catch (drainErr) {
-        console.warn('drain falhou:', drainErr.message)
         toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
         loadActive(); return
       }
@@ -424,13 +357,16 @@ export function Campaigns({ toast }) {
   async function pause(id) {
     try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
+
   async function resume(id) {
     try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
-  const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
-  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
+  const addBtn    = ()       => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
+  const removeBtn = i        => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
+
+  const { min: rMin, max: rMax } = getLimits(form.fileType)
 
   return (
     <div className="page">
@@ -472,7 +408,7 @@ export function Campaigns({ toast }) {
                 </div>
                 <div>
                   <label className="label">Tipo de mensagem</label>
-                  <select className="select" value={form.fileType} onChange={e => changeFileType(e.target.value)}>
+                  <select className="select" value={form.fileType} onChange={e => handleFileTypeChange(e.target.value)}>
                     <option value="text">Texto</option>
                     <option value="photo">Foto</option>
                     <option value="video">Vídeo</option>
@@ -513,12 +449,12 @@ export function Campaigns({ toast }) {
               }
             </div>
 
-            {/* Leads + velocidade + disparar */}
+            {/* Fonte de leads + velocidade + disparar */}
             <div className="card" style={{ padding: '16px 20px' }}>
 
               {/* Toggle CSV / Sheets */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
-                {[['csv', 'CSV', <Upload size={12} />], ['sheets', 'Google Sheets', <Table2 size={12} />]].map(([v, l, icon]) => (
+                {[['csv', Upload, 'CSV'], ['sheets', Table2, 'Google Sheets']].map(([v, Icon, l]) => (
                   <button key={v} type="button" onClick={() => switchLeadsSource(v)}
                     style={{
                       flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
@@ -527,26 +463,28 @@ export function Campaigns({ toast }) {
                       color: leadsSource === v ? 'var(--text)' : 'var(--muted)',
                       boxShadow: leadsSource === v ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
                     }}
-                  >{icon} {l}</button>
+                  >
+                    <Icon size={12} /> {l}
+                  </button>
                 ))}
               </div>
 
               {leadsSource === 'csv' ? (
-                <div>
+                <div style={{ marginBottom: 16 }}>
                   <label className="label">Arquivo CSV *</label>
                   <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
                   {csvFile ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
                       <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
                       <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
-                      <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0 }}><X size={12} /></button>
+                      <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
                     </div>
                   ) : (
-                    <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center', marginBottom: 4 }} onClick={() => csvRef.current.click()}>
+                    <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
                       <Upload size={13} /> Selecionar CSV
                     </button>
                   )}
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 16 }}>Coluna obrigatória: <span className="mono">id</span></div>
+                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
                 </div>
               ) : (
                 <div style={{ marginBottom: 16 }}>
@@ -560,9 +498,16 @@ export function Campaigns({ toast }) {
                 </div>
               )}
 
-              {/* Slider de velocidade */}
-              <div style={{ padding: '12px 14px', background: 'var(--bg3)', borderRadius: 10, marginBottom: 14, border: '1px solid var(--border)' }}>
-                <SpeedSlider tick={speedTick} onChange={setSpeedTick} fileType={form.fileType} />
+              {/* ── Slider de velocidade ── */}
+              <div style={{ padding: '14px 0', borderTop: '1px solid var(--border)', marginBottom: 14 }}>
+                <SpeedSlider
+                  fileType={form.fileType}
+                  value={ratePerSecond}
+                  onChange={setRatePerSecond}
+                />
+                <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
+                  Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
+                </div>
               </div>
 
               <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
