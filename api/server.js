@@ -18,7 +18,7 @@ const path         = require('path')
 const rateLimit    = require('express-rate-limit')
 const { parse }    = require('csv-parse/sync')
 const { Queue }    = require('bullmq')
-const { redis, makeRedis } = require('../shared/redis')
+const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
@@ -190,6 +190,25 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps }
 }
 
+// ── Monta payload de prévia ────────────────────────────────────────────────────
+function buildPreviewPayload(record) {
+  const buttons = (() => {
+    try {
+      const raw = record.buttons
+      if (!raw) return []
+      return typeof raw === 'string' ? JSON.parse(raw) : raw
+    } catch { return [] }
+  })()
+  return {
+    fileType:  record.file_type  || 'text',
+    fileUrl:   record.file_url   || null,
+    message:   record.message    || '',
+    caption:   record.caption    || null,
+    parseMode: record.parse_mode || null,
+    buttons,
+  }
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   const { password } = req.body
@@ -261,11 +280,6 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
 })
 
 // ── Disparo imediato ───────────────────────────────────────────────────────────
-//
-// Aceita leads de duas fontes:
-//   1. CSV  — campo multipart 'csv' (comportamento original)
-//   2. Sheets — leadsSource=sheets + sheetsUrl (+ sheetsTag opcional)
-//
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
@@ -275,6 +289,20 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
+    // ── Bot lock: impede o mesmo bot em múltiplas campanhas simultâneas ──────
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      log.warn('API', 'Campanha bloqueada — bot já em uso', {
+        bot:   '@' + (bot.username || bot.name),
+        owner: lockOwner.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} já está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde ela terminar ou cancele-a antes de iniciar outra.`,
+        conflictCampaignId: lockOwner,
+      })
+    }
+
     let leads = []
     const source = leadsSource || (req.file ? 'csv' : 'sheets')
 
@@ -282,8 +310,7 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
       leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
     } else {
-      // CSV (padrão)
-      if (req.file)        leads = parseLeadsCsv(req.file.buffer)
+      if (req.file)            leads = parseLeadsCsv(req.file.buffer)
       else if (req.body.leads) leads = JSON.parse(req.body.leads)
     }
 
@@ -291,6 +318,16 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
 
     const campaignId = crypto.randomBytes(10).toString('hex')
     const ratePerSec = getAutoRps(fileType)
+
+    const acquired = await acquireBotLock(bot.token, campaignId)
+    if (!acquired) {
+      const owner = await getBotLockOwner(bot.token)
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} acabou de ser bloqueado pela campanha ${(owner || '?').slice(0, 8)}….`,
+        conflictCampaignId: owner,
+      })
+    }
 
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
@@ -367,13 +404,26 @@ app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
   }
 })
 
+// ── Prévia de mensagem de campanha ────────────────────────────────────────────
+app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
+  try {
+    const c = await db.getCampaign(req.params.id)
+    if (!c) return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+    return res.json({ ok: true, preview: buildPreviewPayload(c) })
+  } catch (e) {
+    log.error('API', 'GET /api/campaigns/:id/preview', { id: req.params.id, erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
     await redis.set(`dispops:campaign:${id}:canceled`, '1', 'EX', 7200)
-    // Remove flag de pausa caso estivesse pausada
     await redis.del(`dispops:campaign:${id}:paused`)
     await db.finalizeCampaign(id, { sent: 0, failed: 0, canceled: 0, status: 'canceled', durationSec: 0 })
+    const c = await db.getCampaign(id)
+    if (c?.bot_token) await releaseBotLock(c.bot_token, id)
     log.warn('API', 'Campanha cancelada manualmente', { id: id.slice(0, 8) + '…' })
     return res.json({ ok: true })
   } catch (e) {
@@ -388,12 +438,10 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
     const c  = await db.getCampaign(id)
-    if (!c)                   return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+    if (!c)                     return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
     if (c.status !== 'running') return res.status(400).json({ ok: false, error: `Campanha não está em andamento (status: ${c.status})` })
-
     await redis.set(`dispops:campaign:${id}:paused`, '1', 'EX', 86400)
     await db.pauseCampaign(id)
-
     log.warn('API', 'Campanha pausada', { id: id.slice(0, 8) + '…' })
     return res.json({ ok: true, status: 'paused' })
   } catch (e) {
@@ -406,20 +454,15 @@ app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
     const c  = await db.getCampaign(id)
-    if (!c)                   return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+    if (!c)                    return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
     if (c.status !== 'paused') return res.status(400).json({ ok: false, error: `Campanha não está pausada (status: ${c.status})` })
-
     await redis.del(`dispops:campaign:${id}:paused`)
     await db.resumeCampaign(id)
-
     const raw      = await redis.hgetall(`dispops:campaign:${id}:counters`)
     const sent     = parseInt(raw?.sent     || c.sent     || 0)
     const failed   = parseInt(raw?.failed   || c.failed   || 0)
     const canceled = parseInt(raw?.canceled || c.canceled || 0)
-    const done     = sent + failed + canceled
-    const total    = c.leads_count || 0
-    const eta      = await calcEta(c.bot_token || '', total, done, c.rate_per_sec)
-
+    const eta      = await calcEta(c.bot_token || '', c.leads_count || 0, sent + failed + canceled, c.rate_per_sec)
     log.ok('API', 'Campanha retomada', { id: id.slice(0, 8) + '…' })
     return res.json({
       ok: true, status: 'running',
@@ -482,6 +525,19 @@ app.get('/api/scheduled/estimate', requireAuth, async (req, res) => {
   }
 })
 
+// ── Prévia de mensagem de agendamento ─────────────────────────────────────────
+app.get('/api/scheduled/:id/preview', requireAuth, async (req, res) => {
+  try {
+    const sc = await db.getScheduledById(req.params.id)
+    if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
+    const record = sc.message_override ? { ...sc, message: sc.message_override } : sc
+    return res.json({ ok: true, preview: buildPreviewPayload(record) })
+  } catch (e) {
+    log.error('API', 'GET /api/scheduled/:id/preview', { id: req.params.id, erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) => {
   try {
     const {
@@ -498,6 +554,34 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
 
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
+
+    // ── Conflito de agendamento: mesmo bot já tem agendamento ativo ────────────
+    const botConflict = await db.hasActiveScheduleForBot(bot.id)
+    if (botConflict) {
+      log.warn('API', 'Agendamento bloqueado — bot já tem agendamento ativo', {
+        bot:      '@' + (bot.username || bot.name),
+        conflict: botConflict.id.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} já possui um agendamento ativo ("${botConflict.label || botConflict.id.slice(0, 8)}"). Cancele-o antes de criar outro.`,
+        conflictScheduleId: botConflict.id,
+      })
+    }
+
+    // Verifica se o bot está com campanha imediata em andamento
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      log.warn('API', 'Agendamento bloqueado — bot com campanha em andamento', {
+        bot:   '@' + (bot.username || bot.name),
+        owner: lockOwner.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde terminar antes de agendar.`,
+        conflictCampaignId: lockOwner,
+      })
+    }
 
     const activeCount = await db.countActiveSchedules()
     if (activeCount >= SCHEDULE_LIMIT)
@@ -585,8 +669,7 @@ app.post('/api/scheduled/:id/cancel-series', requireAuth, async (req, res) => {
     await db.cancelScheduledSeries(req.params.id)
     log.warn('API', 'Série de agendamento cancelada', { id: req.params.id.slice(0, 8) + '…' })
     return res.json({ ok: true })
-  }
-  catch (e) {
+  } catch (e) {
     log.error('API', 'POST /api/scheduled/:id/cancel-series', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
@@ -624,6 +707,31 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     const sc = await db.getScheduledById(scheduleId)
     if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
 
+    // ── Bot lock ───────────────────────────────────────────────────────────────
+    const effectiveToken = botToken || sc.bot_token
+    const lockOwner = await getBotLockOwner(effectiveToken)
+    if (lockOwner && lockOwner !== campaignId) {
+      log.warn('API', 'Dispatch bloqueado — bot já em uso', {
+        schedule: scheduleId.slice(0, 8) + '…',
+        owner:    lockOwner.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot já está em uso pela campanha ${lockOwner.slice(0, 8)}….`,
+        conflictCampaignId: lockOwner,
+      })
+    }
+
+    const acquired = await acquireBotLock(effectiveToken, campaignId)
+    if (!acquired) {
+      const owner = await getBotLockOwner(effectiveToken)
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot bloqueado por campanha ${(owner || '?').slice(0, 8)}….`,
+        conflictCampaignId: owner,
+      })
+    }
+
     await db.updateScheduledStatus(scheduleId, 'running', { campaign_id: campaignId })
 
     let leads = []
@@ -640,6 +748,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     if (!leads.length) {
       log.warn('API', 'Dispatch sem leads — agendamento marcado como falhou', { schedule: scheduleId.slice(0, 8) + '…' })
       await db.updateScheduledStatus(scheduleId, 'failed')
+      await releaseBotLock(effectiveToken, campaignId)
       return res.status(400).json({ ok: false, error: 'Nenhum lead disponível' })
     }
 
@@ -650,7 +759,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
         campaignId, leads,
-        botToken:      botToken   || sc.bot_token,
+        botToken:      effectiveToken,
         ratePerSecond: effectiveRps,
         message:       sc.message_override || message || sc.message || '',
         fileUrl:       fileUrl   || sc.file_url   || null,
