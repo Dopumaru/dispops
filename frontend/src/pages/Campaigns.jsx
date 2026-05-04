@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play } from 'lucide-react'
 
-/* ── Editor WYSIWYG ─────────────────────────────────────────────────────────── */
+/* ── Editor WYSIWYG ──────────────────────────────────────────────────────────────────── */
 function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
@@ -37,7 +37,7 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── Preview ────────────────────────────────────────────────────────────────── */
+/* ── Preview ────────────────────────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -90,7 +90,7 @@ function MediaChip({ icon, label }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
 }
 
-/* ── TestSender ─────────────────────────────────────────────────────────────── */
+/* ── TestSender ───────────────────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
@@ -190,7 +190,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ──────────────────────────────────────────────────────── */
+/* ── SheetsLeadsPicker ─────────────────────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -239,7 +239,7 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
   )
 }
 
-/* ── Campaigns ──────────────────────────────────────────────────────────────── */
+/* ── Campaigns ─────────────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
@@ -254,7 +254,8 @@ export function Campaigns({ toast }) {
   const [sheetsTotal, setSheetsTotal] = useState(null)
   const [sheetsLoading, setSheetsLoading] = useState(false)
   const [selectedFile, setSelectedFile]   = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading]   = useState(false)
+  const [canceling, setCanceling] = useState(null)  // id da campanha sendo cancelada
   const csvRef = useRef()
 
   useEffect(() => {
@@ -284,7 +285,6 @@ export function Campaigns({ toast }) {
     setSheetsLoading(true)
     setSheetsTotal(null)
     try {
-      // FIX: usa api.getSheetsLeads() em vez de api.get() inexistente
       const d = await api.getSheetsLeads(sheetsUrl, sheetsTag)
       setSheetsTotal(d.total ?? 0)
       if (!d.total) toast('Nenhum lead encontrado', 'warn')
@@ -331,17 +331,34 @@ export function Campaigns({ toast }) {
     finally { setLoading(false) }
   }
 
+  // Cancela a campanha e drena a fila do Redis imediatamente.
   async function cancel(id) {
-    try { await api.cancelCampaign(id); toast('Campanha cancelada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+    if (canceling) return
+    setCanceling(id)
+    try {
+      await api.cancelCampaign(id)
+      try {
+        await api.drainQueue()
+      } catch (drainErr) {
+        console.warn('drain falhou:', drainErr.message)
+        toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
+        loadActive()
+        return
+      }
+      toast('Campanha cancelada e fila limpa', 'ok')
+      loadActive()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      setCanceling(null)
+    }
   }
 
   async function pause(id) {
-    // FIX: usa api.pauseCampaign() em vez de api.post() inexistente
     try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
   async function resume(id) {
-    // FIX: usa api.resumeCampaign() em vez de api.post() inexistente
     try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
   }
 
@@ -538,6 +555,7 @@ export function Campaigns({ toast }) {
                     {active.map(c => {
                       const pct = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
                       const isPaused = c.status === 'paused'
+                      const isCanceling = canceling === c.id
                       return (
                         <tr key={c.id}>
                           <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
@@ -557,7 +575,15 @@ export function Campaigns({ toast }) {
                                 ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} title="Retomar"><Play size={12} /> Retomar</button>
                                 : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} title="Pausar"><Pause size={12} /> Pausar</button>
                               }
-                              <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)}><StopCircle size={12} /> Cancelar</button>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={() => cancel(c.id)}
+                                disabled={isCanceling}
+                                title="Cancela e limpa a fila do Redis"
+                              >
+                                <StopCircle size={12} />
+                                {isCanceling ? 'Cancelando...' : 'Cancelar'}
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -604,11 +630,12 @@ export function Campaigns({ toast }) {
 
 function StatusBadge({ status }) {
   const map = {
-    completed: ['badge-green', 'Concluído'],
-    canceled:  ['badge-yellow', 'Cancelado'],
-    failed:    ['badge-red', 'Falhou'],
-    running:   ['badge-blue', 'Rodando'],
-    paused:    ['badge-yellow', 'Pausado'],
+    completed:   ['badge-green',  'Concluído'],
+    canceled:    ['badge-yellow', 'Cancelado'],
+    failed:      ['badge-red',    'Falhou'],
+    running:     ['badge-blue',   'Rodando'],
+    interrupted: ['badge-gray',   'Interrompido'],
+    paused:      ['badge-yellow', 'Pausado'],
   }
   const [cls, label] = map[status] || ['badge-gray', status]
   return <span className={`badge ${cls}`}>{label}</span>
