@@ -20,29 +20,28 @@ export const api = {
   checkAuth:   ()         => req('GET',  '/api/auth/check'),
 
   // Bots
-  listBots:    ()         => req('GET',  '/api/bots'),
-  createBot:   (data)     => req('POST', '/api/bots', data),
-  deleteBot:   (id)       => req('DELETE', `/api/bots/${id}`),
+  listBots:    ()     => req('GET',    '/api/bots'),
+  createBot:   (data) => req('POST',   '/api/bots', data),
+  deleteBot:   (id)   => req('DELETE', `/api/bots/${id}`),
 
   // Campanhas
-  getCampaigns:      ()     => req('GET', '/api/campaigns'),
-  getCampaignStatus: (id)   => req('GET', `/api/campaigns/${id}/status`),
+  getCampaigns:      ()     => req('GET',  '/api/campaigns'),
+  getCampaignStatus: (id)   => req('GET',  `/api/campaigns/${id}/status`),
   createCampaign:    (form) => req('POST', '/api/campaigns', form, true),
   cancelCampaign:    (id)   => req('POST', `/api/campaigns/${id}/cancel`),
   pauseCampaign:     (id)   => req('POST', `/api/campaigns/${id}/pause`),
   resumeCampaign:    (id)   => req('POST', `/api/campaigns/${id}/resume`),
 
-  // Admin — drena todos os jobs BullMQ + limpa flags Redis de campanha
+  // Admin
   drainQueue: () => req('POST', '/api/admin/queue/drain'),
 
   // Agendamentos
-  getScheduled:        ()           => req('GET', '/api/scheduled'),
-  getScheduledHistory: (limit = 50) => req('GET', `/api/scheduled/history?limit=${limit}`),
-  createScheduled:     (form)       => req('POST', '/api/scheduled', form, true),
-  patchScheduled:      (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),
-  updateScheduled:     (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),  // alias para patchScheduled
-  cancelScheduled:     (id)         => req('POST', `/api/scheduled/${id}/cancel`),
-  cancelSeries:        (id)         => req('POST', `/api/scheduled/${id}/cancel-series`),
+  getScheduled:        ()           => req('GET',   '/api/scheduled'),
+  getScheduledHistory: (limit = 50) => req('GET',   `/api/scheduled/history?limit=${limit}`),
+  createScheduled:     (form)       => req('POST',  '/api/scheduled', form, true),
+  updateScheduled:     (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),
+  cancelScheduled:     (id)         => req('POST',  `/api/scheduled/${id}/cancel`),
+  cancelSeries:        (id)         => req('POST',  `/api/scheduled/${id}/cancel-series`),
 
   // Sheets
   getSheetsLeads: (url, tag) => req('GET', `/api/sheets-leads?url=${encodeURIComponent(url)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`),

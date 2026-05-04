@@ -3,8 +3,46 @@ import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
-/* ── Editor WYSIWYG ─────────────────────────────────────────────────────── */
-function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
+/* ── StatusBadge ─────────────────────────────────────────────────────────── */
+// Único no arquivo — cobre todos os status possíveis de campanha
+function StatusBadge({ status }) {
+  const map = {
+    pending:        ['badge-yellow', 'Pendente'],
+    fetching_leads: ['badge-blue',   'Buscando leads'],
+    running:        ['badge-blue',   'Rodando'],
+    paused:         ['badge-yellow', 'Pausado'],
+    completed:      ['badge-green',  'Concluído'],
+    done:           ['badge-green',  'Concluído'],
+    canceled:       ['badge-gray',   'Cancelado'],
+    interrupted:    ['badge-gray',   'Interrompido'],
+    failed:         ['badge-red',    'Falhou'],
+  }
+  const [cls, label] = map[status] || ['badge-gray', status]
+  return <span className={`badge ${cls}`}>{label}</span>
+}
+
+/* ── fmtDur ──────────────────────────────────────────────────────────────── */
+function fmtDur(sec) {
+  if (!sec) return '—'
+  if (sec < 60) return `${sec}s`
+  const m = Math.floor(sec / 60), s = sec % 60
+  return s > 0 ? `${m}m ${s}s` : `${m}m`
+}
+
+/* ── renderTelegramHtml ──────────────────────────────────────────────────── */
+function renderTelegramHtml(t) {
+  if (!t) return ''
+  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs, '<strong>$1</strong>')
+    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs, '<em>$1</em>')
+    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs, '<u>$1</u>')
+    .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs, '<s>$1</s>')
+    .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
+    .replace(/\n/g, '<br/>')
+}
+
+/* ── MsgEditor ───────────────────────────────────────────────────────────── */
+export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
     const el = ref.current; if (!el) return
@@ -38,25 +76,24 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── renderTelegramHtml ─────────────────────────────────────────────────── */
-function renderTelegramHtml(t) {
-  if (!t) return ''
-  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs, '<strong>$1</strong>')
-    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs, '<em>$1</em>')
-    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs, '<u>$1</u>')
-    .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs, '<s>$1</s>')
-    .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
-    .replace(/\n/g, '<br/>')
+/* ── MediaChip ───────────────────────────────────────────────────────────── */
+function MediaChip({ icon, label }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}>
+      <span style={{ fontSize: 18 }}>{icon}</span>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+    </div>
+  )
 }
 
-/* ── Preview (usado no formulário de criação) ───────────────────────────── */
+/* ── Preview (prévia no formulário de criação) ───────────────────────────── */
 function Preview({ message, buttons, fileType, selectedFile }) {
   const [objUrl, setObjUrl] = useState(null)
   useEffect(() => {
     if (!selectedFile) { setObjUrl(null); return }
     const u = URL.createObjectURL(selectedFile)
     setObjUrl(u)
+    // cleanup: revoga sempre que selectedFile muda OU componente desmonta
     return () => URL.revokeObjectURL(u)
   }, [selectedFile])
 
@@ -64,9 +101,9 @@ function Preview({ message, buttons, fileType, selectedFile }) {
 
   function MediaEl() {
     if (!selectedFile && !objUrl) return null
-    if (fileType === 'photo') return objUrl ? <img src={objUrl} alt="" style={{ width: '100%', borderRadius: 8, marginBottom: 10, maxHeight: 200, objectFit: 'cover', display: 'block' }} /> : <MediaChip icon="🖼" label={selectedFile?.name} />
+    if (fileType === 'photo')     return objUrl ? <img src={objUrl} alt="" style={{ width: '100%', borderRadius: 8, marginBottom: 10, maxHeight: 200, objectFit: 'cover', display: 'block' }} /> : <MediaChip icon="🖼" label={selectedFile?.name} />
     if (fileType === 'video' || fileType === 'video_note') return objUrl ? <video src={objUrl} controls style={{ width: '100%', borderRadius: 8, marginBottom: 10, maxHeight: 200, display: 'block' }} /> : <MediaChip icon="🎥" label={selectedFile?.name} />
-    if (fileType === 'audio' || fileType === 'voice') return objUrl ? <audio src={objUrl} controls style={{ width: '100%', marginBottom: 10, display: 'block' }} /> : <MediaChip icon="🎵" label={selectedFile?.name} />
+    if (fileType === 'audio' || fileType === 'voice')     return objUrl ? <audio src={objUrl} controls style={{ width: '100%', marginBottom: 10, display: 'block' }} /> : <MediaChip icon="🎵" label={selectedFile?.name} />
     if (fileType === 'document') return <MediaChip icon="📄" label={selectedFile?.name} />
     return null
   }
@@ -88,15 +125,10 @@ function Preview({ message, buttons, fileType, selectedFile }) {
   )
 }
 
-function MediaChip({ icon, label }) {
-  return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
-}
-
-/* ── MessagePreviewModal ─────────────────────────────────────────────────
-   Modal exportado usado em Campaigns (aba ativos/histórico) e Scheduled.
-   Recebe um item (campanha ou agendamento) e exibe a mensagem como
-   ela aparece no Telegram, incluindo mídia (file_id/url), botões e caption.
-──────────────────────────────────────────────────────────────────────── */
+/* ── MessagePreviewModal ─────────────────────────────────────────────────────
+   Exportado e usado em Campaigns (aba ativos/histórico) e Scheduled.
+   Recebe um item (campanha ou agendamento) e exibe a mensagem estilo Telegram.
+─────────────────────────────────────────────────────────────────────────── */
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
 
@@ -108,6 +140,7 @@ export function MessagePreviewModal({ item, onClose }) {
     catch { return [] }
   })()
   const validBtns = buttons.filter(b => b && b.text)
+  const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
 
   const mediaIconMap = {
     photo:      <Image size={36} color="var(--muted)" />,
@@ -118,19 +151,12 @@ export function MessagePreviewModal({ item, onClose }) {
     document:   <FileText size={36} color="var(--muted)" />,
   }
 
-  // file_id do Telegram não é URL — mostra placeholder estilizado
-  const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
-
   function MediaBlock() {
     if (fileType === 'text' || !fileType) return null
     return (
       <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 8 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 110 }}>
-        {isUrl && fileType === 'photo' && (
-          <img src={fileUrl} alt="" style={{ maxWidth: '100%', maxHeight: 220, display: 'block', borderRadius: 10 }} />
-        )}
-        {isUrl && (fileType === 'video' || fileType === 'video_note') && (
-          <video src={fileUrl} muted style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 10, display: 'block' }} />
-        )}
+        {isUrl && fileType === 'photo'  && <img src={fileUrl} alt="" style={{ maxWidth: '100%', maxHeight: 220, display: 'block', borderRadius: 10 }} />}
+        {isUrl && (fileType === 'video' || fileType === 'video_note') && <video src={fileUrl} muted style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 10, display: 'block' }} />}
         {isUrl && (fileType === 'audio' || fileType === 'voice') && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', width: '100%' }}>
             <Mic size={20} color="var(--accent)" />
@@ -147,7 +173,6 @@ export function MessagePreviewModal({ item, onClose }) {
           </div>
         )}
         {!isUrl && fileUrl && (
-          // file_id capturado — não é URL mas é válido para o Telegram
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20 }}>
             {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
             <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}…</span>
@@ -165,8 +190,7 @@ export function MessagePreviewModal({ item, onClose }) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}
-      style={{ zIndex: 1000 }}>
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1000 }}>
       <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -177,33 +201,21 @@ export function MessagePreviewModal({ item, onClose }) {
         </div>
 
         <div style={{ padding: '20px 24px' }}>
-          {/* Metadados */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-            {item.label && (
-              <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--text)' }}>{item.label}</span>
-            )}
+            {item.label && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--text)' }}>{item.label}</span>}
             <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{fileType}</span>
-            {item.bot_username && (
-              <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(59,130,246,0.08)', borderRadius: 6, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>
-            )}
-            {item.leads_count > 0 && (
-              <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{item.leads_count?.toLocaleString('pt-BR')} leads</span>
-            )}
+            {item.bot_username && <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(59,130,246,0.08)', borderRadius: 6, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>}
+            {item.leads_count > 0 && <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{item.leads_count?.toLocaleString('pt-BR')} leads</span>}
           </div>
 
-          {/* Bolha estilo Telegram */}
           <div style={{ background: 'var(--bg3)', borderRadius: 14, padding: '12px 14px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
             <div style={{ maxWidth: '92%' }}>
               <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: (message && fileType === 'text') ? '10px 14px' : '6px', boxShadow: '0 1px 4px rgba(0,0,0,0.15)', minWidth: 80 }}>
                 <MediaBlock />
-                {message ? (
-                  <div
-                    style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.6, wordBreak: 'break-word', padding: fileType !== 'text' ? '4px 6px 2px' : 0 }}
-                    dangerouslySetInnerHTML={{ __html: renderTelegramHtml(message) }}
-                  />
-                ) : (
-                  !fileUrl && <span style={{ fontSize: 12, color: 'var(--muted2)', fontStyle: 'italic' }}>Sem texto</span>
-                )}
+                {message
+                  ? <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.6, wordBreak: 'break-word', padding: fileType !== 'text' ? '4px 6px 2px' : 0 }} dangerouslySetInnerHTML={{ __html: renderTelegramHtml(message) }} />
+                  : !fileUrl && <span style={{ fontSize: 12, color: 'var(--muted2)', fontStyle: 'italic' }}>Sem texto</span>
+                }
                 <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
                   {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
                 </div>
@@ -211,16 +223,13 @@ export function MessagePreviewModal({ item, onClose }) {
               {validBtns.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
                   {validBtns.map((b, i) => (
-                    <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
-                      {b.text}
-                    </div>
+                    <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>{b.text}</div>
                   ))}
                 </div>
               )}
             </div>
           </div>
 
-          {/* Override de mensagem se existir */}
           {item.message_override && item.message && item.message_override !== item.message && (
             <div style={{ marginTop: 12, padding: '8px 12px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8 }}>
               <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Mensagem original</div>
@@ -237,7 +246,7 @@ export function MessagePreviewModal({ item, onClose }) {
   )
 }
 
-/* ── TestSender ─────────────────────────────────────────────────────────── */
+/* ── TestSender ──────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
@@ -269,7 +278,8 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
       } else {
         const methodMap = { photo: 'sendPhoto', video: 'sendVideo', audio: 'sendAudio', document: 'sendDocument', voice: 'sendVoice', video_note: 'sendVideoNote' }
         const fieldMap  = { photo: 'photo', video: 'video', audio: 'audio', document: 'document', voice: 'voice', video_note: 'video_note' }
-        const method = methodMap[fileType] || 'sendDocument', field = fieldMap[fileType] || 'document'
+        const method = methodMap[fileType] || 'sendDocument'
+        const field  = fieldMap[fileType]  || 'document'
         const fd = new FormData()
         fd.append('chat_id', telegramId)
         if (selectedFile) fd.append(field, selectedFile); else fd.append(field, fileUrl)
@@ -280,7 +290,8 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
         const data = await res.json()
         if (!data.ok) throw new Error(data.description || 'Erro')
         const msg = data.result
-        const cid = msg.photo ? msg.photo[msg.photo.length - 1].file_id : msg.video?.file_id || msg.audio?.file_id || msg.document?.file_id || msg.voice?.file_id || msg.video_note?.file_id || null
+        const cid = msg.photo ? msg.photo[msg.photo.length - 1].file_id
+          : msg.video?.file_id || msg.audio?.file_id || msg.document?.file_id || msg.voice?.file_id || msg.video_note?.file_id || null
         if (cid) { onFileUrl(cid); toast('Teste enviado e file_id capturado!', 'ok') }
         else toast('Teste enviado!', 'ok')
       }
@@ -336,18 +347,13 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ──────────────────────────────────────────────────── */
+/* ── SheetsLeadsPicker ───────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
         <label className="label">URL do Google Sheets *</label>
-        <input
-          className="input"
-          placeholder="https://docs.google.com/spreadsheets/d/..."
-          value={sheetsUrl}
-          onChange={e => onSheetsUrl(e.target.value)}
-        />
+        <input className="input" placeholder="https://docs.google.com/spreadsheets/d/..." value={sheetsUrl} onChange={e => onSheetsUrl(e.target.value)} />
         <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>
           A planilha deve ter colunas: <span className="mono">user_id</span>, <span className="mono">first_name</span> (e opcionalmente <span className="mono">tag</span>)
         </div>
@@ -357,20 +363,13 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
           <label className="label">Filtrar por tag <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(opcional)</span></label>
           <input className="input" placeholder="ex: vip, grupo_a" value={sheetsTag} onChange={e => onSheetsTag(e.target.value)} />
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          disabled={!sheetsUrl || loading}
-          onClick={onLoad}
-          style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
-        >
+        <button type="button" className="btn btn-ghost" disabled={!sheetsUrl || loading} onClick={onLoad} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           <Table2 size={13} /> {loading ? 'Carregando...' : 'Carregar leads'}
         </button>
       </div>
       {sheetsTotal !== null && (
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 8,
-          padding: '8px 12px',
+          display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
           background: sheetsTotal > 0 ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.06)',
           border: `1px solid ${sheetsTotal > 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}`,
           borderRadius: 8, fontSize: 12,
@@ -385,7 +384,7 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
   )
 }
 
-/* ── Campaigns ──────────────────────────────────────────────────────────── */
+/* ── Campaigns ───────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
@@ -401,8 +400,9 @@ export function Campaigns({ toast }) {
   const [sheetsTotal, setSheetsTotal] = useState(null)
   const [sheetsLoading, setSheetsLoading] = useState(false)
   const [selectedFile, setSelectedFile]   = useState(null)
-  const [loading, setLoading]   = useState(false)
-  const [canceling, setCanceling] = useState(null)
+  const [loading, setLoading]     = useState(false)
+  const [canceling, setCanceling] = useState(null)   // id da campanha sendo cancelada
+  const [toggling, setToggling]   = useState(null)   // id da campanha sendo pausada/retomada
   const [previewItem, setPreviewItem] = useState(null)
   const csvRef = useRef()
 
@@ -415,17 +415,23 @@ export function Campaigns({ toast }) {
 
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
-    loadActive(); loadHistory()
+    loadActive()
+    loadHistory()
     const t = setInterval(async () => {
       try {
         const d = await api.getCampaigns()
-        setActive(prev => { if (prev.length > 0 && (d.active || []).length < prev.length) loadHistory(); return d.active || [] })
+        setActive(prev => {
+          const next = d.active || []
+          // quando uma campanha some dos ativos, recarrega histórico
+          if (prev.length > 0 && next.length < prev.length) loadHistory()
+          return next
+        })
       } catch {}
     }, 5000)
     return () => clearInterval(t)
   }, [])
 
-  async function loadActive()  { try { const d = await api.getCampaigns(); setActive(d.active || [])  } catch {} }
+  async function loadActive()  { try { const d = await api.getCampaigns(); setActive(d.active || [])   } catch {} }
   async function loadHistory() { try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {} }
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
@@ -457,7 +463,7 @@ export function Campaigns({ toast }) {
     if (leadsSource === 'csv') {
       if (!csvFile) { toast('Selecione um arquivo CSV', 'err'); return }
     } else {
-      if (!sheetsUrl) { toast('Informe a URL do Google Sheets', 'err'); return }
+      if (!sheetsUrl)          { toast('Informe a URL do Google Sheets', 'err'); return }
       if (sheetsTotal === null) { toast('Clique em "Carregar leads" antes de disparar', 'warn'); return }
       if (sheetsTotal === 0)   { toast('Nenhum lead encontrado na planilha', 'err'); return }
     }
@@ -490,26 +496,37 @@ export function Campaigns({ toast }) {
     setCanceling(id)
     try {
       await api.cancelCampaign(id)
-      try { await api.drainQueue() } catch (drainErr) {
+      try {
+        await api.drainQueue()
+        toast('Campanha cancelada e fila limpa', 'ok')
+      } catch {
         toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
-        loadActive(); return
       }
-      toast('Campanha cancelada e fila limpa', 'ok')
+      // sempre recarrega ambas as listas após cancelamento
       loadActive()
+      loadHistory()
     } catch (e) { toast(e.message, 'err') }
     finally { setCanceling(null) }
   }
 
   async function pause(id) {
-    try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+    if (toggling) return
+    setToggling(id)
+    try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() }
+    catch (e) { toast(e.message, 'err') }
+    finally { setToggling(null) }
   }
 
   async function resume(id) {
-    try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+    if (toggling) return
+    setToggling(id)
+    try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() }
+    catch (e) { toast(e.message, 'err') }
+    finally { setToggling(null) }
   }
 
-  const addBtn    = ()       => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
-  const removeBtn = i        => setButtons(b => b.filter((_, j) => j !== i))
+  const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
   const { min: rMin, max: rMax } = getLimits(form.fileType)
@@ -601,8 +618,8 @@ export function Campaigns({ toast }) {
                       flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
                       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
                       background: leadsSource === v ? 'var(--bg2)' : 'transparent',
-                      color: leadsSource === v ? 'var(--text)' : 'var(--muted)',
-                      boxShadow: leadsSource === v ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
+                      color:      leadsSource === v ? 'var(--text)' : 'var(--muted)',
+                      boxShadow:  leadsSource === v ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
                     }}
                   >
                     <Icon size={12} /> {l}
@@ -640,11 +657,7 @@ export function Campaigns({ toast }) {
               )}
 
               <div style={{ padding: '14px 0', borderTop: '1px solid var(--border)', marginBottom: 14 }}>
-                <SpeedSlider
-                  fileType={form.fileType}
-                  value={ratePerSecond}
-                  onChange={setRatePerSecond}
-                />
+                <SpeedSlider fileType={form.fileType} value={ratePerSecond} onChange={setRatePerSecond} />
                 <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
                 </div>
@@ -682,9 +695,10 @@ export function Campaigns({ toast }) {
                   <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th></th></tr></thead>
                   <tbody>
                     {active.map(c => {
-                      const pct = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
-                      const isPaused = c.status === 'paused'
+                      const pct        = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
+                      const isPaused   = c.status === 'paused'
                       const isCanceling = canceling === c.id
+                      const isToggling  = toggling  === c.id
                       return (
                         <tr key={c.id}>
                           <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
@@ -704,11 +718,15 @@ export function Campaigns({ toast }) {
                                 <Eye size={12} />
                               </button>
                               {isPaused
-                                ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)}><Play size={12} /> Retomar</button>
-                                : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)}><Pause size={12} /> Pausar</button>
+                                ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} disabled={isToggling}>
+                                    <Play size={12} /> {isToggling ? '…' : 'Retomar'}
+                                  </button>
+                                : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} disabled={isToggling}>
+                                    <Pause size={12} /> {isToggling ? '…' : 'Pausar'}
+                                  </button>
                               }
-                              <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)} disabled={isCanceling}>
-                                <StopCircle size={12} />{isCanceling ? 'Cancelando...' : 'Cancelar'}
+                              <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)} disabled={isCanceling || isToggling}>
+                                <StopCircle size={12} /> {isCanceling ? 'Cancelando...' : 'Cancelar'}
                               </button>
                             </div>
                           </td>
@@ -759,24 +777,4 @@ export function Campaigns({ toast }) {
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
     </div>
   )
-}
-
-function StatusBadge({ status }) {
-  const map = {
-    completed:   ['badge-green',  'Concluído'],
-    canceled:    ['badge-yellow', 'Cancelado'],
-    failed:      ['badge-red',    'Falhou'],
-    running:     ['badge-blue',   'Rodando'],
-    interrupted: ['badge-gray',   'Interrompido'],
-    paused:      ['badge-yellow', 'Pausado'],
-  }
-  const [cls, label] = map[status] || ['badge-gray', status]
-  return <span className={`badge ${cls}`}>{label}</span>
-}
-
-function fmtDur(sec) {
-  if (!sec) return '—'
-  if (sec < 60) return `${sec}s`
-  const m = Math.floor(sec / 60), s = sec % 60
-  return s > 0 ? `${m}m ${s}s` : `${m}m`
 }
