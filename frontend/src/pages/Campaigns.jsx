@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, FileText, Image, Mic, Video } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
 /* ── Editor WYSIWYG ─────────────────────────────────────────────────────── */
@@ -38,7 +38,7 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── Preview ────────────────────────────────────────────────────────────── */
+/* ── Helpers ────────────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -50,6 +50,7 @@ function renderTelegramHtml(t) {
     .replace(/\n/g, '<br/>')
 }
 
+/* ── Preview inline (formulário de criação) ─────────────────────────────── */
 function Preview({ message, buttons, fileType, selectedFile }) {
   const [objUrl, setObjUrl] = useState(null)
   useEffect(() => {
@@ -89,6 +90,111 @@ function Preview({ message, buttons, fileType, selectedFile }) {
 
 function MediaChip({ icon, label }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
+}
+
+/* ── Modal de prévia de campanha/agendamento existente ──────────────────── */
+export function MessagePreviewModal({ item, onClose }) {
+  // Suporta tanto campaign (message/file_url/file_type/buttons)
+  // quanto scheduled (message/file_url/type/buttons)
+  const message  = item.message  || item.caption || ''
+  const fileType = item.file_type || item.type   || 'text'
+  const fileUrl  = item.file_url  || ''
+  const buttons  = Array.isArray(item.buttons) ? item.buttons : []
+  const validBtns = buttons.filter(b => b.text)
+
+  const mediaIcon = {
+    photo:      <Image    size={32} color="var(--muted)" />,
+    video:      <Video    size={32} color="var(--muted)" />,
+    video_note: <Video    size={32} color="var(--muted)" />,
+    audio:      <Mic      size={32} color="var(--muted)" />,
+    voice:      <Mic      size={32} color="var(--muted)" />,
+    document:   <FileText size={32} color="var(--muted)" />,
+  }
+
+  const typeLabel = {
+    text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
+    document: 'Documento', video_note: 'Vídeo circular', voice: 'Voz',
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 420 }}>
+        <div className="modal-header">
+          <span className="modal-title">Prévia da mensagem</span>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+
+        <div style={{ padding: '20px 24px' }}>
+          {/* Tipo + file_id se houver */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+            <span className="badge badge-gray">{typeLabel[fileType] || fileType}</span>
+            {fileUrl && (
+              <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}
+                title={fileUrl}>{fileUrl.slice(0, 32)}…</span>
+            )}
+          </div>
+
+          {/* Bolinha estilo Telegram */}
+          <div style={{ background: 'var(--bg3)', borderRadius: 14, padding: '14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+            <div style={{ maxWidth: '92%' }}>
+              <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: message && fileType === 'text' ? '8px 12px' : '6px', boxShadow: '0 1px 3px rgba(0,0,0,0.12)', minWidth: 80 }}>
+
+                {/* Mídia */}
+                {fileType !== 'text' && (
+                  <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 6 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 80 }}>
+                    {fileUrl && fileType === 'photo' && (
+                      <img src={fileUrl} alt="preview"
+                        onError={e => { e.currentTarget.style.display = 'none' }}
+                        style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />
+                    )}
+                    {!fileUrl && (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 20, opacity: 0.5 }}>
+                        {mediaIcon[fileType] || <Image size={32} color="var(--muted)" />}
+                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>{typeLabel[fileType] || fileType}</span>
+                      </div>
+                    )}
+                    {fileUrl && fileType !== 'photo' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
+                        {mediaIcon[fileType] || <FileText size={20} color="var(--accent)" />}
+                        <span style={{ fontSize: 12, color: 'var(--muted)', fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>file_id capturado</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Texto */}
+                {message ? (
+                  <div
+                    style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: fileType !== 'text' ? '4px 6px 2px' : 0 }}
+                    dangerouslySetInnerHTML={{ __html: renderTelegramHtml(message) }}
+                  />
+                ) : fileType === 'text' && (
+                  <span style={{ color: 'var(--muted2)', fontSize: 12 }}>(sem texto)</span>
+                )}
+
+                <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>✓✓</div>
+              </div>
+
+              {/* Botões */}
+              {validBtns.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
+                  {validBtns.map((b, i) => (
+                    <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
+                      {b.text}{b.value ? <span style={{ color: 'var(--muted2)', fontWeight: 400 }}> → {b.value.slice(0, 30)}</span> : ''}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /* ── TestSender ─────────────────────────────────────────────────────────── */
@@ -257,9 +363,9 @@ export function Campaigns({ toast }) {
   const [selectedFile, setSelectedFile]   = useState(null)
   const [loading, setLoading]   = useState(false)
   const [canceling, setCanceling] = useState(null)
+  const [previewItem, setPreviewItem] = useState(null)
   const csvRef = useRef()
 
-  // Quando muda o tipo, reseta a velocidade para o máximo do novo tipo
   function handleFileTypeChange(newType) {
     setF('fileType', newType)
     setF('fileUrl', '')
@@ -328,7 +434,7 @@ export function Campaigns({ toast }) {
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
       }
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
-      fd.append('ratePerSecond', String(ratePerSecond))  // ← envia a velocidade escolhida
+      fd.append('ratePerSecond', String(ratePerSecond))
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       const d = await api.createCampaign(fd)
@@ -396,7 +502,6 @@ export function Campaigns({ toast }) {
           {/* ── Coluna esquerda ── */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
-            {/* Config bar */}
             <div className="card" style={{ padding: '16px 20px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>
@@ -421,7 +526,6 @@ export function Campaigns({ toast }) {
               </div>
             </div>
 
-            {/* Mensagem */}
             <div className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>{form.fileType === 'text' ? 'Mensagem' : 'Legenda'}</span>
@@ -449,10 +553,7 @@ export function Campaigns({ toast }) {
               }
             </div>
 
-            {/* Fonte de leads + velocidade + disparar */}
             <div className="card" style={{ padding: '16px 20px' }}>
-
-              {/* Toggle CSV / Sheets */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
                 {[['csv', Upload, 'CSV'], ['sheets', Table2, 'Google Sheets']].map(([v, Icon, l]) => (
                   <button key={v} type="button" onClick={() => switchLeadsSource(v)}
@@ -498,13 +599,8 @@ export function Campaigns({ toast }) {
                 </div>
               )}
 
-              {/* ── Slider de velocidade ── */}
               <div style={{ padding: '14px 0', borderTop: '1px solid var(--border)', marginBottom: 14 }}>
-                <SpeedSlider
-                  fileType={form.fileType}
-                  value={ratePerSecond}
-                  onChange={setRatePerSecond}
-                />
+                <SpeedSlider fileType={form.fileType} value={ratePerSecond} onChange={setRatePerSecond} />
                 <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
                 </div>
@@ -560,6 +656,9 @@ export function Campaigns({ toast }) {
                           </td>
                           <td>
                             <div style={{ display: 'flex', gap: 6 }}>
+                              <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}>
+                                <Eye size={12} />
+                              </button>
                               {isPaused
                                 ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)}><Play size={12} /> Retomar</button>
                                 : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)}><Pause size={12} /> Pausar</button>
@@ -587,7 +686,7 @@ export function Campaigns({ toast }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th></tr></thead>
+                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th><th></th></tr></thead>
                   <tbody>
                     {history.map(c => (
                       <tr key={c.id}>
@@ -598,6 +697,11 @@ export function Campaigns({ toast }) {
                         <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
+                        <td>
+                          <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}>
+                            <Eye size={12} />
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -607,6 +711,9 @@ export function Campaigns({ toast }) {
           }
         </div>
       )}
+
+      {/* Modal de prévia */}
+      {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
     </div>
   )
 }

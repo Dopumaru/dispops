@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock } from 'lucide-react'
-import { TestSender } from './Campaigns'
+import { TestSender, MessagePreviewModal } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
 function StatusBadge({ status }) {
@@ -193,6 +193,7 @@ export function Scheduled({ toast }) {
   const [loading, setLoading] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
   const [delayTarget, setDelayTarget]   = useState(null)
+  const [previewItem, setPreviewItem]   = useState(null)
   const fileRef = useRef()
 
   const initForm = {
@@ -245,7 +246,7 @@ export function Scheduled({ toast }) {
         else if (typeof v === 'boolean') fd.append(k, String(v))
         else if (v !== '') fd.append(k, v)
       })
-      fd.append('ratePerSecond', String(ratePerSecond))  // ← envia a velocidade
+      fd.append('ratePerSecond', String(ratePerSecond))
       if (csvFile) fd.append('csv', csvFile)
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
@@ -333,6 +334,9 @@ export function Scheduled({ toast }) {
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6 }}>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
+                              <Eye size={12} />
+                            </button>
                             {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => cancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Série</button>}
                             <button className="btn btn-danger btn-sm" onClick={() => cancelOne(s.id)}><Trash2 size={11} /></button>
                           </div>
@@ -354,7 +358,7 @@ export function Scheduled({ toast }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Agendado</th><th>Recorrência</th></tr></thead>
+                  <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Agendado</th><th>Recorrência</th><th></th></tr></thead>
                   <tbody>
                     {history.map(s => (
                       <tr key={s.id}>
@@ -367,6 +371,11 @@ export function Scheduled({ toast }) {
                           {s.is_recurring
                             ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
                             : <span style={{ color: 'var(--muted)', fontSize: 12 }}>Único</span>}
+                        </td>
+                        <td>
+                          <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
+                            <Eye size={12} />
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -386,6 +395,9 @@ export function Scheduled({ toast }) {
           toast={toast}
         />
       )}
+
+      {/* Modal de prévia */}
+      {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
 
       {modal && (
         <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
@@ -437,7 +449,6 @@ export function Scheduled({ toast }) {
                   <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
                 </div>
 
-                {/* Botões */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <span className="label" style={{ margin: 0 }}>Botões inline</span>
                   {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Botão</button>}
@@ -459,7 +470,6 @@ export function Scheduled({ toast }) {
 
                 <div className="divider" />
 
-                {/* Leads */}
                 <div className="form-group">
                   <label className="label">Fonte de leads</label>
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -501,13 +511,8 @@ export function Scheduled({ toast }) {
 
                 <div className="divider" />
 
-                {/* ── Slider de velocidade ── */}
                 <div className="form-group">
-                  <SpeedSlider
-                    fileType={form.type}
-                    value={ratePerSecond}
-                    onChange={setRatePerSecond}
-                  />
+                  <SpeedSlider fileType={form.type} value={ratePerSecond} onChange={setRatePerSecond} />
                   <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                     Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.type}</strong>
                   </div>
