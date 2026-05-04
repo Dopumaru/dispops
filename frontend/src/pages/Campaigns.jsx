@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, FileText, Image, Mic, Video } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
 /* ── Editor WYSIWYG ─────────────────────────────────────────────────────── */
@@ -38,7 +38,7 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── Helpers ────────────────────────────────────────────────────────────── */
+/* ── renderTelegramHtml ─────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -50,7 +50,7 @@ function renderTelegramHtml(t) {
     .replace(/\n/g, '<br/>')
 }
 
-/* ── Preview inline (formulário de criação) ─────────────────────────────── */
+/* ── Preview (usado no formulário de criação) ───────────────────────────── */
 function Preview({ message, buttons, fileType, selectedFile }) {
   const [objUrl, setObjUrl] = useState(null)
   useEffect(() => {
@@ -92,101 +92,141 @@ function MediaChip({ icon, label }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
 }
 
-/* ── Modal de prévia de campanha/agendamento existente ──────────────────── */
+/* ── MessagePreviewModal ─────────────────────────────────────────────────
+   Modal exportado usado em Campaigns (aba ativos/histórico) e Scheduled.
+   Recebe um item (campanha ou agendamento) e exibe a mensagem como
+   ela aparece no Telegram, incluindo mídia (file_id/url), botões e caption.
+──────────────────────────────────────────────────────────────────────── */
 export function MessagePreviewModal({ item, onClose }) {
-  // Suporta tanto campaign (message/file_url/file_type/buttons)
-  // quanto scheduled (message/file_url/type/buttons)
-  const message  = item.message  || item.caption || ''
-  const fileType = item.file_type || item.type   || 'text'
-  const fileUrl  = item.file_url  || ''
-  const buttons  = Array.isArray(item.buttons) ? item.buttons : []
-  const validBtns = buttons.filter(b => b.text)
+  if (!item) return null
 
-  const mediaIcon = {
-    photo:      <Image    size={32} color="var(--muted)" />,
-    video:      <Video    size={32} color="var(--muted)" />,
-    video_note: <Video    size={32} color="var(--muted)" />,
-    audio:      <Mic      size={32} color="var(--muted)" />,
-    voice:      <Mic      size={32} color="var(--muted)" />,
-    document:   <FileText size={32} color="var(--muted)" />,
+  const message  = item.message_override || item.message || item.caption || ''
+  const fileType = item.type || item.file_type || 'text'
+  const fileUrl  = item.file_url || ''
+  const buttons  = (() => {
+    try { return Array.isArray(item.buttons) ? item.buttons : (item.buttons ? JSON.parse(item.buttons) : []) }
+    catch { return [] }
+  })()
+  const validBtns = buttons.filter(b => b && b.text)
+
+  const mediaIconMap = {
+    photo:      <Image size={36} color="var(--muted)" />,
+    video:      <Video size={36} color="var(--muted)" />,
+    video_note: <Video size={36} color="var(--muted)" />,
+    audio:      <Mic   size={36} color="var(--muted)" />,
+    voice:      <Mic   size={36} color="var(--muted)" />,
+    document:   <FileText size={36} color="var(--muted)" />,
   }
 
-  const typeLabel = {
-    text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
-    document: 'Documento', video_note: 'Vídeo circular', voice: 'Voz',
+  // file_id do Telegram não é URL — mostra placeholder estilizado
+  const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
+
+  function MediaBlock() {
+    if (fileType === 'text' || !fileType) return null
+    return (
+      <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 8 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 110 }}>
+        {isUrl && fileType === 'photo' && (
+          <img src={fileUrl} alt="" style={{ maxWidth: '100%', maxHeight: 220, display: 'block', borderRadius: 10 }} />
+        )}
+        {isUrl && (fileType === 'video' || fileType === 'video_note') && (
+          <video src={fileUrl} muted style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 10, display: 'block' }} />
+        )}
+        {isUrl && (fileType === 'audio' || fileType === 'voice') && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', width: '100%' }}>
+            <Mic size={20} color="var(--accent)" />
+            <div style={{ flex: 1, height: 4, background: 'var(--border)', borderRadius: 4 }}>
+              <div style={{ width: '40%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} />
+            </div>
+            <span style={{ fontSize: 11, color: 'var(--muted)' }}>0:00</span>
+          </div>
+        )}
+        {isUrl && fileType === 'document' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', width: '100%' }}>
+            <FileText size={22} color="var(--accent)" />
+            <span style={{ fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>{fileUrl.split('/').pop()}</span>
+          </div>
+        )}
+        {!isUrl && fileUrl && (
+          // file_id capturado — não é URL mas é válido para o Telegram
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20 }}>
+            {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
+            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}…</span>
+            <span style={{ fontSize: 10, color: 'var(--muted2)' }}>file_id capturado</span>
+          </div>
+        )}
+        {!fileUrl && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 20, opacity: 0.45 }}>
+            {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
+            <span style={{ fontSize: 11, color: 'var(--muted)' }}>Sem arquivo</span>
+          </div>
+        )}
+      </div>
+    )
   }
 
   return (
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: 420 }}>
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}
+      style={{ zIndex: 1000 }}>
+      <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
-          <span className="modal-title">Prévia da mensagem</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Eye size={16} color="var(--accent)" />
+            <span className="modal-title">Prévia da mensagem</span>
+          </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
 
         <div style={{ padding: '20px 24px' }}>
-          {/* Tipo + file_id se houver */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
-            <span className="badge badge-gray">{typeLabel[fileType] || fileType}</span>
-            {fileUrl && (
-              <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}
-                title={fileUrl}>{fileUrl.slice(0, 32)}…</span>
+          {/* Metadados */}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+            {item.label && (
+              <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--text)' }}>{item.label}</span>
+            )}
+            <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{fileType}</span>
+            {item.bot_username && (
+              <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(59,130,246,0.08)', borderRadius: 6, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>
+            )}
+            {item.leads_count > 0 && (
+              <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{item.leads_count?.toLocaleString('pt-BR')} leads</span>
             )}
           </div>
 
-          {/* Bolinha estilo Telegram */}
-          <div style={{ background: 'var(--bg3)', borderRadius: 14, padding: '14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+          {/* Bolha estilo Telegram */}
+          <div style={{ background: 'var(--bg3)', borderRadius: 14, padding: '12px 14px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
             <div style={{ maxWidth: '92%' }}>
-              <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: message && fileType === 'text' ? '8px 12px' : '6px', boxShadow: '0 1px 3px rgba(0,0,0,0.12)', minWidth: 80 }}>
-
-                {/* Mídia */}
-                {fileType !== 'text' && (
-                  <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 6 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 80 }}>
-                    {fileUrl && fileType === 'photo' && (
-                      <img src={fileUrl} alt="preview"
-                        onError={e => { e.currentTarget.style.display = 'none' }}
-                        style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />
-                    )}
-                    {!fileUrl && (
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 20, opacity: 0.5 }}>
-                        {mediaIcon[fileType] || <Image size={32} color="var(--muted)" />}
-                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>{typeLabel[fileType] || fileType}</span>
-                      </div>
-                    )}
-                    {fileUrl && fileType !== 'photo' && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
-                        {mediaIcon[fileType] || <FileText size={20} color="var(--accent)" />}
-                        <span style={{ fontSize: 12, color: 'var(--muted)', fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>file_id capturado</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Texto */}
+              <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: (message && fileType === 'text') ? '10px 14px' : '6px', boxShadow: '0 1px 4px rgba(0,0,0,0.15)', minWidth: 80 }}>
+                <MediaBlock />
                 {message ? (
                   <div
-                    style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: fileType !== 'text' ? '4px 6px 2px' : 0 }}
+                    style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.6, wordBreak: 'break-word', padding: fileType !== 'text' ? '4px 6px 2px' : 0 }}
                     dangerouslySetInnerHTML={{ __html: renderTelegramHtml(message) }}
                   />
-                ) : fileType === 'text' && (
-                  <span style={{ color: 'var(--muted2)', fontSize: 12 }}>(sem texto)</span>
+                ) : (
+                  !fileUrl && <span style={{ fontSize: 12, color: 'var(--muted2)', fontStyle: 'italic' }}>Sem texto</span>
                 )}
-
-                <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>✓✓</div>
+                <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
+                  {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
+                </div>
               </div>
-
-              {/* Botões */}
               {validBtns.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
                   {validBtns.map((b, i) => (
-                    <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
-                      {b.text}{b.value ? <span style={{ color: 'var(--muted2)', fontWeight: 400 }}> → {b.value.slice(0, 30)}</span> : ''}
+                    <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
+                      {b.text}
                     </div>
                   ))}
                 </div>
               )}
             </div>
           </div>
+
+          {/* Override de mensagem se existir */}
+          {item.message_override && item.message && item.message_override !== item.message && (
+            <div style={{ marginTop: 12, padding: '8px 12px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8 }}>
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Mensagem original</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }} dangerouslySetInnerHTML={{ __html: renderTelegramHtml(item.message) }} />
+            </div>
+          )}
         </div>
 
         <div className="modal-footer">
@@ -600,7 +640,11 @@ export function Campaigns({ toast }) {
               )}
 
               <div style={{ padding: '14px 0', borderTop: '1px solid var(--border)', marginBottom: 14 }}>
-                <SpeedSlider fileType={form.fileType} value={ratePerSecond} onChange={setRatePerSecond} />
+                <SpeedSlider
+                  fileType={form.fileType}
+                  value={ratePerSecond}
+                  onChange={setRatePerSecond}
+                />
                 <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
                 </div>
@@ -712,7 +756,6 @@ export function Campaigns({ toast }) {
         </div>
       )}
 
-      {/* Modal de prévia */}
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
     </div>
   )
