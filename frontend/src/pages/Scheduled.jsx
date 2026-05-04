@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock } from 'lucide-react'
 import { TestSender } from './Campaigns'
 
 function StatusBadge({ status }) {
@@ -75,50 +75,18 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
         <Eye size={13} color="var(--muted)" />
         <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Prévia</span>
       </div>
-
-      {/* Fundo simulando chat */}
-      <div style={{
-        background: 'var(--bg3)',
-        borderRadius: 12,
-        padding: '14px 12px',
-        minHeight: 80,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'flex-start',
-      }}>
+      <div style={{ background: 'var(--bg3)', borderRadius: 12, padding: '14px 12px', minHeight: 80, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
         {!hasContent ? (
           <div style={{ width: '100%', textAlign: 'center', color: 'var(--muted2)', fontSize: 12, padding: '16px 0' }}>
             Preencha a mensagem para ver a prévia
           </div>
         ) : (
           <div style={{ maxWidth: '92%' }}>
-            {/* Balão */}
-            <div style={{
-              background: 'var(--bg2)',
-              border: '1px solid var(--border)',
-              borderRadius: '4px 14px 14px 14px',
-              padding: message && !mediaUrl ? '8px 12px' : '6px',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
-              minWidth: 80,
-            }}>
-              {/* Mídia */}
+            <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: message && !mediaUrl ? '8px 12px' : '6px', boxShadow: '0 1px 3px rgba(0,0,0,0.12)', minWidth: 80 }}>
               {(type !== 'text') && (
-                <div style={{
-                  borderRadius: 10,
-                  overflow: 'hidden',
-                  marginBottom: message ? 6 : 0,
-                  background: 'var(--bg3)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  minHeight: 90,
-                }}>
-                  {mediaUrl && (type === 'photo') && (
-                    <img src={mediaUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />
-                  )}
-                  {mediaUrl && (type === 'video' || type === 'video_note') && (
-                    <video src={mediaUrl} style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} controls={false} muted />
-                  )}
+                <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 6 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 90 }}>
+                  {mediaUrl && type === 'photo' && <img src={mediaUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />}
+                  {mediaUrl && (type === 'video' || type === 'video_note') && <video src={mediaUrl} style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} controls={false} muted />}
                   {mediaUrl && (type === 'audio' || type === 'voice') && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
                       <Mic size={18} color="var(--accent)" />
@@ -131,9 +99,7 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
                   {mediaUrl && type === 'document' && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
                       <FileText size={20} color="var(--accent)" />
-                      <span style={{ fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>
-                        {selectedFile ? selectedFile.name : 'documento'}
-                      </span>
+                      <span style={{ fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>{selectedFile ? selectedFile.name : 'documento'}</span>
                     </div>
                   )}
                   {!mediaUrl && (
@@ -144,35 +110,20 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
                   )}
                 </div>
               )}
-
-              {/* Texto */}
               {message && (
                 <div
                   style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: type !== 'text' ? '4px 6px 2px' : 0 }}
                   dangerouslySetInnerHTML={{ __html: message.replace(/\n/g, '<br/>') }}
                 />
               )}
-
-              {/* Horário simulado */}
               <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
                 {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
               </div>
             </div>
-
-            {/* Botões inline */}
             {buttons && buttons.filter(b => b.text).length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
                 {buttons.filter(b => b.text).map((b, i) => (
-                  <div key={i} style={{
-                    background: 'var(--bg2)',
-                    border: '1px solid var(--border)',
-                    borderRadius: 8,
-                    padding: '6px 12px',
-                    fontSize: 12,
-                    color: 'var(--accent)',
-                    textAlign: 'center',
-                    fontWeight: 500,
-                  }}>
+                  <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
                     {b.text}
                   </div>
                 ))}
@@ -180,6 +131,63 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
             )}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+/* ───── Modal de delay inline (na tabela de ativos) ───── */
+function DelayModal({ schedule, onClose, onSave, toast }) {
+  const [minutes, setMinutes] = useState(String(schedule.delay_minutes || 0))
+  const [saving, setSaving]   = useState(false)
+
+  async function save() {
+    const mins = parseInt(minutes)
+    if (isNaN(mins) || mins < 0) { toast('Valor inválido', 'err'); return }
+    setSaving(true)
+    try {
+      await api.updateScheduled(schedule.id, { delay_minutes: mins })
+      toast('Delay atualizado', 'ok')
+      onSave(mins)
+      onClose()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setSaving(false) }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 360 }}>
+        <div className="modal-header">
+          <span className="modal-title">Delay do agendamento</span>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+        <div style={{ padding: '20px 24px' }}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16, lineHeight: 1.5 }}>
+            Minutos a aguardar <strong>após o horário agendado</strong> antes de iniciar o disparo.
+            Útil para atrasar um agendamento já criado sem precisar editá-lo.
+          </p>
+          <div className="form-group">
+            <label className="label">Minutos de delay</label>
+            <input
+              className="input"
+              type="number" min="0" step="1"
+              value={minutes}
+              onChange={e => setMinutes(e.target.value)}
+              autoFocus
+            />
+          </div>
+          {parseInt(minutes) > 0 && (
+            <div style={{ fontSize: 12, color: 'var(--accent)', marginTop: -8, marginBottom: 8 }}>
+              Disparará {parseInt(minutes)} min após o horário agendado
+            </div>
+          )}
+        </div>
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" onClick={save} disabled={saving}>
+            {saving ? 'Salvando...' : 'Salvar'}
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -193,6 +201,7 @@ export function Scheduled({ toast }) {
   const [modal, setModal]     = useState(false)
   const [loading, setLoading] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
+  const [delayTarget, setDelayTarget]   = useState(null)  // { schedule } para o modal de delay
   const fileRef = useRef()
 
   const initForm = {
@@ -200,7 +209,7 @@ export function Scheduled({ toast }) {
     scheduledAt: '',
     leadsSource: 'csv', sheetsUrl: '', sheetsTag: '',
     isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
-    recurrenceDays: [], recurrenceEndDate: '', delayMinutes: '0',
+    recurrenceDays: [], recurrenceEndDate: '',
   }
   const [form, setForm]       = useState(initForm)
   const [buttons, setButtons] = useState([])
@@ -253,6 +262,10 @@ export function Scheduled({ toast }) {
     try { await api.cancelSeries(id); toast('Série cancelada', 'ok'); loadList() } catch (e) { toast(e.message, 'err') }
   }
 
+  function updateDelayInList(id, mins) {
+    setList(l => l.map(s => s.id === id ? { ...s, delay_minutes: mins } : s))
+  }
+
   const addBtn    = ()       => setButtons(b => [...b, { text: '', type: 'url', value: '' }])
   const removeBtn = i        => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
@@ -286,7 +299,12 @@ export function Scheduled({ toast }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Label</th><th>Bot</th><th>Tipo</th><th>Status</th><th>Agendado para</th><th>Recorrência</th><th></th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>Label</th><th>Bot</th><th>Tipo</th><th>Status</th>
+                      <th>Agendado para</th><th>Delay</th><th>Recorrência</th><th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {list.map(s => (
                       <tr key={s.id}>
@@ -295,6 +313,17 @@ export function Scheduled({ toast }) {
                         <td><span className="badge badge-gray">{s.type}</span></td>
                         <td><StatusBadge status={s.status} /></td>
                         <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
+                        <td>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setDelayTarget(s)}
+                            title="Configurar delay"
+                            style={{ gap: 4, color: s.delay_minutes > 0 ? 'var(--accent)' : 'var(--muted)' }}
+                          >
+                            <Clock size={11} />
+                            {s.delay_minutes > 0 ? `+${s.delay_minutes}min` : '—'}
+                          </button>
+                        </td>
                         <td>
                           {s.is_recurring
                             ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
@@ -345,6 +374,16 @@ export function Scheduled({ toast }) {
             )
           }
         </div>
+      )}
+
+      {/* Modal de delay */}
+      {delayTarget && (
+        <DelayModal
+          schedule={delayTarget}
+          onClose={() => setDelayTarget(null)}
+          onSave={mins => updateDelayInList(delayTarget.id, mins)}
+          toast={toast}
+        />
       )}
 
       {modal && (
@@ -459,21 +498,15 @@ export function Scheduled({ toast }) {
                   </div>
                 )}
 
-                <div className="grid-2">
-                  <div className="form-group">
-                    <label className="label">Velocidade</label>
-                    <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
-                      <Zap size={12} color="var(--accent)" />
-                      <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
-                        {form.type === 'text' ? '1.600' : '900'}/min
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
+                <div className="form-group">
+                  <label className="label">Velocidade</label>
+                  <div style={{ display: 'flex', alignItems: 'center', height: 38, padding: '0 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, gap: 6 }}>
+                    <Zap size={12} color="var(--accent)" />
+                    <span style={{ fontSize: 13, color: 'var(--text)', fontFamily: 'var(--mono)', fontWeight: 600 }}>
+                      {form.type === 'text' ? '1.600' : '900'}/min
+                    </span>
                   </div>
-                  <div className="form-group">
-                    <label className="label">Delay (minutos)</label>
-                    <input className="input" type="number" min="0" value={form.delayMinutes} onChange={e => setF('delayMinutes', e.target.value)} />
-                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Auto por tipo</div>
                 </div>
 
                 <div className="divider" />
@@ -531,7 +564,6 @@ export function Scheduled({ toast }) {
                   fileUrl={form.fileUrl}
                   selectedFile={selectedFile}
                 />
-
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
                   <TestSender
                     botId={form.botId} bots={bots}
