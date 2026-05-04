@@ -190,6 +190,32 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps }
 }
 
+// ── Monta payload de prévia ────────────────────────────────────────────────────
+//
+// Retorna o mesmo objeto que o frontend usa para renderizar a prévia,
+// seja a partir de uma campanha (dops_campaigns) ou agendamento (dops_scheduled).
+// Aceita tanto um registro de campanha quanto de agendamento — os campos
+// de mídia têm o mesmo nome em ambas as tabelas.
+//
+function buildPreviewPayload(record) {
+  const buttons = (() => {
+    try {
+      const raw = record.buttons
+      if (!raw) return []
+      return typeof raw === 'string' ? JSON.parse(raw) : raw
+    } catch { return [] }
+  })()
+
+  return {
+    fileType:  record.file_type  || 'text',
+    fileUrl:   record.file_url   || null,
+    message:   record.message    || '',
+    caption:   record.caption    || null,
+    parseMode: record.parse_mode || null,
+    buttons,
+  }
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   const { password } = req.body
@@ -393,6 +419,23 @@ app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
   }
 })
 
+// ── Prévia de mensagem de campanha ────────────────────────────────────────────
+//
+// Retorna os campos de conteúdo da campanha (texto, mídia, botões) no mesmo
+// formato usado pelo frontend para renderizar a prévia — disponível a qualquer
+// momento: durante o disparo, pausada, cancelada ou já concluída.
+//
+app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
+  try {
+    const c = await db.getCampaign(req.params.id)
+    if (!c) return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+    return res.json({ ok: true, preview: buildPreviewPayload(c) })
+  } catch (e) {
+    log.error('API', 'GET /api/campaigns/:id/preview', { id: req.params.id, erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
@@ -508,6 +551,26 @@ app.get('/api/scheduled/estimate', requireAuth, async (req, res) => {
     })
   } catch (e) {
     log.error('API', 'GET /api/scheduled/estimate', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Prévia de mensagem de agendamento ─────────────────────────────────────────
+//
+// Retorna o conteúdo do agendamento no mesmo formato da prévia do frontend.
+// A rota /history vem antes de /:id para não colidir com o param.
+//
+app.get('/api/scheduled/:id/preview', requireAuth, async (req, res) => {
+  try {
+    const sc = await db.getScheduledById(req.params.id)
+    if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
+    // message_override substitui a mensagem original quando presente
+    const record = sc.message_override
+      ? { ...sc, message: sc.message_override }
+      : sc
+    return res.json({ ok: true, preview: buildPreviewPayload(record) })
+  } catch (e) {
+    log.error('API', 'GET /api/scheduled/:id/preview', { id: req.params.id, erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
