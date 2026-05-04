@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Pause, Play } from 'lucide-react'
 
 /* ── Editor WYSIWYG ──────────────────────────────────────────────────────────────────── */
 function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
@@ -203,6 +203,8 @@ export function Campaigns({ toast }) {
   const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading] = useState(false)
   const [canceling, setCanceling] = useState(null)  // id da campanha sendo cancelada
+  const [pausing, setPausing]   = useState(null)    // id da campanha sendo pausada
+  const [resuming, setResuming] = useState(null)    // id da campanha sendo retomada
   const csvRef = useRef()
 
   useEffect(() => {
@@ -239,34 +241,53 @@ export function Campaigns({ toast }) {
     finally { setLoading(false) }
   }
 
-  // Cancela a campanha e drena a fila do Redis logo em seguida.
-  // O drain é disparado independentemente do resultado do cancel —
-  // se o cancel já tiver marcado a campanha, a fila ainda pode ter
-  // jobs pending/delayed que precisam ser removidos.
   async function cancel(id) {
-    if (canceling) return  // evita clique duplo
+    if (canceling) return
     setCanceling(id)
     try {
-      // 1. Cancela a campanha no banco
       await api.cancelCampaign(id)
-
-      // 2. Drena a fila do Redis para parar os envios imediatamente
       try {
         await api.drainQueue()
       } catch (drainErr) {
-        // Não bloqueia o fluxo — avisa sem interromper
         console.warn('drain falhou:', drainErr.message)
         toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
         loadActive()
         return
       }
-
       toast('Campanha cancelada e fila limpa', 'ok')
       loadActive()
     } catch (e) {
       toast(e.message, 'err')
     } finally {
       setCanceling(null)
+    }
+  }
+
+  async function pause(id) {
+    if (pausing) return
+    setPausing(id)
+    try {
+      await api.pauseCampaign(id)
+      toast('Campanha pausada', 'ok')
+      loadActive()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      setPausing(null)
+    }
+  }
+
+  async function resume(id) {
+    if (resuming) return
+    setResuming(id)
+    try {
+      await api.resumeCampaign(id)
+      toast('Campanha retomada', 'ok')
+      loadActive()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      setResuming(null)
     }
   }
 
@@ -317,7 +338,7 @@ export function Campaigns({ toast }) {
                   <select className="select" value={form.fileType} onChange={e => { setF('fileType', e.target.value); setF('fileUrl', ''); setSelectedFile(null) }}>
                     <option value="text">Texto</option>
                     <option value="photo">Foto</option>
-                    <option value="vídeo">Vídeo</option>
+                    <option value="video">Vídeo</option>
                     <option value="audio">Áudio</option>
                     <option value="document">Documento</option>
                     <option value="video_note">Vídeo circular</option>
@@ -416,14 +437,18 @@ export function Campaigns({ toast }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>ID</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th></th></tr></thead>
+                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th></th></tr></thead>
                   <tbody>
                     {active.map(c => {
                       const pct = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
                       const isCanceling = canceling === c.id
+                      const isPausing   = pausing === c.id
+                      const isResuming  = resuming === c.id
+                      const isPaused    = c.status === 'paused'
                       return (
                         <tr key={c.id}>
                           <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
+                          <td><StatusBadge status={c.status} /></td>
                           <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
                           <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
                           <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
@@ -434,15 +459,46 @@ export function Campaigns({ toast }) {
                             </div>
                           </td>
                           <td>
-                            <button
-                              className="btn btn-danger btn-sm"
-                              onClick={() => cancel(c.id)}
-                              disabled={isCanceling}
-                              title="Cancela a campanha e limpa a fila do Redis"
-                            >
-                              <StopCircle size={12} />
-                              {isCanceling ? 'Cancelando...' : 'Cancelar'}
-                            </button>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {/* Pausar (só se running) */}
+                              {!isPaused && (
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => pause(c.id)}
+                                  disabled={isPausing || isCanceling}
+                                  title="Pausar campanha"
+                                  style={{ color: 'var(--accent)' }}
+                                >
+                                  <Pause size={12} />
+                                  {isPausing ? 'Pausando...' : 'Pausar'}
+                                </button>
+                              )}
+
+                              {/* Retomar (só se paused) */}
+                              {isPaused && (
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => resume(c.id)}
+                                  disabled={isResuming || isCanceling}
+                                  title="Retomar campanha"
+                                  style={{ color: 'var(--green)' }}
+                                >
+                                  <Play size={12} />
+                                  {isResuming ? 'Retomando...' : 'Retomar'}
+                                </button>
+                              )}
+
+                              {/* Cancelar (sempre disponível) */}
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={() => cancel(c.id)}
+                                disabled={isCanceling || isPausing || isResuming}
+                                title="Cancela a campanha e limpa a fila do Redis"
+                              >
+                                <StopCircle size={12} />
+                                {isCanceling ? 'Cancelando...' : 'Cancelar'}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       )
