@@ -99,8 +99,9 @@ function parseButtons(raw) {
  * A busca é case-insensitive e ignora espaços extras.
  */
 const CHAT_ID_COLUMN_CANDIDATES = [
-  'id', 'chat_id', 'user_id', 'telegram_id', 'chatid', 'userid',
-  'telegramid', 'tg_id', 'tgid', 'contact_id', 'subscriber_id',
+  'user_id', 'userid', 'id',
+  'telegram_id', 'telegramid', 'tg_id', 'tgid',
+  'contact_id', 'subscriber_id',
 ]
 
 /**
