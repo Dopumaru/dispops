@@ -40,6 +40,7 @@ export const api = {
   getScheduledHistory: (limit = 50) => req('GET', `/api/scheduled/history?limit=${limit}`),
   createScheduled:     (form)       => req('POST', '/api/scheduled', form, true),
   patchScheduled:      (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),
+  updateScheduled:     (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),  // alias para patchScheduled
   cancelScheduled:     (id)         => req('POST', `/api/scheduled/${id}/cancel`),
   cancelSeries:        (id)         => req('POST', `/api/scheduled/${id}/cancel-series`),
 
