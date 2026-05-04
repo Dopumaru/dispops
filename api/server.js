@@ -18,7 +18,7 @@ const path         = require('path')
 const rateLimit    = require('express-rate-limit')
 const { parse }    = require('csv-parse/sync')
 const { Queue }    = require('bullmq')
-const { redis, makeRedis } = require('../shared/redis')
+const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
@@ -94,115 +94,13 @@ function parseButtons(raw) {
   } catch { return [] }
 }
 
-/**
- * Nomes de coluna reconhecidos como chat_id do Telegram — em ordem de prioridade.
- * A busca é case-insensitive e ignora espaços extras.
- */
-const CHAT_ID_COLUMN_CANDIDATES = [
-  'user_id', 'userid', 'id',
-  'telegram_id', 'telegramid', 'tg_id', 'tgid',
-  'contact_id', 'subscriber_id',
-]
-
-/**
- * Detecta automaticamente qual coluna do CSV contém o chat_id do Telegram.
- *
- * Estratégia (em ordem):
- *   1. Verifica se alguma coluna tem nome reconhecido (CHAT_ID_COLUMN_CANDIDATES).
- *   2. Se não encontrar pelo nome, percorre TODAS as colunas em ordem e retorna
- *      a primeira cujos valores sejam todos numéricos (≥ 6 dígitos) — heurística
- *      segura para IDs do Telegram.
- *
- * @param {string[]} headers   — nomes das colunas do CSV
- * @param {Object[]} records   — linhas já parseadas (máx. 20 para a heurística)
- * @returns {string|null}      — nome da coluna detectada ou null se não encontrar
- */
-function detectChatIdColumn(headers, records) {
-  // 1. Busca por nome conhecido (case-insensitive, sem espaços)
-  const normalize = s => String(s).toLowerCase().replace(/\s+/g, '')
-  for (const candidate of CHAT_ID_COLUMN_CANDIDATES) {
-    const match = headers.find(h => normalize(h) === candidate)
-    if (match) return match
-  }
-
-  // 2. Heurística: primeira coluna onde ≥ 80% dos valores são IDs numéricos válidos
-  const sample = records.slice(0, 20)
-  for (const col of headers) {
-    const values = sample.map(r => String(r[col] || '').trim()).filter(Boolean)
-    if (!values.length) continue
-    const numericCount = values.filter(v => /^\d{6,}$/.test(v)).length
-    if (numericCount / values.length >= 0.8) return col
-  }
-
-  return null
-}
-
-/**
- * Parseia um buffer CSV e retorna array de leads normalizados.
- *
- * - Aceita qualquer quantidade de colunas extras sem falhar.
- * - Detecta automaticamente a coluna de chat_id (ver detectChatIdColumn).
- * - Campos reconhecidos: id, first_name, name, tag — os demais são mantidos intactos.
- * - Linhas onde o id não for numérico puro são descartadas silenciosamente.
- *
- * @param {Buffer}  buffer        — conteúdo do arquivo CSV
- * @param {string}  [chatIdHint]  — nome da coluna a priorizar (opcional, ex: passado pelo frontend)
- * @returns {{ id, first_name, name, tag, ...extras }[]}
- */
-function parseLeadsCsv(buffer, chatIdHint) {
-  const text    = buffer.toString('utf-8')
+function parseLeadsCsv(buffer, chatIdColumn = 'id') {
+  const text = buffer.toString('utf-8')
   const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
-
-  if (!records.length) return []
-
-  const headers   = Object.keys(records[0])
-  const normalize = s => String(s).toLowerCase().replace(/\s+/g, '')
-
-  // Resolve a coluna de ID: hint explícito > detecção automática
-  let idCol = null
-  if (chatIdHint) {
-    idCol = headers.find(h => normalize(h) === normalize(chatIdHint)) || null
-  }
-  if (!idCol) {
-    idCol = detectChatIdColumn(headers, records)
-  }
-
-  if (!idCol) {
-    log.warn('CSV', 'Nenhuma coluna de chat_id detectada', { colunas: headers.join(', ') })
-    return []
-  }
-
-  // Resolve colunas de metadados (case-insensitive)
-  const findCol = (...names) => headers.find(h => names.includes(normalize(h))) || null
-  const nameCol      = findCol('first_name', 'firstname')
-  const altNameCol   = findCol('name')
-  const tagCol       = findCol('tag')
-
-  log.info('CSV', 'Colunas detectadas', {
-    id:         idCol,
-    first_name: nameCol      || '—',
-    name:       altNameCol   || '—',
-    tag:        tagCol       || '—',
-    extras:     headers.filter(h => ![idCol, nameCol, altNameCol, tagCol].includes(h)).join(', ') || '—',
-  })
-
   return records
-    .map(r => {
-      const rawId = String(r[idCol] || '').trim()
-      if (!rawId || !/^\d+$/.test(rawId)) return null
-
-      // Copia todas as colunas do CSV intactas (não falha com colunas desconhecidas)
-      const lead = { ...r }
-
-      // Normaliza os campos conhecidos com nomes canônicos
-      lead.id         = rawId
-      lead.first_name = nameCol    ? String(r[nameCol]    || '').trim() : (lead.first_name || '')
-      lead.name       = altNameCol ? String(r[altNameCol] || '').trim() : (lead.name       || lead.first_name || '')
-      lead.tag        = tagCol     ? String(r[tagCol]     || '').trim() : (lead.tag        || '')
-
-      return lead
-    })
-    .filter(Boolean)
+    .map(r => ({ id: r[chatIdColumn] || r['id'] || r['chat_id'], ...r }))
+    .filter(r => r.id && /^\d+$/.test(String(r.id).trim()))
+    .map(r => ({ ...r, id: String(r.id).trim() }))
 }
 
 function getAutoRps(fileType) {
@@ -256,14 +154,6 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
   return leads
 }
 
-/**
- * Enfileira jobs de uma campanha com jobId baseado em campaignId+chatId.
- *
- * O jobId usa APENAS campaignId:chatId (sem índice), garantindo que um mesmo
- * lead nunca seja reenfileirado duas vezes na mesma campanha — mesmo após
- * crash + recovery do worker. O BullMQ silenciosamente ignora addBulk para
- * jobIds já existentes na fila.
- */
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
 
@@ -282,9 +172,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
         fileType: fileType || undefined, buttons: buttons || [],
         parseMode: parseMode || undefined, startedAt: Date.now(),
       },
-      // jobId baseado em campaignId+chatId — idempotente, sem o índice i.
-      // Isso garante que reenfileirar após crash não duplica envios.
-      opts: { delay: jitterMs + i * delayBetween, jobId: `${campaignId}:${lead.id}` },
+      opts: { delay: jitterMs + i * delayBetween, jobId: `${campaignId}:${lead.id}:${i}` },
     }
   })
 
@@ -300,51 +188,6 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   )
 
   return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps }
-}
-
-// ── Crash recovery na inicialização ──────────────────────────────────────────
-//
-// Se a API reinicia com campanhas marcadas como 'running' no Supabase mas sem
-// jobs ativos na fila BullMQ (crash antes de concluir), marcamos como
-// 'interrupted' para que o operador possa inspecionar ou reativar.
-// Campanhas pausadas são mantidas no estado 'paused' intactas.
-//
-async function recoverInterruptedCampaigns() {
-  try {
-    const active = await db.getActiveCampaigns().catch(() => [])
-    if (!active.length) return
-
-    const waiting  = await queue.getWaiting(0, -1).catch(() => [])
-    const delayed  = await queue.getDelayed(0, -1).catch(() => [])
-    const active_q = await queue.getActive(0, -1).catch(() => [])
-
-    const inQueue = new Set([
-      ...waiting,
-      ...delayed,
-      ...active_q,
-    ].map(j => j?.data?.campaignId).filter(Boolean))
-
-    for (const c of active) {
-      // Campanhas pausadas: mantém o estado — os workers estão em sleep-loop
-      if (c.status === 'paused') continue
-
-      // Campanha running mas sem nenhum job na fila → crash sem finalizar
-      if (!inQueue.has(c.id)) {
-        log.warn('API', 'Campanha interrompida detectada no boot — marcando como interrupted', {
-          id: c.id.slice(0, 8) + '…',
-        })
-        await db.finalizeCampaign(c.id, {
-          sent:        c.sent        || 0,
-          failed:      c.failed      || 0,
-          canceled:    c.canceled    || 0,
-          status:      'interrupted',
-          durationSec: 0,
-        }).catch(e => log.error('API', 'recoverInterruptedCampaigns: finalizeCampaign falhou', { erro: e.message }))
-      }
-    }
-  } catch (e) {
-    log.error('API', 'recoverInterruptedCampaigns falhou', { erro: e.message })
-  }
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -426,11 +269,25 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
-            leadsSource, sheetsUrl, sheetsTag, chatIdColumn } = req.body
+            leadsSource, sheetsUrl, sheetsTag } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
+
+    // ── Bot lock: impede o mesmo bot em múltiplas campanhas simultâneas ──────
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      log.warn('API', 'Campanha bloqueada — bot já em uso', {
+        bot:   '@' + (bot.username || bot.name),
+        owner: lockOwner.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} já está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde ela terminar ou cancele-a antes de iniciar outra.`,
+        conflictCampaignId: lockOwner,
+      })
+    }
 
     let leads = []
     const source = leadsSource || (req.file ? 'csv' : 'sheets')
@@ -439,8 +296,8 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
       leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
     } else {
-      // CSV (padrão) — passa hint opcional de coluna
-      if (req.file)          leads = parseLeadsCsv(req.file.buffer, chatIdColumn || undefined)
+      // CSV (padrão)
+      if (req.file)        leads = parseLeadsCsv(req.file.buffer)
       else if (req.body.leads) leads = JSON.parse(req.body.leads)
     }
 
@@ -448,6 +305,18 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
 
     const campaignId = crypto.randomBytes(10).toString('hex')
     const ratePerSec = getAutoRps(fileType)
+
+    // Adquire o lock antes de persistir/enfileirar
+    const acquired = await acquireBotLock(bot.token, campaignId)
+    if (!acquired) {
+      // Race condition: outro processo adquiriu entre o check e o set
+      const owner = await getBotLockOwner(bot.token)
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} acabou de ser bloqueado pela campanha ${(owner || '?').slice(0, 8)}….`,
+        conflictCampaignId: owner,
+      })
+    }
 
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
@@ -531,6 +400,9 @@ app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
     // Remove flag de pausa caso estivesse pausada
     await redis.del(`dispops:campaign:${id}:paused`)
     await db.finalizeCampaign(id, { sent: 0, failed: 0, canceled: 0, status: 'canceled', durationSec: 0 })
+    // Libera o bot lock para que outra campanha possa usar o bot
+    const c = await db.getCampaign(id)
+    if (c?.bot_token) await releaseBotLock(c.bot_token, id)
     log.warn('API', 'Campanha cancelada manualmente', { id: id.slice(0, 8) + '…' })
     return res.json({ ok: true })
   } catch (e) {
@@ -550,6 +422,7 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
 
     await redis.set(`dispops:campaign:${id}:paused`, '1', 'EX', 86400)
     await db.pauseCampaign(id)
+    // Mantém o bot lock ativo durante a pausa — o bot ainda está "reservado"
 
     log.warn('API', 'Campanha pausada', { id: id.slice(0, 8) + '…' })
     return res.json({ ok: true, status: 'paused' })
@@ -589,55 +462,6 @@ app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
     })
   } catch (e) {
     log.error('API', 'POST /api/campaigns/:id/resume', { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
-  }
-})
-
-// ── Admin: drain da fila ───────────────────────────────────────────────────────
-//
-// Limpa TODOS os jobs da fila BullMQ (waiting, delayed, active, failed,
-// completed) e todas as flags dispops:* do Redis — equivalente ao comando
-// redis-cli --scan --pattern 'bull:dispops:*' | xargs redis-cli DEL
-// mas acessível via HTTP sem precisar de acesso ao servidor.
-//
-// ⚠️  Operação destrutiva e irreversível. Use apenas para emergências.
-//     Campanhas running devem ser canceladas antes, ou serão marcadas como
-//     interrupted pelo crash-recovery no próximo boot.
-//
-app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
-  try {
-    // 1. Drena os estados padrão do BullMQ
-    await Promise.allSettled([
-      queue.drain(),             // remove waiting + delayed
-      queue.clean(0, 999999, 'active'),
-      queue.clean(0, 999999, 'failed'),
-      queue.clean(0, 999999, 'completed'),
-      queue.clean(0, 999999, 'wait'),
-      queue.clean(0, 999999, 'delayed'),
-      queue.clean(0, 999999, 'paused'),
-    ])
-
-    // 2. Apaga as chaves bull:dispops:* diretamente no Redis
-    //    (BullMQ às vezes deixa metadados órfãos)
-    const bullKeys = await redis.keys('bull:dispops:*')
-    if (bullKeys.length) await redis.del(...bullKeys)
-
-    // 3. Apaga flags de campanha (paused / canceled / eta_meta / counters)
-    const campaignKeys = await redis.keys('dispops:campaign:*')
-    if (campaignKeys.length) await redis.del(...campaignKeys)
-
-    log.warn('API', '🚨 Fila drenada via endpoint admin', {
-      bullKeys:     bullKeys.length,
-      campaignKeys: campaignKeys.length,
-    })
-
-    return res.json({
-      ok: true,
-      removed: { bullKeys: bullKeys.length, campaignKeys: campaignKeys.length },
-      message: 'Fila e flags de campanha removidas com sucesso.',
-    })
-  } catch (e) {
-    log.error('API', 'POST /api/admin/queue/drain', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
@@ -694,7 +518,6 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
       botId, label, type, message, caption, fileUrl, fileType,
       parseMode, scheduledAt, isRecurring, recurrenceType,
       recurrenceTime, recurrenceEndDate, leadsSource, tagFilter, sheetsUrl, sheetsTag,
-      chatIdColumn,
     } = req.body
     const buttons      = parseButtons(req.body.buttons)
     const recDays      = req.body.recurrenceDays ? JSON.parse(req.body.recurrenceDays) : []
@@ -706,6 +529,35 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
+    // ── Conflito de agendamento: mesmo bot em horários sobrepostos ────────────
+    // Verifica se já existe agendamento pendente/ativo usando o mesmo bot
+    const botConflict = await db.hasActiveScheduleForBot(bot.id)
+    if (botConflict) {
+      log.warn('API', 'Agendamento bloqueado — bot já tem agendamento ativo', {
+        bot:      '@' + (bot.username || bot.name),
+        conflict: botConflict.id.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} já possui um agendamento ativo ("${botConflict.label || botConflict.id.slice(0, 8)}"). Cancele-o antes de criar outro.`,
+        conflictScheduleId: botConflict.id,
+      })
+    }
+
+    // Verifica se o bot está atualmente rodando uma campanha imediata
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      log.warn('API', 'Agendamento bloqueado — bot com campanha em andamento', {
+        bot:   '@' + (bot.username || bot.name),
+        owner: lockOwner.slice(0, 8) + '…',
+      })
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot @${bot.username || bot.name} está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde terminar antes de agendar.`,
+        conflictCampaignId: lockOwner,
+      })
+    }
+
     const activeCount = await db.countActiveSchedules()
     if (activeCount >= SCHEDULE_LIMIT)
       return res.status(400).json({ ok: false, error: `Limite de ${SCHEDULE_LIMIT} agendamentos ativos atingido` })
@@ -714,7 +566,7 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
 
     let leadsJson = null, leadsCount = 0
     if (req.file) {
-      leadsJson  = parseLeadsCsv(req.file.buffer, chatIdColumn || undefined)
+      leadsJson  = parseLeadsCsv(req.file.buffer)
       leadsCount = leadsJson.length
     }
 
@@ -831,6 +683,31 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     const sc = await db.getScheduledById(scheduleId)
     if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
 
+    // ── Bot lock: garante que o bot não está em uso por outra campanha ────────
+    const lockOwner = await getBotLockOwner(botToken || sc.bot_token)
+    if (lockOwner && lockOwner !== campaignId) {
+      log.warn('API', 'Dispatch bloqueado — bot já em uso', {
+        schedule: scheduleId.slice(0, 8) + '…',
+        owner:    lockOwner.slice(0, 8) + '…',
+      })
+      // Retorna 409 para que o worker possa reagendar ou logar o conflito
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot já está em uso pela campanha ${lockOwner.slice(0, 8)}….`,
+        conflictCampaignId: lockOwner,
+      })
+    }
+
+    const acquired = await acquireBotLock(botToken || sc.bot_token, campaignId)
+    if (!acquired) {
+      const owner = await getBotLockOwner(botToken || sc.bot_token)
+      return res.status(409).json({
+        ok:    false,
+        error: `Bot bloqueado por campanha ${(owner || '?').slice(0, 8)}….`,
+        conflictCampaignId: owner,
+      })
+    }
+
     await db.updateScheduledStatus(scheduleId, 'running', { campaign_id: campaignId })
 
     let leads = []
@@ -847,6 +724,8 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     if (!leads.length) {
       log.warn('API', 'Dispatch sem leads — agendamento marcado como falhou', { schedule: scheduleId.slice(0, 8) + '…' })
       await db.updateScheduledStatus(scheduleId, 'failed')
+      // Libera o lock já que não vai disparar nada
+      await releaseBotLock(botToken || sc.bot_token, campaignId)
       return res.status(400).json({ ok: false, error: 'Nenhum lead disponível' })
     }
 
@@ -893,8 +772,6 @@ app.get('/health', (req, res) => res.json({ ok: true, service: 'dispops-api' }))
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/dist/index.html')))
 
-app.listen(PORT, async () => {
+app.listen(PORT, () => {
   log.boot('API', `dispops-api rodando`, { porta: PORT, env: process.env.NODE_ENV || 'development' })
-  // Aguarda 3s para o BullMQ conectar antes de checar campanhas órfãs
-  setTimeout(recoverInterruptedCampaigns, 3000)
 })

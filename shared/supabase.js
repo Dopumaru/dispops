@@ -68,7 +68,7 @@ async function deleteBot(id) {
   if (error) throw error;
 }
 
-// ── Campanhas ────────────────────────────────────────────────────────────────────
+// ── Campanhas ────────────────────────────────────────────────────────────────
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec }) {
@@ -256,11 +256,24 @@ async function finalizeScheduled(campaignId, campaignStatus) {
   if (error) console.error("❌ finalizeScheduled:", error.message);
 }
 
-async function updateScheduledOccurrence(id, { delayMinutes, messageOverride } = {}) {
+/**
+ * Atualiza campos opcionais de um agendamento (delay, override de mensagem).
+ * Aceita tanto camelCase (delayMinutes) quanto snake_case (delay_minutes)
+ * para compatibilidade com diferentes camadas que chamam esta função.
+ */
+async function updateScheduledOccurrence(id, body = {}) {
   if (!enabled()) return;
   const updates = { updated_at: new Date().toISOString() };
-  if (delayMinutes !== undefined) updates.delay_minutes = delayMinutes ?? 0;
-  if (messageOverride !== undefined) updates.message_override = messageOverride || null;
+
+  // Suporta camelCase (delayMinutes) e snake_case (delay_minutes)
+  const delayVal = body.delayMinutes !== undefined ? body.delayMinutes : body.delay_minutes;
+  if (delayVal !== undefined) updates.delay_minutes = parseInt(delayVal) || 0;
+
+  const overrideVal = body.messageOverride !== undefined ? body.messageOverride : body.message_override;
+  if (overrideVal !== undefined) updates.message_override = overrideVal || null;
+
+  if (Object.keys(updates).length === 1) return; // só updated_at, nada a salvar
+
   const { error } = await db().from("dops_scheduled").update(updates).eq("id", id);
   if (error) console.error("❌ updateScheduledOccurrence:", error.message);
 }
@@ -287,6 +300,40 @@ async function countActiveSchedules() {
     .select("id", { count: "exact", head: true })
     .in("status", ["pending", "fetching_leads", "running"]);
   return count || 0;
+}
+
+/**
+ * Verifica se já existe um agendamento pendente/ativo para um determinado bot.
+ * Retorna o primeiro conflito encontrado, ou null se o bot estiver livre.
+ * @param {string} botId — UUID do bot (não o token)
+ * @returns {Promise<{id: string, label: string}|null>}
+ */
+async function hasActiveScheduleForBot(botId) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("id, label")
+    .eq("bot_id", botId)
+    .in("status", ["pending", "fetching_leads", "running"])
+    .limit(1);
+  return data?.[0] || null;
+}
+
+/**
+ * Busca agendamentos travados em 'fetching_leads' há mais de `thresholdMs` ms.
+ * Isso indica que o worker morreu antes de concluir o dispatch e o
+ * registro precisa ser resetado para 'pending' para ser reprocessado.
+ */
+async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
+  if (!enabled()) return [];
+  const cutoff = new Date(Date.now() - thresholdMs).toISOString();
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .select("id, label, updated_at")
+    .eq("status", "fetching_leads")
+    .lte("updated_at", cutoff);
+  if (error) { console.error("❌ getStuckFetchingLeads:", error.message); return []; }
+  return data || [];
 }
 
 async function rescheduleIfRecurring(campaignId) {
@@ -491,7 +538,8 @@ module.exports = {
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   cancelScheduled, cancelScheduledSeries,
-  countActiveSchedules, rescheduleIfRecurring,
+  countActiveSchedules, hasActiveScheduleForBot,
+  getStuckFetchingLeads, rescheduleIfRecurring,
   // leads
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
   // métricas
