@@ -1,10 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
 /* ── StatusBadge ─────────────────────────────────────────────────────────── */
-// Único no arquivo — cobre todos os status possíveis de campanha
 function StatusBadge({ status }) {
   const map = {
     pending:        ['badge-yellow', 'Pendente'],
@@ -27,6 +26,80 @@ function fmtDur(sec) {
   if (sec < 60) return `${sec}s`
   const m = Math.floor(sec / 60), s = sec % 60
   return s > 0 ? `${m}m ${s}s` : `${m}m`
+}
+
+/* ── fmtEta ──────────────────────────────────────────────────────────────── */
+function fmtEta(sec) {
+  if (!sec || sec <= 0) return 'concluído'
+  if (sec < 60)  return `${sec}s`
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60), s = sec % 60
+    return s > 0 ? `${m}m ${s}s` : `${m}m`
+  }
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60)
+  return m > 0 ? `${h}h ${m}m` : `${h}h`
+}
+
+/* ── EtaEstimate (painel de estimativa no formulário) ────────────────────── */
+function EtaEstimate({ leadsCount, ratePerSecond }) {
+  if (!leadsCount || leadsCount <= 0 || !ratePerSecond) return null
+  const estimatedSeconds = Math.ceil(leadsCount / ratePerSecond)
+  const finishAt = new Date(Date.now() + estimatedSeconds * 1000)
+  const finishStr = finishAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 10,
+      padding: '10px 14px', borderRadius: 8,
+      background: 'rgba(99,102,241,0.07)',
+      border: '1px solid rgba(99,102,241,0.18)',
+      marginTop: 10,
+    }}>
+      <Clock size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
+      <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+        <span style={{ color: 'var(--text)', fontWeight: 600 }}>Estimativa: </span>
+        <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 700 }}>{fmtEta(estimatedSeconds)}</span>
+        <span style={{ color: 'var(--muted)' }}> · conclusão ~{finishStr} · </span>
+        <span style={{ color: 'var(--muted)' }}>{leadsCount.toLocaleString('pt-BR')} leads @ </span>
+        <span style={{ color: 'var(--muted)', fontFamily: 'var(--mono)' }}>{ratePerSecond} msg/s</span>
+      </div>
+    </div>
+  )
+}
+
+/* ── EtaCell (célula da tabela com polling live) ─────────────────────────── */
+function EtaCell({ campaignId, status }) {
+  const [eta, setEta] = useState(null)
+
+  const fetchEta = useCallback(async () => {
+    if (status !== 'running' && status !== 'paused') return
+    try {
+      const d = await api.getCampaignStatus(campaignId)
+      if (d?.eta) setEta(d.eta)
+    } catch {}
+  }, [campaignId, status])
+
+  useEffect(() => {
+    fetchEta()
+    if (status !== 'running') return
+    const t = setInterval(fetchEta, 5000)
+    return () => clearInterval(t)
+  }, [fetchEta, status])
+
+  if (!eta) return <span style={{ color: 'var(--muted2)', fontSize: 11 }}>—</span>
+
+  return (
+    <div style={{ fontSize: 11, lineHeight: 1.6 }}>
+      <div style={{ fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)' }}>
+        {eta.formatted || '—'}
+      </div>
+      {eta.currentRate > 0 && (
+        <div style={{ color: 'var(--muted)', fontSize: 10 }}>
+          {Number(eta.currentRate).toFixed(1)} msg/s
+        </div>
+      )}
+    </div>
+  )
 }
 
 /* ── renderTelegramHtml ──────────────────────────────────────────────────── */
@@ -93,7 +166,6 @@ function Preview({ message, buttons, fileType, selectedFile }) {
     if (!selectedFile) { setObjUrl(null); return }
     const u = URL.createObjectURL(selectedFile)
     setObjUrl(u)
-    // cleanup: revoga sempre que selectedFile muda OU componente desmonta
     return () => URL.revokeObjectURL(u)
   }, [selectedFile])
 
@@ -125,10 +197,7 @@ function Preview({ message, buttons, fileType, selectedFile }) {
   )
 }
 
-/* ── MessagePreviewModal ─────────────────────────────────────────────────────
-   Exportado e usado em Campaigns (aba ativos/histórico) e Scheduled.
-   Recebe um item (campanha ou agendamento) e exibe a mensagem estilo Telegram.
-─────────────────────────────────────────────────────────────────────────── */
+/* ── MessagePreviewModal ─────────────────────────────────────────────────── */
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
 
@@ -401,10 +470,17 @@ export function Campaigns({ toast }) {
   const [sheetsLoading, setSheetsLoading] = useState(false)
   const [selectedFile, setSelectedFile]   = useState(null)
   const [loading, setLoading]     = useState(false)
-  const [canceling, setCanceling] = useState(null)   // id da campanha sendo cancelada
-  const [toggling, setToggling]   = useState(null)   // id da campanha sendo pausada/retomada
+  const [canceling, setCanceling] = useState(null)
+  const [toggling, setToggling]   = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
+  // ETA do disparo recém-iniciado (retornado pelo POST /api/campaigns)
+  const [launchEta, setLaunchEta] = useState(null)
   const csvRef = useRef()
+
+  // Conta leads disponíveis para estimativa na montagem
+  const leadsCountForEta = leadsSource === 'csv'
+    ? (csvFile ? null : null)   // CSV: não sabemos sem parsear; mostra só ao confirmar
+    : (sheetsTotal ?? null)
 
   function handleFileTypeChange(newType) {
     setF('fileType', newType)
@@ -422,7 +498,6 @@ export function Campaigns({ toast }) {
         const d = await api.getCampaigns()
         setActive(prev => {
           const next = d.active || []
-          // quando uma campanha some dos ativos, recarrega histórico
           if (prev.length > 0 && next.length < prev.length) loadHistory()
           return next
         })
@@ -439,6 +514,7 @@ export function Campaigns({ toast }) {
     setLeadsSource(src)
     setSheetsTotal(null)
     setCsvFile(null)
+    setLaunchEta(null)
   }
 
   async function loadSheetsLeads() {
@@ -469,6 +545,7 @@ export function Campaigns({ toast }) {
     }
     if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
     setLoading(true)
+    setLaunchEta(null)
     try {
       const fd = new FormData()
       if (leadsSource === 'csv') {
@@ -484,7 +561,12 @@ export function Campaigns({ toast }) {
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       const d = await api.createCampaign(fd)
-      toast(`Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads`, 'ok')
+      const etaFormatted = d.eta?.formatted
+      toast(
+        `Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads${etaFormatted ? ` · ETA ${etaFormatted}` : ''}`,
+        'ok'
+      )
+      if (d.eta) setLaunchEta(d.eta)
       setCsvFile(null); setSheetsTotal(null); setSheetsUrl(''); setSheetsTag('')
       setTab('active'); loadActive()
     } catch (e) { toast(e.message, 'err') }
@@ -502,7 +584,6 @@ export function Campaigns({ toast }) {
       } catch {
         toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
       }
-      // sempre recarrega ambas as listas após cancelamento
       loadActive()
       loadHistory()
     } catch (e) { toast(e.message, 'err') }
@@ -630,12 +711,12 @@ export function Campaigns({ toast }) {
               {leadsSource === 'csv' ? (
                 <div style={{ marginBottom: 16 }}>
                   <label className="label">Arquivo CSV *</label>
-                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
+                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => { setCsvFile(e.target.files[0]); setLaunchEta(null) }} />
                   {csvFile ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
                       <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
                       <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
-                      <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
+                      <button type="button" onClick={() => { setCsvFile(null); setLaunchEta(null) }} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
                     </div>
                   ) : (
                     <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
@@ -657,10 +738,32 @@ export function Campaigns({ toast }) {
               )}
 
               <div style={{ padding: '14px 0', borderTop: '1px solid var(--border)', marginBottom: 14 }}>
-                <SpeedSlider fileType={form.fileType} value={ratePerSecond} onChange={setRatePerSecond} />
+                <SpeedSlider fileType={form.fileType} value={ratePerSecond} onChange={v => { setRatePerSecond(v); setLaunchEta(null) }} />
                 <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
                 </div>
+
+                {/* ── ETA estimado (Google Sheets com leads já carregados) ── */}
+                {leadsSource === 'sheets' && sheetsTotal > 0 && (
+                  <EtaEstimate leadsCount={sheetsTotal} ratePerSecond={ratePerSecond} />
+                )}
+
+                {/* ── ETA retornado após disparo confirmado ── */}
+                {launchEta && (
+                  <div style={{
+                    display: 'flex', alignItems: 'center', gap: 10,
+                    padding: '10px 14px', borderRadius: 8, marginTop: 10,
+                    background: 'rgba(16,185,129,0.07)',
+                    border: '1px solid rgba(16,185,129,0.2)',
+                  }}>
+                    <Clock size={14} color="var(--green)" style={{ flexShrink: 0 }} />
+                    <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+                      <span style={{ color: 'var(--green)', fontWeight: 700 }}>Campanha em andamento · </span>
+                      <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 700 }}>{launchEta.formatted}</span>
+                      <span style={{ color: 'var(--muted)' }}> restantes @ {Number(launchEta.currentRate).toFixed(1)} msg/s</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
@@ -692,7 +795,7 @@ export function Campaigns({ toast }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th></th></tr></thead>
+                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th>ETA</th><th></th></tr></thead>
                   <tbody>
                     {active.map(c => {
                       const pct        = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
@@ -711,6 +814,9 @@ export function Campaigns({ toast }) {
                               <div className="progress" style={{ flex: 1 }}><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
                               <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
                             </div>
+                          </td>
+                          <td style={{ minWidth: 90 }}>
+                            <EtaCell campaignId={c.id} status={c.status} />
                           </td>
                           <td>
                             <div style={{ display: 'flex', gap: 6 }}>
