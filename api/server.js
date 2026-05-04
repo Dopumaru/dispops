@@ -491,6 +491,55 @@ app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
   }
 })
 
+// ── Admin: drain da fila ───────────────────────────────────────────────────────
+//
+// Limpa TODOS os jobs da fila BullMQ (waiting, delayed, active, failed,
+// completed) e todas as flags dispops:* do Redis — equivalente ao comando
+// redis-cli --scan --pattern 'bull:dispops:*' | xargs redis-cli DEL
+// mas acessível via HTTP sem precisar de acesso ao servidor.
+//
+// ⚠️  Operação destrutiva e irreversível. Use apenas para emergências.
+//     Campanhas running devem ser canceladas antes, ou serão marcadas como
+//     interrupted pelo crash-recovery no próximo boot.
+//
+app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
+  try {
+    // 1. Drena os estados padrão do BullMQ
+    await Promise.allSettled([
+      queue.drain(),             // remove waiting + delayed
+      queue.clean(0, 999999, 'active'),
+      queue.clean(0, 999999, 'failed'),
+      queue.clean(0, 999999, 'completed'),
+      queue.clean(0, 999999, 'wait'),
+      queue.clean(0, 999999, 'delayed'),
+      queue.clean(0, 999999, 'paused'),
+    ])
+
+    // 2. Apaga as chaves bull:dispops:* diretamente no Redis
+    //    (BullMQ às vezes deixa metadados órfãos)
+    const bullKeys = await redis.keys('bull:dispops:*')
+    if (bullKeys.length) await redis.del(...bullKeys)
+
+    // 3. Apaga flags de campanha (paused / canceled / eta_meta / counters)
+    const campaignKeys = await redis.keys('dispops:campaign:*')
+    if (campaignKeys.length) await redis.del(...campaignKeys)
+
+    log.warn('API', '🚨 Fila drenada via endpoint admin', {
+      bullKeys:     bullKeys.length,
+      campaignKeys: campaignKeys.length,
+    })
+
+    return res.json({
+      ok: true,
+      removed: { bullKeys: bullKeys.length, campaignKeys: campaignKeys.length },
+      message: 'Fila e flags de campanha removidas com sucesso.',
+    })
+  } catch (e) {
+    log.error('API', 'POST /api/admin/queue/drain', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Agendamentos ───────────────────────────────────────────────────────────────
 app.get('/api/scheduled', requireAuth, async (req, res) => {
   try { return res.json({ ok: true, scheduled: await db.getScheduledList() }) }
