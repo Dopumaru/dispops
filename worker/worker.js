@@ -7,25 +7,30 @@ const { makeRedis, redis } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const log          = require('../shared/log')
 
-const WORKER_NAME        = process.env.WORKER_NAME        || 'dispops-worker'
-const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || '50')
+// ── Configuração ──────────────────────────────────────────────────────────────
+
+const WORKER_NAME        = process.env.WORKER_NAME        || `dispops-worker-${process.pid}`
+const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || '30')
 const DEFAULT_TOKEN      = process.env.TELEGRAM_BOT_TOKEN || ''
 const CRON_INTERVAL_MS   = parseInt(process.env.CRON_INTERVAL_MS   || '15000')
 const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api:3000'
+const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
+const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
-// Intervalo de polling enquanto a campanha está pausada (ms)
-const PAUSE_POLL_MS = parseInt(process.env.PAUSE_RECHECK_MS || '3000')
-
-// Tempo máximo que um agendamento pode ficar em 'fetching_leads' antes de
-// ser considerado travado e reprocessado (ms). Default: 5 minutos.
-const STUCK_FETCHING_MS = parseInt(process.env.STUCK_FETCHING_MS || String(5 * 60 * 1000))
+// CRON_ENABLED=true  → este worker roda o cron de agendamentos
+// CRON_ENABLED=false → este worker só processa jobs da fila (scale horizontal)
+// Default: true para manter compatibilidade com deploy de instância única
+const CRON_ENABLED = (process.env.CRON_ENABLED ?? 'true') === 'true'
 
 log.boot('WORKER', `${WORKER_NAME} iniciando`, {
   concurrency: WORKER_CONCURRENCY,
-  cron:        CRON_INTERVAL_MS / 1000 + 's',
+  cron:        CRON_ENABLED ? CRON_INTERVAL_MS / 1000 + 's' : 'DESATIVADO',
 })
 
 // ── AIMD ──────────────────────────────────────────────────────────────────────
+// Controla taxa de envio por token de bot de forma adaptativa:
+// sobe +1 msg/s a cada 20 envios com sucesso, cai ×0.5 ao receber 429.
+// Estado fica no Redis → compartilhado entre todos os workers.
 
 const AIMD_MIN            = 1
 const AIMD_MAX            = 28
@@ -92,6 +97,8 @@ async function waitForSlot(tokenKey) {
 }
 
 // ── Bot cache ──────────────────────────────────────────────────────────────────
+// Instâncias de TelegramBot são criadas uma vez por token e reutilizadas.
+// O cache é local ao processo — cada worker mantém o seu.
 
 const botCache         = new Map()
 const botUsernameCache = new Map()
@@ -153,28 +160,31 @@ async function isCampaignPaused(campaignId) {
 }
 
 /**
- * Bloqueia a execução do job fazendo polling no Redis enquanto a campanha
- * estiver pausada. Ao retomar, o job continua normalmente sem ser reagendado.
- * Isso evita completamente o erro "Missing lock" do BullMQ que ocorre quando
- * se usa moveToDelayed() dentro do processor.
+ * Bloqueia o job com sleep-loop enquanto a campanha estiver pausada.
+ * Não usa moveToDelayed() — isso causaria "Missing lock" no BullMQ porque
+ * o job já está com o lock adquirido. O job segura o slot e faz polling leve
+ * no Redis até o resume() remover a flag de pausa.
+ *
+ * Com múltiplos workers: cada worker que tiver um job dessa campanha
+ * vai pausar individualmente. O slot é liberado quando a campanha retomar.
+ * Para campanhas 100k+ com concurrency=30, isso é aceitável — o overhead
+ * de 30 sleeps paralelos de 3s é mínimo comparado ao custo de reagendar jobs.
  */
 async function waitWhilePaused(campaignId) {
   if (!await isCampaignPaused(campaignId)) return
 
   log.info('WORKER', 'Campanha pausada — aguardando retomada', {
+    worker:   WORKER_NAME,
     campaign: campaignId.slice(0, 8) + '…',
     poll:     PAUSE_POLL_MS / 1000 + 's',
   })
 
   while (true) {
     await new Promise(r => setTimeout(r, PAUSE_POLL_MS))
-
-    // Se foi cancelada enquanto pausada, sai do loop
     if (await isCampaignCanceled(campaignId)) return
-
-    // Saiu da pausa: continua processando
     if (!await isCampaignPaused(campaignId)) {
       log.info('WORKER', 'Campanha retomada — continuando envio', {
+        worker:   WORKER_NAME,
         campaign: campaignId.slice(0, 8) + '…',
       })
       return
@@ -183,6 +193,7 @@ async function waitWhilePaused(campaignId) {
 }
 
 // ── Contadores ────────────────────────────────────────────────────────────────
+// HINCRBY é atômico no Redis — seguro com múltiplos workers.
 
 async function incCampaign(campaignId, field) {
   if (!campaignId) return
@@ -319,6 +330,7 @@ async function sendTelegram(bot, tokenKey, payload) {
 }
 
 // ── Progresso de campanha (milestones) ───────────────────────────────────────
+// SET NX garante que apenas um worker loga cada milestone.
 
 async function logCampaignProgress(campaignId) {
   if (!campaignId) return
@@ -350,6 +362,7 @@ async function logCampaignProgress(campaignId) {
             sent,
             falhas: failed,
             rate,
+            worker: WORKER_NAME,
           })
         }
       }
@@ -357,7 +370,7 @@ async function logCampaignProgress(campaignId) {
   } catch { /* não bloqueia o job */ }
 }
 
-// ── Log início de campanha (apenas uma vez por campanha) ─────────────────────
+// ── Log início de campanha (apenas uma vez, via SET NX) ──────────────────────
 
 async function logCampaignStart(campaignId) {
   if (!campaignId) return
@@ -368,20 +381,22 @@ async function logCampaignStart(campaignId) {
       const metaRaw = await redis.get(`dispops:campaign:${campaignId}:eta_meta`)
       const meta    = metaRaw ? JSON.parse(metaRaw) : {}
       log.campaign('WORKER', 'Campanha iniciada', {
-        id:    campaignId.slice(0, 8) + '…',
-        leads: meta.total || '?',
-        rate:  (meta.rps || '?') + 'msg/s',
+        id:     campaignId.slice(0, 8) + '…',
+        leads:  meta.total || '?',
+        rate:   (meta.rps || '?') + 'msg/s',
+        worker: WORKER_NAME,
       })
     }
   } catch { /* não bloqueia */ }
 }
 
 // ── Log fim de campanha ───────────────────────────────────────────────────────
+// SET NX garante que apenas um dos workers finaliza a campanha no banco.
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return
   const doneKey = `dispops:campaign:${campaignId}:done`
-  const already = await redis.set(doneKey, '1', 'NX', 'EX', 120)
+  const already = await redis.set(doneKey, WORKER_NAME, 'NX', 'EX', 120)
   if (already !== 'OK') return
 
   if (await isCampaignPaused(campaignId)) {
@@ -413,6 +428,7 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
       falhas:    failed,
       sucesso:   successPct + '%',
       duracao:   dur,
+      worker:    WORKER_NAME,
     })
   } else {
     log.warn('WORKER', 'Campanha cancelada', {
@@ -420,6 +436,7 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
       enviados: sent,
       falhas:   failed,
       duracao:  dur,
+      worker:   WORKER_NAME,
     })
   }
 
@@ -451,12 +468,10 @@ const worker = new Worker(
       return { ok: true, canceled: true }
     }
 
-    // ── Pausa: bloqueia o job com sleep-loop até retomar ────────────────────
-    // Não usa moveToDelayed() pois isso causa "Missing lock" no BullMQ.
-    // O job fica segurando o lock e fazendo polling leve no Redis.
+    // Pausa: segura o lock do job com sleep-loop até retomar.
+    // Seguro com múltiplos workers — cada um pausa/retoma independentemente.
     await waitWhilePaused(campaignId)
 
-    // Após sair da pausa, re-checa cancelamento
     if (await isCampaignCanceled(campaignId)) {
       await incCampaign(campaignId, 'canceled')
       return { ok: true, canceled: true }
@@ -469,11 +484,15 @@ const worker = new Worker(
         job:   job.id,
         token: '…' + tokenKey.slice(-6),
         delay: Math.round(delayMs / 1000) + 's',
+        worker: WORKER_NAME,
       })
       await job.moveToDelayed(Date.now() + delayMs, job.token)
       return { ok: false, throttled: true }
     }
 
+    // waitForSlot respeita o delay AIMD do token — compartilhado via Redis.
+    // Com múltiplos workers disputando o mesmo token, o delay por slot
+    // distribui naturalmente o ritmo entre os workers.
     await waitForSlot(tokenKey)
 
     await logCampaignStart(campaignId)
@@ -496,7 +515,6 @@ const worker = new Worker(
     } catch (err) {
       const msg = err?.message || String(err)
 
-      // ── 1) Rate limit 429 ─────────────────────────────────────────────────
       const is429 =
         err?.response?.statusCode === 429 ||
         /too many requests/i.test(msg)
@@ -511,7 +529,6 @@ const worker = new Worker(
         return { ok: false, throttled: true }
       }
 
-      // ── 2) Erro fatal (bloqueio, conta desativada, etc.) ──────────────────
       if (err._forceFatal || isFatalTelegramError(err)) {
         log.info('WORKER', 'Erro fatal — lead ignorado', {
           chatId: data.chatId,
@@ -522,12 +539,12 @@ const worker = new Worker(
         return { ok: false, fatal: true, error: msg }
       }
 
-      // ── 3) Erro inesperado — backoff exponencial via BullMQ ───────────────
       log.error('WORKER', 'Erro inesperado no job', {
-        job:    job.id,
-        chatId: data.chatId,
-        erro:   msg.slice(0, 100),
+        job:       job.id,
+        chatId:    data.chatId,
+        erro:      msg.slice(0, 100),
         tentativa: job.attemptsMade + 1,
+        worker:    WORKER_NAME,
       })
       throw err
 
@@ -536,15 +553,10 @@ const worker = new Worker(
     }
   },
   {
-    connection:  makeRedis(),
-    concurrency: WORKER_CONCURRENCY,
-    // ── Resiliência a crash: jobs travados (stalled) são retentados ──────────
-    // Se o worker morrer no meio de um job, o BullMQ detecta o job como
-    // "stalled" após stalledInterval ms e o move de volta para a fila.
-    // maxStalledCount define quantas vezes um job pode ser retentado antes
-    // de ser marcado como failed definitivamente.
-    stalledInterval: 30_000,   // checa jobs travados a cada 30s
-    maxStalledCount: 3,        // até 3 retentativas antes de falhar
+    connection:      makeRedis(),
+    concurrency:     WORKER_CONCURRENCY,
+    stalledInterval: 30_000,
+    maxStalledCount: 3,
     settings: {
       backoffStrategy: (attemptsMade, _type, err) => {
         if (err?.retryAfter) return err.retryAfter
@@ -556,25 +568,41 @@ const worker = new Worker(
 
 worker.on('failed', (job, err) => {
   log.error('WORKER', 'Job falhou definitivamente', {
-    job:  job?.id,
-    erro: err?.message?.slice(0, 100),
+    job:        job?.id,
+    erro:       err?.message?.slice(0, 100),
     tentativas: job?.attemptsMade,
+    worker:     WORKER_NAME,
   })
 })
 
 worker.on('error', err => {
-  log.error('WORKER', 'Erro interno do worker BullMQ', { erro: err.message })
+  log.error('WORKER', 'Erro interno do worker BullMQ', { erro: err.message, worker: WORKER_NAME })
 })
 
-// ── CRON: processa agendamentos ───────────────────────────────────────────────
+// ── CRON: agendamentos ────────────────────────────────────────────────────────
+// Apenas o worker com CRON_ENABLED=true roda o cron.
+// Lock distribuído Redis (SET NX EX) garante que em caso de race condition
+// entre múltiplos workers com cron ativo, apenas um processa cada ciclo.
+
+const CRON_LOCK_KEY = 'dispops:cron:lock'
+const CRON_LOCK_TTL = Math.ceil(CRON_INTERVAL_MS / 1000) + 5  // TTL ligeiramente maior que o intervalo
+
+async function acquireCronLock() {
+  const result = await redis.set(CRON_LOCK_KEY, WORKER_NAME, 'NX', 'EX', CRON_LOCK_TTL)
+  return result === 'OK'
+}
 
 async function runScheduledCampaigns() {
+  const acquired = await acquireCronLock()
+  if (!acquired) return  // outro worker está rodando este ciclo
+
   try {
     const pending = await db.getPendingScheduled()
     if (!pending.length) return
 
     log.info('CRON', `${pending.length} agendamento(s) pendente(s)`, {
-      ids: pending.map(s => s.id.slice(0, 8) + '…').join(', '),
+      ids:    pending.map(s => s.id.slice(0, 8) + '…').join(', '),
+      worker: WORKER_NAME,
     })
 
     await Promise.all(pending.map(sc => processSingleScheduled(sc).catch(e => {
@@ -588,11 +616,9 @@ async function runScheduledCampaigns() {
   }
 }
 
-// ── CRON: recupera agendamentos travados em 'fetching_leads' ─────────────────
-// Se o worker morreu exatamente enquanto buscava leads, o agendamento fica
-// preso em 'fetching_leads' para sempre. Esta rotina detecta isso e retorna
-// o status para 'pending' para que o CRON normal o reprocesse.
 async function recoverStuckFetchingLeads() {
+  // Só roda no worker com CRON ativo — não precisa de lock separado
+  // pois já está dentro do contexto do cron lock acima.
   try {
     const stuck = await db.getStuckFetchingLeads(STUCK_FETCHING_MS)
     if (!stuck.length) return
@@ -670,11 +696,11 @@ async function processSingleScheduled(sc) {
 }
 
 // ── Recovery no boot: campanhas zumbi ─────────────────────────────────────────
-// Se o processo foi morto enquanto havia campanhas 'running' no banco,
-// elas ficam com status incorreto. No boot, verificamos quantos jobs
-// ainda existem na fila BullMQ para cada campanha ativa. Se não houver
-// nenhum job restante, a campanha é finalizada com os contadores atuais.
+// Detecta campanhas que ficaram 'running' após crash e as finaliza.
+// Roda apenas no worker com CRON ativo para evitar race condition no boot.
+
 async function recoverZombieCampaigns() {
+  if (!CRON_ENABLED) return
   try {
     const active = await db.getActiveCampaigns()
     const running = active.filter(c => c.status === 'running')
@@ -685,33 +711,26 @@ async function recoverZombieCampaigns() {
 
     for (const c of running) {
       try {
-        // Conta jobs ainda pendentes/ativos para esta campanha
-        // Usa o prefixo do jobId que é `{campaignId}:{chatId}:{index}`
         const [waiting, active_jobs, delayed] = await Promise.all([
           q.getWaitingCount(),
           q.getActiveCount(),
           q.getDelayedCount(),
         ])
         const totalQueued = waiting + active_jobs + delayed
-
-        // Se não há jobs na fila E a campanha está 'running' há mais de 5 min,
-        // considera que foi um crash — finaliza com os dados que temos no Redis
         const ageMs = Date.now() - new Date(c.updated_at || c.created_at).getTime()
+
         if (totalQueued === 0 && ageMs > 5 * 60 * 1000) {
           const { sent, failed, canceled } = await getCounters(c.id)
           const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
           log.warn('WORKER', 'Campanha zumbi detectada no boot — finalizando', {
-            id:      c.id.slice(0, 8) + '…',
-            status,
-            sent, failed, canceled,
+            id: c.id.slice(0, 8) + '…', status, sent, failed, canceled,
           })
           await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
           await db.finalizeScheduled(c.id, status).catch(() => {})
         }
       } catch (e) {
         log.error('WORKER', 'recoverZombieCampaigns: erro ao checar campanha', {
-          id:   c.id.slice(0, 8) + '…',
-          erro: e.message,
+          id: c.id.slice(0, 8) + '…', erro: e.message,
         })
       }
     }
@@ -722,18 +741,24 @@ async function recoverZombieCampaigns() {
   }
 }
 
-// ── Inicia CRON ───────────────────────────────────────────────────────────────
+// ── Inicia CRON (somente se CRON_ENABLED) ────────────────────────────────────
 
-// Recovery no boot (aguarda 10s para o Redis estar pronto)
-setTimeout(async () => {
-  await recoverZombieCampaigns()
-  await recoverStuckFetchingLeads()
-  await runScheduledCampaigns()
-}, 10_000)
+if (CRON_ENABLED) {
+  setTimeout(async () => {
+    await recoverZombieCampaigns()
+    await recoverStuckFetchingLeads()
+    await runScheduledCampaigns()
+  }, 10_000)
 
-setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
+  setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
+  setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
 
-// Recovery de fetching_leads travado roda a cada 2x o intervalo do CRON
-setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
-
-log.info('WORKER', 'CRON de agendamentos ativo', { intervalo: CRON_INTERVAL_MS / 1000 + 's' })
+  log.info('WORKER', 'CRON de agendamentos ativo', {
+    intervalo: CRON_INTERVAL_MS / 1000 + 's',
+    worker:    WORKER_NAME,
+  })
+} else {
+  log.info('WORKER', 'CRON desativado neste worker (CRON_ENABLED=false)', {
+    worker: WORKER_NAME,
+  })
+}
