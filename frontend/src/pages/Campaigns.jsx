@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap } from 'lucide-react'
 
-/* ── Editor WYSIWYG ─────────────────────────────────────────────────────────── */
+/* ── Editor WYSIWYG ──────────────────────────────────────────────────────────────────── */
 function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
@@ -37,7 +37,7 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── Preview ────────────────────────────────────────────────────────────────── */
+/* ── Preview ────────────────────────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -91,7 +91,7 @@ function MediaChip({ icon, label }) {
   return <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}><span style={{ fontSize: 18 }}>{icon}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span></div>
 }
 
-/* ── TestSender ─────────────────────────────────────────────────────────────── */
+/* ── TestSender ───────────────────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
@@ -164,7 +164,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
             onChange={e => { if (e.target.files[0] && onSelectedFile) onSelectedFile(e.target.files[0]) }} />
 
           {selectedFile ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', borderRadius: 8, border: '1px solid var(--border)', marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8 }}>
               <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
               <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedFile.name}</span>
               <button type="button" onClick={() => onSelectedFile && onSelectedFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
@@ -191,7 +191,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── Campaigns ──────────────────────────────────────────────────────────────── */
+/* ── Campaigns ─────────────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
@@ -202,6 +202,7 @@ export function Campaigns({ toast }) {
   const [csvFile, setCsvFile] = useState(null)
   const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [canceling, setCanceling] = useState(null)  // id da campanha sendo cancelada
   const csvRef = useRef()
 
   useEffect(() => {
@@ -238,8 +239,35 @@ export function Campaigns({ toast }) {
     finally { setLoading(false) }
   }
 
+  // Cancela a campanha e drena a fila do Redis logo em seguida.
+  // O drain é disparado independentemente do resultado do cancel —
+  // se o cancel já tiver marcado a campanha, a fila ainda pode ter
+  // jobs pending/delayed que precisam ser removidos.
   async function cancel(id) {
-    try { await api.cancelCampaign(id); toast('Campanha cancelada', 'ok'); loadActive() } catch (e) { toast(e.message, 'err') }
+    if (canceling) return  // evita clique duplo
+    setCanceling(id)
+    try {
+      // 1. Cancela a campanha no banco
+      await api.cancelCampaign(id)
+
+      // 2. Drena a fila do Redis para parar os envios imediatamente
+      try {
+        await api.drainQueue()
+      } catch (drainErr) {
+        // Não bloqueia o fluxo — avisa sem interromper
+        console.warn('drain falhou:', drainErr.message)
+        toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
+        loadActive()
+        return
+      }
+
+      toast('Campanha cancelada e fila limpa', 'ok')
+      loadActive()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      setCanceling(null)
+    }
   }
 
   const addBtn    = ()       => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
@@ -289,7 +317,7 @@ export function Campaigns({ toast }) {
                   <select className="select" value={form.fileType} onChange={e => { setF('fileType', e.target.value); setF('fileUrl', ''); setSelectedFile(null) }}>
                     <option value="text">Texto</option>
                     <option value="photo">Foto</option>
-                    <option value="video">Vídeo</option>
+                    <option value="vídeo">Vídeo</option>
                     <option value="audio">Áudio</option>
                     <option value="document">Documento</option>
                     <option value="video_note">Vídeo circular</option>
@@ -392,6 +420,7 @@ export function Campaigns({ toast }) {
                   <tbody>
                     {active.map(c => {
                       const pct = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
+                      const isCanceling = canceling === c.id
                       return (
                         <tr key={c.id}>
                           <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
@@ -404,7 +433,17 @@ export function Campaigns({ toast }) {
                               <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
                             </div>
                           </td>
-                          <td><button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)}><StopCircle size={12} /> Cancelar</button></td>
+                          <td>
+                            <button
+                              className="btn btn-danger btn-sm"
+                              onClick={() => cancel(c.id)}
+                              disabled={isCanceling}
+                              title="Cancela a campanha e limpa a fila do Redis"
+                            >
+                              <StopCircle size={12} />
+                              {isCanceling ? 'Cancelando...' : 'Cancelar'}
+                            </button>
+                          </td>
                         </tr>
                       )
                     })}
@@ -448,7 +487,14 @@ export function Campaigns({ toast }) {
 }
 
 function StatusBadge({ status }) {
-  const map = { completed: ['badge-green', 'Concluído'], canceled: ['badge-yellow', 'Cancelado'], failed: ['badge-red', 'Falhou'], running: ['badge-blue', 'Rodando'] }
+  const map = {
+    completed:   ['badge-green',  'Concluído'],
+    canceled:    ['badge-yellow', 'Cancelado'],
+    failed:      ['badge-red',    'Falhou'],
+    running:     ['badge-blue',   'Rodando'],
+    interrupted: ['badge-gray',   'Interrompido'],
+    paused:      ['badge-yellow', 'Pausado'],
+  }
   const [cls, label] = map[status] || ['badge-gray', status]
   return <span className={`badge ${cls}`}>{label}</span>
 }
