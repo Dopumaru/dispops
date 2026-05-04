@@ -94,13 +94,114 @@ function parseButtons(raw) {
   } catch { return [] }
 }
 
-function parseLeadsCsv(buffer, chatIdColumn = 'id') {
-  const text = buffer.toString('utf-8')
+/**
+ * Nomes de coluna reconhecidos como chat_id do Telegram — em ordem de prioridade.
+ * A busca é case-insensitive e ignora espaços extras.
+ */
+const CHAT_ID_COLUMN_CANDIDATES = [
+  'id', 'chat_id', 'user_id', 'telegram_id', 'chatid', 'userid',
+  'telegramid', 'tg_id', 'tgid', 'contact_id', 'subscriber_id',
+]
+
+/**
+ * Detecta automaticamente qual coluna do CSV contém o chat_id do Telegram.
+ *
+ * Estratégia (em ordem):
+ *   1. Verifica se alguma coluna tem nome reconhecido (CHAT_ID_COLUMN_CANDIDATES).
+ *   2. Se não encontrar pelo nome, percorre TODAS as colunas em ordem e retorna
+ *      a primeira cujos valores sejam todos numéricos (≥ 6 dígitos) — heurística
+ *      segura para IDs do Telegram.
+ *
+ * @param {string[]} headers   — nomes das colunas do CSV
+ * @param {Object[]} records   — linhas já parseadas (máx. 20 para a heurística)
+ * @returns {string|null}      — nome da coluna detectada ou null se não encontrar
+ */
+function detectChatIdColumn(headers, records) {
+  // 1. Busca por nome conhecido (case-insensitive, sem espaços)
+  const normalize = s => String(s).toLowerCase().replace(/\s+/g, '')
+  for (const candidate of CHAT_ID_COLUMN_CANDIDATES) {
+    const match = headers.find(h => normalize(h) === candidate)
+    if (match) return match
+  }
+
+  // 2. Heurística: primeira coluna onde ≥ 80% dos valores são IDs numéricos válidos
+  const sample = records.slice(0, 20)
+  for (const col of headers) {
+    const values = sample.map(r => String(r[col] || '').trim()).filter(Boolean)
+    if (!values.length) continue
+    const numericCount = values.filter(v => /^\d{6,}$/.test(v)).length
+    if (numericCount / values.length >= 0.8) return col
+  }
+
+  return null
+}
+
+/**
+ * Parseia um buffer CSV e retorna array de leads normalizados.
+ *
+ * - Aceita qualquer quantidade de colunas extras sem falhar.
+ * - Detecta automaticamente a coluna de chat_id (ver detectChatIdColumn).
+ * - Campos reconhecidos: id, first_name, name, tag — os demais são mantidos intactos.
+ * - Linhas onde o id não for numérico puro são descartadas silenciosamente.
+ *
+ * @param {Buffer}  buffer        — conteúdo do arquivo CSV
+ * @param {string}  [chatIdHint]  — nome da coluna a priorizar (opcional, ex: passado pelo frontend)
+ * @returns {{ id, first_name, name, tag, ...extras }[]}
+ */
+function parseLeadsCsv(buffer, chatIdHint) {
+  const text    = buffer.toString('utf-8')
   const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
+
+  if (!records.length) return []
+
+  const headers   = Object.keys(records[0])
+  const normalize = s => String(s).toLowerCase().replace(/\s+/g, '')
+
+  // Resolve a coluna de ID: hint explícito > detecção automática
+  let idCol = null
+  if (chatIdHint) {
+    idCol = headers.find(h => normalize(h) === normalize(chatIdHint)) || null
+  }
+  if (!idCol) {
+    idCol = detectChatIdColumn(headers, records)
+  }
+
+  if (!idCol) {
+    log.warn('CSV', 'Nenhuma coluna de chat_id detectada', { colunas: headers.join(', ') })
+    return []
+  }
+
+  // Resolve colunas de metadados (case-insensitive)
+  const findCol = (...names) => headers.find(h => names.includes(normalize(h))) || null
+  const nameCol      = findCol('first_name', 'firstname')
+  const altNameCol   = findCol('name')
+  const tagCol       = findCol('tag')
+
+  log.info('CSV', 'Colunas detectadas', {
+    id:         idCol,
+    first_name: nameCol      || '—',
+    name:       altNameCol   || '—',
+    tag:        tagCol       || '—',
+    extras:     headers.filter(h => ![idCol, nameCol, altNameCol, tagCol].includes(h)).join(', ') || '—',
+  })
+
   return records
-    .map(r => ({ id: r[chatIdColumn] || r['id'] || r['chat_id'], ...r }))
-    .filter(r => r.id && /^\d+$/.test(String(r.id).trim()))
-    .map(r => ({ ...r, id: String(r.id).trim() }))
+    .map(r => {
+      const rawId = String(r[idCol] || '').trim()
+      if (!rawId || !/^\d+$/.test(rawId)) return null
+
+      // Copia todas as colunas do CSV intactas (não falha com colunas desconhecidas)
+      const lead = { ...r }
+
+      // Normaliza os campos conhecidos com nomes canônicos
+      lead.id         = rawId
+      lead.first_name = nameCol    ? String(r[nameCol]    || '').trim() : (lead.first_name || '')
+      lead.name       = altNameCol ? String(r[altNameCol] || '').trim() : (lead.name       || lead.first_name || '')
+      lead.tag        = tagCol     ? String(r[tagCol]     || '').trim() : (lead.tag        || '')
+
+      return lead
+    })
+    .filter(Boolean)
 }
 
 function getAutoRps(fileType) {
@@ -324,7 +425,7 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
-            leadsSource, sheetsUrl, sheetsTag } = req.body
+            leadsSource, sheetsUrl, sheetsTag, chatIdColumn } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     const bot = await db.getBot(botId)
@@ -337,8 +438,8 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
       leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
     } else {
-      // CSV (padrão)
-      if (req.file)        leads = parseLeadsCsv(req.file.buffer)
+      // CSV (padrão) — passa hint opcional de coluna
+      if (req.file)          leads = parseLeadsCsv(req.file.buffer, chatIdColumn || undefined)
       else if (req.body.leads) leads = JSON.parse(req.body.leads)
     }
 
@@ -592,6 +693,7 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
       botId, label, type, message, caption, fileUrl, fileType,
       parseMode, scheduledAt, isRecurring, recurrenceType,
       recurrenceTime, recurrenceEndDate, leadsSource, tagFilter, sheetsUrl, sheetsTag,
+      chatIdColumn,
     } = req.body
     const buttons      = parseButtons(req.body.buttons)
     const recDays      = req.body.recurrenceDays ? JSON.parse(req.body.recurrenceDays) : []
@@ -611,7 +713,7 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
 
     let leadsJson = null, leadsCount = 0
     if (req.file) {
-      leadsJson  = parseLeadsCsv(req.file.buffer)
+      leadsJson  = parseLeadsCsv(req.file.buffer, chatIdColumn || undefined)
       leadsCount = leadsJson.length
     }
 
