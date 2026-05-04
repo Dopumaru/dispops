@@ -256,11 +256,24 @@ async function finalizeScheduled(campaignId, campaignStatus) {
   if (error) console.error("❌ finalizeScheduled:", error.message);
 }
 
-async function updateScheduledOccurrence(id, { delayMinutes, messageOverride } = {}) {
+/**
+ * Atualiza campos opcionais de um agendamento (delay, override de mensagem).
+ * Aceita tanto camelCase (delayMinutes) quanto snake_case (delay_minutes)
+ * para compatibilidade com diferentes camadas que chamam esta função.
+ */
+async function updateScheduledOccurrence(id, body = {}) {
   if (!enabled()) return;
   const updates = { updated_at: new Date().toISOString() };
-  if (delayMinutes !== undefined) updates.delay_minutes = delayMinutes ?? 0;
-  if (messageOverride !== undefined) updates.message_override = messageOverride || null;
+
+  // Suporta camelCase (delayMinutes) e snake_case (delay_minutes)
+  const delayVal = body.delayMinutes !== undefined ? body.delayMinutes : body.delay_minutes;
+  if (delayVal !== undefined) updates.delay_minutes = parseInt(delayVal) || 0;
+
+  const overrideVal = body.messageOverride !== undefined ? body.messageOverride : body.message_override;
+  if (overrideVal !== undefined) updates.message_override = overrideVal || null;
+
+  if (Object.keys(updates).length === 1) return; // só updated_at, nada a salvar
+
   const { error } = await db().from("dops_scheduled").update(updates).eq("id", id);
   if (error) console.error("❌ updateScheduledOccurrence:", error.message);
 }
