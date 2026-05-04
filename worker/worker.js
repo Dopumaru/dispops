@@ -3,7 +3,7 @@
 
 const { Worker }   = require('bullmq')
 const TelegramBot  = require('node-telegram-bot-api')
-const { makeRedis, redis } = require('../shared/redis')
+const { makeRedis, redis, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const log          = require('../shared/log')
 
@@ -355,7 +355,7 @@ async function logCampaignStart(campaignId) {
 
 // ── Log fim de campanha ───────────────────────────────────────────────────────
 
-async function logCampaignEndIfDone(campaignId, startedAt) {
+async function logCampaignEndIfDone(campaignId, botToken, startedAt) {
   if (!campaignId) return
   const doneKey = `dispops:campaign:${campaignId}:done`
   const already = await redis.set(doneKey, '1', 'NX', 'EX', 120)
@@ -402,6 +402,18 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   }
 
   await db.finalizeCampaign(campaignId, { sent, failed, canceled, status, durationSec })
+
+  // ── Libera o bot lock para que outro disparo possa usar o bot ─────────────
+  if (botToken) {
+    await releaseBotLock(botToken, campaignId).catch(e =>
+      log.error('WORKER', 'releaseBotLock falhou', { id: campaignId.slice(0, 8) + '…', erro: e.message })
+    )
+    log.info('WORKER', 'Bot lock liberado', {
+      id:    campaignId.slice(0, 8) + '…',
+      token: '…' + botToken.slice(-6),
+    })
+  }
+
   await db.finalizeScheduled(campaignId, status).catch(e =>
     log.error('WORKER', 'finalizeScheduled falhou', { id: campaignId.slice(0, 8) + '…', erro: e.message })
   )
@@ -514,12 +526,15 @@ const worker = new Worker(
       throw err
 
     } finally {
-      await logCampaignEndIfDone(campaignId, data.startedAt)
+      // Passa o botToken para que o lock seja liberado ao término da campanha
+      await logCampaignEndIfDone(campaignId, tokenKey, data.startedAt)
     }
   },
   {
     connection:  makeRedis(),
     concurrency: WORKER_CONCURRENCY,
+    stalledInterval: 30_000,
+    maxStalledCount: 3,
     settings: {
       backoffStrategy: (attemptsMade, _type, err) => {
         if (err?.retryAfter) return err.retryAfter
