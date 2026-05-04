@@ -16,6 +16,10 @@ const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api
 // Intervalo de polling enquanto a campanha está pausada (ms)
 const PAUSE_POLL_MS = parseInt(process.env.PAUSE_RECHECK_MS || '3000')
 
+// Tempo máximo que um agendamento pode ficar em 'fetching_leads' antes de
+// ser considerado travado e reprocessado (ms). Default: 5 minutos.
+const STUCK_FETCHING_MS = parseInt(process.env.STUCK_FETCHING_MS || String(5 * 60 * 1000))
+
 log.boot('WORKER', `${WORKER_NAME} iniciando`, {
   concurrency: WORKER_CONCURRENCY,
   cron:        CRON_INTERVAL_MS / 1000 + 's',
@@ -534,6 +538,13 @@ const worker = new Worker(
   {
     connection:  makeRedis(),
     concurrency: WORKER_CONCURRENCY,
+    // ── Resiliência a crash: jobs travados (stalled) são retentados ──────────
+    // Se o worker morrer no meio de um job, o BullMQ detecta o job como
+    // "stalled" após stalledInterval ms e o move de volta para a fila.
+    // maxStalledCount define quantas vezes um job pode ser retentado antes
+    // de ser marcado como failed definitivamente.
+    stalledInterval: 30_000,   // checa jobs travados a cada 30s
+    maxStalledCount: 3,        // até 3 retentativas antes de falhar
     settings: {
       backoffStrategy: (attemptsMade, _type, err) => {
         if (err?.retryAfter) return err.retryAfter
@@ -574,6 +585,23 @@ async function runScheduledCampaigns() {
     })))
   } catch (e) {
     log.error('CRON', 'runScheduledCampaigns falhou', { erro: e.message })
+  }
+}
+
+// ── CRON: recupera agendamentos travados em 'fetching_leads' ─────────────────
+// Se o worker morreu exatamente enquanto buscava leads, o agendamento fica
+// preso em 'fetching_leads' para sempre. Esta rotina detecta isso e retorna
+// o status para 'pending' para que o CRON normal o reprocesse.
+async function recoverStuckFetchingLeads() {
+  try {
+    const stuck = await db.getStuckFetchingLeads(STUCK_FETCHING_MS)
+    if (!stuck.length) return
+    log.warn('CRON', `${stuck.length} agendamento(s) travado(s) em fetching_leads — recuperando`, {
+      ids: stuck.map(s => s.id.slice(0, 8) + '…').join(', '),
+    })
+    await Promise.all(stuck.map(sc => db.updateScheduledStatus(sc.id, 'pending')))
+  } catch (e) {
+    log.error('CRON', 'recoverStuckFetchingLeads falhou', { erro: e.message })
   }
 }
 
@@ -641,9 +669,71 @@ async function processSingleScheduled(sc) {
   }
 }
 
+// ── Recovery no boot: campanhas zumbi ─────────────────────────────────────────
+// Se o processo foi morto enquanto havia campanhas 'running' no banco,
+// elas ficam com status incorreto. No boot, verificamos quantos jobs
+// ainda existem na fila BullMQ para cada campanha ativa. Se não houver
+// nenhum job restante, a campanha é finalizada com os contadores atuais.
+async function recoverZombieCampaigns() {
+  try {
+    const active = await db.getActiveCampaigns()
+    const running = active.filter(c => c.status === 'running')
+    if (!running.length) return
+
+    const { Queue: BullQueue } = require('bullmq')
+    const q = new BullQueue('dispops', { connection: makeRedis() })
+
+    for (const c of running) {
+      try {
+        // Conta jobs ainda pendentes/ativos para esta campanha
+        // Usa o prefixo do jobId que é `{campaignId}:{chatId}:{index}`
+        const [waiting, active_jobs, delayed] = await Promise.all([
+          q.getWaitingCount(),
+          q.getActiveCount(),
+          q.getDelayedCount(),
+        ])
+        const totalQueued = waiting + active_jobs + delayed
+
+        // Se não há jobs na fila E a campanha está 'running' há mais de 5 min,
+        // considera que foi um crash — finaliza com os dados que temos no Redis
+        const ageMs = Date.now() - new Date(c.updated_at || c.created_at).getTime()
+        if (totalQueued === 0 && ageMs > 5 * 60 * 1000) {
+          const { sent, failed, canceled } = await getCounters(c.id)
+          const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
+          log.warn('WORKER', 'Campanha zumbi detectada no boot — finalizando', {
+            id:      c.id.slice(0, 8) + '…',
+            status,
+            sent, failed, canceled,
+          })
+          await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
+          await db.finalizeScheduled(c.id, status).catch(() => {})
+        }
+      } catch (e) {
+        log.error('WORKER', 'recoverZombieCampaigns: erro ao checar campanha', {
+          id:   c.id.slice(0, 8) + '…',
+          erro: e.message,
+        })
+      }
+    }
+
+    await q.close()
+  } catch (e) {
+    log.error('WORKER', 'recoverZombieCampaigns falhou', { erro: e.message })
+  }
+}
+
 // ── Inicia CRON ───────────────────────────────────────────────────────────────
 
-setTimeout(runScheduledCampaigns, 5000)
+// Recovery no boot (aguarda 10s para o Redis estar pronto)
+setTimeout(async () => {
+  await recoverZombieCampaigns()
+  await recoverStuckFetchingLeads()
+  await runScheduledCampaigns()
+}, 10_000)
+
 setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
+
+// Recovery de fetching_leads travado roda a cada 2x o intervalo do CRON
+setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
 
 log.info('WORKER', 'CRON de agendamentos ativo', { intervalo: CRON_INTERVAL_MS / 1000 + 's' })

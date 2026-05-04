@@ -68,7 +68,7 @@ async function deleteBot(id) {
   if (error) throw error;
 }
 
-// ── Campanhas ────────────────────────────────────────────────────────────────────
+// ── Campanhas ────────────────────────────────────────────────────────────────
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec }) {
@@ -302,6 +302,23 @@ async function countActiveSchedules() {
   return count || 0;
 }
 
+/**
+ * Busca agendamentos travados em 'fetching_leads' há mais de `thresholdMs` ms.
+ * Isso indica que o worker morreu antes de concluir o dispatch e o
+ * registro precisa ser resetado para 'pending' para ser reprocessado.
+ */
+async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
+  if (!enabled()) return [];
+  const cutoff = new Date(Date.now() - thresholdMs).toISOString();
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .select("id, label, updated_at")
+    .eq("status", "fetching_leads")
+    .lte("updated_at", cutoff);
+  if (error) { console.error("❌ getStuckFetchingLeads:", error.message); return []; }
+  return data || [];
+}
+
 async function rescheduleIfRecurring(campaignId) {
   if (!enabled()) return null;
   const { data: sc } = await db()
@@ -504,7 +521,7 @@ module.exports = {
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   cancelScheduled, cancelScheduledSeries,
-  countActiveSchedules, rescheduleIfRecurring,
+  countActiveSchedules, getStuckFetchingLeads, rescheduleIfRecurring,
   // leads
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
   // métricas
