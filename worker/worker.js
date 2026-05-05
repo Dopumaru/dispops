@@ -1,9 +1,9 @@
 // worker/worker.js — worker de disparos para dispops
 'use strict'
 
-const { Worker }   = require('bullmq')
+const { Worker, Queue: BullQueue } = require('bullmq')
 const TelegramBot  = require('node-telegram-bot-api')
-const { makeRedis, redis } = require('../shared/redis')
+const { makeRedis, redis, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const log          = require('../shared/log')
 
@@ -23,6 +23,9 @@ log.boot('WORKER', `${WORKER_NAME} iniciando`, {
   concurrency: WORKER_CONCURRENCY,
   cron:        CRON_ENABLED ? CRON_INTERVAL_MS / 1000 + 's' : 'DESATIVADO',
 })
+
+// ── Fila compartilhada (para leitura de contagens) ────────────────────────────
+const sharedQueue = new BullQueue('dispops', { connection: makeRedis() })
 
 // ── AIMD ──────────────────────────────────────────────────────────────────────
 
@@ -83,21 +86,11 @@ async function isThrottled(tokenKey) {
   return (await redis.exists(rlKey(tokenKey, 'throttle'))) === 1
 }
 
-/**
- * Aguarda o slot de envio respeitando:
- * 1. O delay AIMD global do token (compartilhado via Redis entre workers)
- * 2. O teto maxRps configurado pelo usuário para esta campanha
- *    — o AIMD pode subir livremente, mas o delay nunca ficará abaixo
- *    do mínimo imposto por maxRps.
- */
 async function waitForSlot(tokenKey, maxRps) {
   const raw = await redis.get(rlKey(tokenKey, 'delay_ms'))
   const aimdDelayMs = raw ? parseInt(raw) : 100
-
-  // Se o usuário configurou um teto, garante que o delay nunca seja menor
   const minDelayFromCap = maxRps && maxRps > 0 ? Math.ceil(1000 / maxRps) : 0
   const delayMs = Math.max(aimdDelayMs, minDelayFromCap)
-
   if (delayMs <= 0) return
   await new Promise(r => setTimeout(r, delayMs))
 }
@@ -382,7 +375,16 @@ async function logCampaignStart(campaignId) {
   } catch { /* não bloqueia */ }
 }
 
-// ── Log fim de campanha ───────────────────────────────────────────────────────
+// ── Log/finalização fim de campanha ──────────────────────────────────────────
+//
+// BUG CORRIGIDO: a versão anterior usava redis.llen() em uma chave que nunca
+// era populada, retornando sempre 0 e fazendo a campanha ser finalizada pelo
+// PRIMEIRO job concluído, independente de quantos ainda estavam na fila.
+// Agora usa as contagens reais do BullMQ (waiting + active + delayed).
+//
+// Para campanhas com leads duplicados (mesmo chatId), o BullMQ não deduplica
+// por padrão — cada job tem jobId único (campaignId:chatId:index), então todos
+// os 200 jobs são enfileirados e processados normalmente.
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return
@@ -395,8 +397,20 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
     return
   }
 
-  const remaining = await redis.llen(`dispops:campaign:${campaignId}:queue`)
-  if (remaining > 0) {
+  // Verifica se ainda há jobs pendentes na fila do BullMQ para esta campanha
+  try {
+    const [waiting, activeJobs, delayed] = await Promise.all([
+      sharedQueue.getWaitingCount(),
+      sharedQueue.getActiveCount(),
+      sharedQueue.getDelayedCount(),
+    ])
+    const totalQueued = waiting + activeJobs + delayed
+    if (totalQueued > 0) {
+      await redis.del(doneKey)
+      return
+    }
+  } catch (e) {
+    log.error('WORKER', 'logCampaignEndIfDone: erro ao checar fila BullMQ', { erro: e.message })
     await redis.del(doneKey)
     return
   }
@@ -435,6 +449,14 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   await db.finalizeScheduled(campaignId, status).catch(e =>
     log.error('WORKER', 'finalizeScheduled falhou', { id: campaignId.slice(0, 8) + '…', erro: e.message })
   )
+
+  // Libera o bot lock ao finalizar
+  try {
+    const c = await db.getCampaign(campaignId)
+    if (c?.bot_token) await releaseBotLock(c.bot_token, campaignId)
+  } catch (e) {
+    log.error('WORKER', 'releaseBotLock falhou na finalização', { erro: e.message })
+  }
 
   const lockKey = `dispops:reschedule_lock:${campaignId}`
   const lock    = await redis.set(lockKey, WORKER_NAME, 'NX', 'EX', 60).catch(() => null)
@@ -480,9 +502,7 @@ const worker = new Worker(
       return { ok: false, throttled: true }
     }
 
-    // Respeita tanto o AIMD do token quanto o teto máximo configurado pelo usuário
     await waitForSlot(tokenKey, maxRps)
-
     await logCampaignStart(campaignId)
 
     const bot = getBot(data.botToken)
@@ -687,7 +707,6 @@ async function recoverZombieCampaigns() {
     const running = active.filter(c => c.status === 'running')
     if (!running.length) return
 
-    const { Queue: BullQueue } = require('bullmq')
     const q = new BullQueue('dispops', { connection: makeRedis() })
 
     for (const c of running) {
@@ -708,6 +727,7 @@ async function recoverZombieCampaigns() {
           })
           await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
           await db.finalizeScheduled(c.id, status).catch(() => {})
+          if (c.bot_token) await releaseBotLock(c.bot_token, c.id).catch(() => {})
         }
       } catch (e) {
         log.error('WORKER', 'recoverZombieCampaigns: erro ao checar campanha', {
