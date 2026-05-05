@@ -72,6 +72,37 @@ const loginLimiter = rateLimit({
   skipSuccessfulRequests: true,
 })
 
+// Limita rotas de escrita pesada (criar/cancelar/pausar campanhas e agendamentos)
+// a 10 requisições por minuto por sessão autenticada.
+// Configura via CAMPAIGN_RATE_LIMIT (max req) e CAMPAIGN_RATE_WINDOW_MS (janela).
+const CAMPAIGN_RATE_LIMIT     = parseInt(process.env.CAMPAIGN_RATE_LIMIT     || '10')
+const CAMPAIGN_RATE_WINDOW_MS = parseInt(process.env.CAMPAIGN_RATE_WINDOW_MS || '60000')
+
+const campaignLimiter = rateLimit({
+  windowMs: CAMPAIGN_RATE_WINDOW_MS,
+  max: CAMPAIGN_RATE_LIMIT,
+  // Chave = token de sessão (identifica o usuário logado), com fallback ao IP.
+  // Garante que o limite seja por conta, não por endereço de rede.
+  keyGenerator: (req) =>
+    req.cookies?.session || req.headers?.['x-session-token'] || req.ip,
+  message: {
+    ok: false,
+    error: `Muitas requisições. Aguarde ${Math.round(CAMPAIGN_RATE_WINDOW_MS / 60000)} minuto(s) e tente novamente.`,
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: false,
+  handler: (req, res, next, options) => {
+    log.warn('API', 'Rate limit atingido', {
+      rota:  req.path,
+      chave: req.cookies?.session
+        ? req.cookies.session.slice(0, 8) + '…'
+        : (req.ip || '?'),
+    })
+    res.status(429).json(options.message)
+  },
+})
+
 // ── Auth middleware ────────────────────────────────────────────────────────────
 async function requireAuth(req, res, next) {
   const token = req.cookies?.session || req.headers?.['x-session-token']
@@ -408,7 +439,7 @@ app.delete('/api/sheets/:id', requireAuth, async (req, res) => {
 })
 
 // ── Disparo imediato ──────────────────────────────────────────────────────────
-app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
+app.post('/api/campaigns', requireAuth, campaignLimiter, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
             leadsSource, sheetsUrl, sheetsTag } = req.body
@@ -546,7 +577,7 @@ app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
 // ── Cancelar campanha ─────────────────────────────────────────────────────────
 // CORRIGIDO: lê os contadores reais do Redis antes de finalizar,
 // em vez de gravar sent:0, failed:0, canceled:0 hardcoded.
-app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
+app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, async (req, res) => {
   try {
     const id = req.params.id
     await redis.set(`dispops:campaign:${id}:canceled`, '1', 'EX', 7200)
@@ -572,7 +603,7 @@ app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
 
 // ── Pausa / Retomada de campanha ──────────────────────────────────────────────
 
-app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
+app.post('/api/campaigns/:id/pause', requireAuth, campaignLimiter, async (req, res) => {
   try {
     const id = req.params.id
     const c  = await db.getCampaign(id)
@@ -588,7 +619,7 @@ app.post('/api/campaigns/:id/pause', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
+app.post('/api/campaigns/:id/resume', requireAuth, campaignLimiter, async (req, res) => {
   try {
     const id = req.params.id
     const c  = await db.getCampaign(id)
@@ -675,7 +706,7 @@ app.get('/api/scheduled/:id/preview', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) => {
+app.post('/api/scheduled', requireAuth, campaignLimiter, upload.single('csv'), async (req, res) => {
   try {
     const {
       botId, label, type, message, caption, fileUrl, fileType,
@@ -789,7 +820,7 @@ app.patch('/api/scheduled/:id', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/scheduled/:id/cancel', requireAuth, async (req, res) => {
+app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, async (req, res) => {
   try {
     await db.cancelScheduled(req.params.id)
     log.warn('API', 'Agendamento cancelado', { id: req.params.id.slice(0, 8) + '…' })
@@ -800,7 +831,7 @@ app.post('/api/scheduled/:id/cancel', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/scheduled/:id/cancel-series', requireAuth, async (req, res) => {
+app.post('/api/scheduled/:id/cancel-series', requireAuth, campaignLimiter, async (req, res) => {
   try {
     await db.cancelScheduledSeries(req.params.id)
     log.warn('API', 'Série de agendamento cancelada', { id: req.params.id.slice(0, 8) + '…' })
