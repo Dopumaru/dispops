@@ -35,11 +35,17 @@ const GOOGLE_SHEETS_API_KEY = process.env.GOOGLE_SHEETS_API_KEY || ''
 const IS_PRODUCTION   = process.env.NODE_ENV === 'production'
 
 // Limite máximo de leads por CSV. Configura via CSV_LEADS_LIMIT (padrão 500k).
-// Acima disso o parse síncrono bloqueia o event loop por vários segundos.
 const CSV_LEADS_LIMIT = parseInt(process.env.CSV_LEADS_LIMIT || '500000')
 
 // Timeout do fetch ao Google Sheets API. Configura via SHEETS_FETCH_TIMEOUT_MS.
 const SHEETS_FETCH_TIMEOUT_MS = parseInt(process.env.SHEETS_FETCH_TIMEOUT_MS || '60000')
+
+// Timeouts de resposta HTTP por tipo de rota. Configuráveis via env.
+// Rotas com Sheets recebem margem extra (90s) pois já têm 60s de fetch interno.
+const TIMEOUT_CAMPAIGN_MS = parseInt(process.env.TIMEOUT_CAMPAIGN_MS || '30000')  // POST /api/campaigns (CSV)
+const TIMEOUT_SHEETS_MS   = parseInt(process.env.TIMEOUT_SHEETS_MS   || '90000')  // POST /api/campaigns|scheduled (Sheets)
+const TIMEOUT_SCHEDULED_MS = parseInt(process.env.TIMEOUT_SCHEDULED_MS || '30000') // POST /api/scheduled
+const TIMEOUT_ACTION_MS   = parseInt(process.env.TIMEOUT_ACTION_MS   || '10000')  // cancel/pause/resume
 
 // ── Fila BullMQ ───────────────────────────────────────────────────────────────
 const queue = new Queue('dispops', {
@@ -62,7 +68,7 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 })
 
-// ── Rate limiting ──────────────────────────────────────────────────────────────
+// ── Rate limiting ─────────────────────────────────────────────────────────────
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -72,17 +78,14 @@ const loginLimiter = rateLimit({
   skipSuccessfulRequests: true,
 })
 
-// Limita rotas de escrita pesada (criar/cancelar/pausar campanhas e agendamentos)
-// a 10 requisições por minuto por sessão autenticada.
-// Configura via CAMPAIGN_RATE_LIMIT (max req) e CAMPAIGN_RATE_WINDOW_MS (janela).
+// Limita rotas de escrita pesada a 10 req/min por sessão autenticada.
+// Configura via CAMPAIGN_RATE_LIMIT e CAMPAIGN_RATE_WINDOW_MS.
 const CAMPAIGN_RATE_LIMIT     = parseInt(process.env.CAMPAIGN_RATE_LIMIT     || '10')
 const CAMPAIGN_RATE_WINDOW_MS = parseInt(process.env.CAMPAIGN_RATE_WINDOW_MS || '60000')
 
 const campaignLimiter = rateLimit({
   windowMs: CAMPAIGN_RATE_WINDOW_MS,
   max: CAMPAIGN_RATE_LIMIT,
-  // Chave = token de sessão (identifica o usuário logado), com fallback ao IP.
-  // Garante que o limite seja por conta, não por endereço de rede.
   keyGenerator: (req) =>
     req.cookies?.session || req.headers?.['x-session-token'] || req.ip,
   message: {
@@ -103,7 +106,36 @@ const campaignLimiter = rateLimit({
   },
 })
 
-// ── Auth middleware ────────────────────────────────────────────────────────────
+// ── Timeout de resposta HTTP ──────────────────────────────────────────────────
+/**
+ * Middleware de timeout por requisição.
+ * Se a rota não responder dentro de `ms` milissegundos, devolve 503 ao cliente.
+ * Nota: encerra apenas a resposta HTTP — processamento em background (BullMQ)
+ * continua normalmente. Use para proteger o frontend de requisições travadas.
+ */
+function requestTimeout(ms) {
+  return (req, res, next) => {
+    const timer = setTimeout(() => {
+      if (res.headersSent) return
+      log.warn('API', 'Timeout de resposta HTTP', {
+        rota:    req.path,
+        metodo:  req.method,
+        limitMs: ms,
+      })
+      res.status(503).json({
+        ok:    false,
+        error: `O servidor demorou mais de ${Math.round(ms / 1000)}s para responder. Tente novamente.`,
+      })
+    }, ms)
+
+    // Limpa o timer assim que a resposta for enviada (sucesso ou erro)
+    res.on('finish', () => clearTimeout(timer))
+    res.on('close',  () => clearTimeout(timer))
+    next()
+  }
+}
+
+// ── Auth middleware ───────────────────────────────────────────────────────────
 async function requireAuth(req, res, next) {
   const token = req.cookies?.session || req.headers?.['x-session-token']
   if (!token) return res.status(401).json({ ok: false, error: 'Não autenticado' })
@@ -140,7 +172,6 @@ function parseButtons(raw) {
 function parseLeadsCsv(buffer, chatIdColumn = 'id') {
   const text = buffer.toString('utf-8')
 
-  // Contagem rápida de linhas antes do parse completo (evita alocar o array)
   const lineCount = (text.match(/\n/g) || []).length
   if (lineCount > CSV_LEADS_LIMIT) {
     throw Object.assign(
@@ -339,7 +370,6 @@ app.get('/api/auth/check', requireAuth, (req, res) => res.json({ ok: true }))
 app.get('/api/bots', requireAuth, async (req, res) => {
   try {
     const bots = await db.listBots()
-    // Para cada bot, verifica se há lock ativo no Redis
     const botsWithLock = await Promise.all(bots.map(async b => {
       const lockOwner = await getBotLockOwner(b.token)
       return { ...b, locked: !!lockOwner, lockOwner: lockOwner || null }
@@ -439,7 +469,12 @@ app.delete('/api/sheets/:id', requireAuth, async (req, res) => {
 })
 
 // ── Disparo imediato ──────────────────────────────────────────────────────────
-app.post('/api/campaigns', requireAuth, campaignLimiter, upload.single('csv'), async (req, res) => {
+// Timeout dinâmico: Sheets recebe 90s (inclui os 60s do fetch interno),
+// CSV recebe 30s (parse + enfileiramento).
+app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
+  const isSheets = (req.body?.leadsSource === 'sheets') || (!req.headers['content-type']?.includes('multipart') && !req.body?.leads)
+  requestTimeout(isSheets ? TIMEOUT_SHEETS_MS : TIMEOUT_CAMPAIGN_MS)(req, res, next)
+}, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
             leadsSource, sheetsUrl, sheetsTag } = req.body
@@ -575,9 +610,7 @@ app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
 })
 
 // ── Cancelar campanha ─────────────────────────────────────────────────────────
-// CORRIGIDO: lê os contadores reais do Redis antes de finalizar,
-// em vez de gravar sent:0, failed:0, canceled:0 hardcoded.
-app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, async (req, res) => {
+app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const id = req.params.id
     await redis.set(`dispops:campaign:${id}:canceled`, '1', 'EX', 7200)
@@ -602,8 +635,7 @@ app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, async (req, 
 })
 
 // ── Pausa / Retomada de campanha ──────────────────────────────────────────────
-
-app.post('/api/campaigns/:id/pause', requireAuth, campaignLimiter, async (req, res) => {
+app.post('/api/campaigns/:id/pause', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const id = req.params.id
     const c  = await db.getCampaign(id)
@@ -619,7 +651,7 @@ app.post('/api/campaigns/:id/pause', requireAuth, campaignLimiter, async (req, r
   }
 })
 
-app.post('/api/campaigns/:id/resume', requireAuth, campaignLimiter, async (req, res) => {
+app.post('/api/campaigns/:id/resume', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const id = req.params.id
     const c  = await db.getCampaign(id)
@@ -706,7 +738,7 @@ app.get('/api/scheduled/:id/preview', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/scheduled', requireAuth, campaignLimiter, upload.single('csv'), async (req, res) => {
+app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_SCHEDULED_MS), upload.single('csv'), async (req, res) => {
   try {
     const {
       botId, label, type, message, caption, fileUrl, fileType,
@@ -820,7 +852,7 @@ app.patch('/api/scheduled/:id', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, async (req, res) => {
+app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     await db.cancelScheduled(req.params.id)
     log.warn('API', 'Agendamento cancelado', { id: req.params.id.slice(0, 8) + '…' })
@@ -831,7 +863,7 @@ app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, async (req, 
   }
 })
 
-app.post('/api/scheduled/:id/cancel-series', requireAuth, campaignLimiter, async (req, res) => {
+app.post('/api/scheduled/:id/cancel-series', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     await db.cancelScheduledSeries(req.params.id)
     log.warn('API', 'Série de agendamento cancelada', { id: req.params.id.slice(0, 8) + '…' })
