@@ -35,6 +35,11 @@ const AIMD_STEP           = 1
 const AIMD_FACTOR         = 0.5
 const AIMD_INCREASE_EVERY = 20
 
+// Debounce de log 429: só loga 1x a cada 10s por token para evitar spam
+// com concorrência alta (30 workers recebendo 429 ao mesmo tempo)
+const _429LoggedAt    = new Map()
+const _429_DEBOUNCE_MS = 10_000
+
 function rlKey(tokenKey, field) {
   return `dispops:rl:${tokenKey}:${field}`
 }
@@ -74,12 +79,19 @@ async function on429(tokenKey, retryAfterSec) {
   const { rate } = await setRate(tokenKey, cur * AIMD_FACTOR)
   await redis.set(rlKey(tokenKey, 'throttle'), '1', 'EX', retryAfterSec + 3)
   await redis.set(rlKey(tokenKey, 'ok_streak'), '0', 'EX', 3600)
-  log.warn('WORKER', 'AIMD ↓ rate limit 429 detectado', {
-    token:  '…' + tokenKey.slice(-6),
-    de:     cur.toFixed(1) + 'msg/s',
-    para:   rate.toFixed(1) + 'msg/s',
-    pausa:  retryAfterSec + 's',
-  })
+
+  // Debounce: evita spam de log quando múltiplos workers recebem 429 simultaneamente
+  const now  = Date.now()
+  const last = _429LoggedAt.get(tokenKey) || 0
+  if (now - last >= _429_DEBOUNCE_MS) {
+    _429LoggedAt.set(tokenKey, now)
+    log.warn('WORKER', 'AIMD ↓ rate limit 429 detectado', {
+      token:  '…' + tokenKey.slice(-6),
+      de:     cur.toFixed(1) + 'msg/s',
+      para:   rate.toFixed(1) + 'msg/s',
+      pausa:  retryAfterSec + 's',
+    })
+  }
 }
 
 async function isThrottled(tokenKey) {
@@ -584,6 +596,9 @@ worker.on('failed', (job, err) => {
 })
 
 worker.on('error', err => {
+  // 'Missing lock for job' é ruído interno do BullMQ quando um job é movido
+  // para delayed/finished por outro processo com concorrência alta — não é erro real
+  if (/Missing lock for job/i.test(err?.message || '')) return
   log.error('WORKER', 'Erro interno do worker BullMQ', { erro: err.message, worker: WORKER_NAME })
 })
 
