@@ -4,7 +4,7 @@ import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Im
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
-/* ── StatusBadge ─────────────────────────────────────────────────────────────── */
+/* ── StatusBadge ──────────────────────────────────────────────────────────────────────── */
 function StatusBadge({ status }) {
   const map = {
     pending:        ['badge-yellow', 'Pendente'],
@@ -420,7 +420,7 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
   )
 }
 
-/* ── Campaigns ───────────────────────────────────────────────────────────────── */
+/* ── Campaigns ──────────────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
@@ -636,7 +636,7 @@ export function Campaigns({ toast }) {
                   <select className="select" value={form.fileType} onChange={e => handleFileTypeChange(e.target.value)}>
                     <option value="text">Texto</option>
                     <option value="photo">Foto</option>
-                    <option value="video">Vídeo</option>
+                    <option value="vídeo">Vídeo</option>
                     <option value="audio">Áudio</option>
                     <option value="document">Documento</option>
                     <option value="video_note">Vídeo circular</option>
@@ -865,7 +865,15 @@ export function Campaigns({ toast }) {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
-      {templatePicker && <TemplatePickerModal onApply={applyTemplate} onClose={() => setTemplatePicker(false)} />}
+
+      {/* TemplatePickerModal recebe botId para filtrar templates do bot selecionado + globais */}
+      {templatePicker && (
+        <TemplatePickerModal
+          botId={form.botId || null}
+          onApply={applyTemplate}
+          onClose={() => setTemplatePicker(false)}
+        />
+      )}
     </div>
   )
 }
