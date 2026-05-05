@@ -142,6 +142,67 @@ html, body {
   font-family: var(--mono);
 }
 
+/* ── Campaign indicator badge ────────────────────────────────── */
+@keyframes badge-appear {
+  from { opacity: 0; transform: scale(0.8) translateY(-2px); }
+  to   { opacity: 1; transform: scale(1)   translateY(0); }
+}
+
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1;   transform: scale(1); }
+  50%       { opacity: 0.4; transform: scale(0.75); }
+}
+
+.topbar-campaign-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  background: rgba(34, 211, 160, 0.10);
+  border: 1px solid rgba(34, 211, 160, 0.22);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  animation: badge-appear 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  white-space: nowrap;
+}
+
+.topbar-campaign-badge:hover {
+  background: rgba(34, 211, 160, 0.17);
+  border-color: rgba(34, 211, 160, 0.38);
+}
+
+.topbar-campaign-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+  animation: dot-pulse 1.4s ease-in-out infinite;
+}
+
+/* ── Sidebar nav badge (número sobre item) ───────────────────── */
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(34, 211, 160, 0.15);
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--mono);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 /* ═══════════════════════════════════════
    SIDEBAR
 ═══════════════════════════════════════ */

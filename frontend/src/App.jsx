@@ -8,6 +8,7 @@ import { Scheduled } from './pages/Scheduled'
 import { Sheets } from './pages/Sheets'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
+import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
   LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap
 } from 'lucide-react'
@@ -21,10 +22,11 @@ const PAGES = [
 ]
 
 export default function App() {
-  const [auth, setAuth]         = useState(null)
-  const [page, setPage]         = useState('dashboard')
-  const [pageKey, setPageKey]   = useState(0)
-  const { toasts, toast }       = useToast()
+  const [auth, setAuth]       = useState(null)
+  const [page, setPage]       = useState('dashboard')
+  const [pageKey, setPageKey] = useState(0)
+  const { toasts, toast }     = useToast()
+  const activeCampaigns       = useActiveCampaigns(8000)
 
   useEffect(() => {
     api.checkAuth()
@@ -45,7 +47,6 @@ export default function App() {
 
   const currentPage = PAGES.find(p => p.id === page)
 
-  // ── App loading screen
   if (auth === null) {
     return (
       <div className="app-loading">
@@ -74,11 +75,26 @@ export default function App() {
         </div>
 
         <div className="topbar-right">
+
+          {/* Indicador de campanhas ativas */}
+          {activeCampaigns > 0 && (
+            <button
+              className="topbar-campaign-badge"
+              onClick={() => navigate('campaigns')}
+              title="Ver campanhas em andamento"
+            >
+              <span className="topbar-campaign-dot" />
+              {activeCampaigns} rodando
+            </button>
+          )}
+
+          {/* Página atual */}
           {currentPage && (
             <span className="topbar-page-label">
               {currentPage.label}
             </span>
           )}
+
           <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
             <LogOut size={13} /> Sair
           </button>
@@ -99,6 +115,10 @@ export default function App() {
             >
               <Icon size={15} />
               {p.label}
+              {/* Badge na sidebar para Disparos */}
+              {p.id === 'campaigns' && activeCampaigns > 0 && (
+                <span className="nav-badge">{activeCampaigns}</span>
+              )}
             </button>
           )
         })}
