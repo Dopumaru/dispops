@@ -62,7 +62,6 @@ function ProgressBar({ pct, color = 'var(--accent)' }) {
   )
 }
 
-// ── Skeleton de um StatCard ────────────────────────────────────────────────
 function StatCardSkeleton() {
   return (
     <div className="stat-card-skeleton">
@@ -73,7 +72,6 @@ function StatCardSkeleton() {
   )
 }
 
-// ── Skeleton do card de histórico ─────────────────────────────────────────
 function CardRowSkeleton() {
   return (
     <div style={{
@@ -107,6 +105,7 @@ function StatCard({ icon, label, value, sub, color }) {
   )
 }
 
+/* Tabela de campanhas ativas — cards no mobile */
 function ActiveCampaignRow({ campaign }) {
   const [live, setLive] = useState(null)
 
@@ -130,35 +129,30 @@ function ActiveCampaignRow({ campaign }) {
   const eta    = live?.eta?.formatted
 
   return (
-    <tr>
-      <td>
+    <div className="active-campaign-card">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
         <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-          {campaign.id.slice(0, 12)}…
+          {campaign.id.slice(0, 14)}…
         </span>
-      </td>
-      <td>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ProgressBar pct={pct} />
-            <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>
-              {pct}%
-            </span>
-          </div>
-        </div>
-      </td>
-      <td className="mono">{fmtNum(sent)}<span style={{ color: 'var(--muted)' }}> / {fmtNum(total)}</span></td>
-      <td className="mono text-red">{fmtNum(failed)}</td>
-      <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>
-        {rate != null ? `${rate} msg/s` : '—'}
-      </td>
-      <td style={{ whiteSpace: 'nowrap' }}>
-        {eta ? (
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--yellow)' }}>
-            <Clock size={12} />{eta}
+        <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
+          {rate != null ? `${rate} msg/s` : ''}
+        </span>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+        <ProgressBar pct={pct} />
+        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
+      </div>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 11, color: 'var(--green)', fontFamily: 'var(--mono)' }}>✓ {fmtNum(sent)}</span>
+        <span style={{ fontSize: 11, color: 'var(--red)',   fontFamily: 'var(--mono)' }}>✗ {fmtNum(failed)}</span>
+        <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)' }}>/ {fmtNum(total)}</span>
+        {eta && (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--yellow)' }}>
+            <Clock size={11} />{eta}
           </span>
-        ) : '—'}
-      </td>
-    </tr>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -199,57 +193,25 @@ export function Dashboard() {
         </div>
       </div>
 
-      {/* ── Stats grid: skeleton enquanto carrega ── */}
+      {/* Stats grid */}
       <div className="stats-grid">
         {loading ? (
           Array.from({ length: 6 }).map((_, i) => <StatCardSkeleton key={i} />)
         ) : (
           <>
-            <StatCard
-              icon={<Send size={15} />}
-              label="Enviados hoje"
-              value={stats?.todaySent ?? null}
-              sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null}
-              color="var(--green)"
-            />
-            <StatCard
-              icon={<XCircle size={15} />}
-              label="Falhas hoje"
-              value={stats?.todayFailed ?? null}
-              color="var(--red)"
-            />
-            <StatCard
-              icon={<TrendingUp size={15} />}
-              label="Taxa de sucesso"
-              value={successRate != null ? `${successRate}%` : '—'}
-              sub={successRate != null
-                ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico')
-                : 'Nenhum envio hoje'}
-              color={rateColor}
-            />
-            <StatCard
-              icon={<Activity size={15} />}
-              label="Campanhas hoje"
-              value={stats?.todayCampaigns ?? null}
-              color="var(--accent)"
-            />
-            <StatCard
-              icon={<Calendar size={15} />}
-              label="Agendamentos ativos"
-              value={stats?.activeSchedules ?? null}
-              color="var(--yellow)"
-            />
-            <StatCard
-              icon={<Bot size={15} />}
-              label="Bots cadastrados"
-              value={stats?.totalBots ?? null}
-              color="var(--muted)"
-            />
+            <StatCard icon={<Send size={15} />} label="Enviados hoje" value={stats?.todaySent ?? null}
+              sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null} color="var(--green)" />
+            <StatCard icon={<XCircle size={15} />} label="Falhas hoje" value={stats?.todayFailed ?? null} color="var(--red)" />
+            <StatCard icon={<TrendingUp size={15} />} label="Taxa de sucesso" value={successRate != null ? `${successRate}%` : '—'}
+              sub={successRate != null ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico') : 'Nenhum envio hoje'} color={rateColor} />
+            <StatCard icon={<Activity size={15} />} label="Campanhas hoje" value={stats?.todayCampaigns ?? null} color="var(--accent)" />
+            <StatCard icon={<Calendar size={15} />} label="Agendamentos ativos" value={stats?.activeSchedules ?? null} color="var(--yellow)" />
+            <StatCard icon={<Bot size={15} />} label="Bots cadastrados" value={stats?.totalBots ?? null} color="var(--muted)" />
           </>
         )}
       </div>
 
-      {/* ── Campanhas em andamento ── */}
+      {/* Campanhas em andamento — cards em vez de tabela */}
       <div className="card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <div className="card-title" style={{ margin: 0 }}>
@@ -259,11 +221,9 @@ export function Dashboard() {
             </span>
           </div>
           {campaigns.length > 0 && (
-            <span style={{
-              fontSize: 11, background: 'rgba(99,179,237,.15)',
-              color: 'var(--accent)', padding: '2px 10px',
-              borderRadius: 999, fontWeight: 600,
-            }}>{campaigns.length} ativa{campaigns.length > 1 ? 's' : ''}</span>
+            <span style={{ fontSize: 11, background: 'rgba(99,179,237,.15)', color: 'var(--accent)', padding: '2px 10px', borderRadius: 999, fontWeight: 600 }}>
+              {campaigns.length} ativa{campaigns.length > 1 ? 's' : ''}
+            </span>
           )}
         </div>
 
@@ -273,29 +233,16 @@ export function Dashboard() {
             <div style={{ fontSize: 13 }}>Nenhuma campanha rodando agora</div>
           </div>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th style={{ minWidth: 160 }}>Progresso</th>
-                  <th>Enviados</th>
-                  <th>Falhas</th>
-                  <th>Rate AIMD</th>
-                  <th>ETA</th>
-                </tr>
-              </thead>
-              <tbody>
-                {campaigns.map(c => <ActiveCampaignRow key={c.id} campaign={c} />)}
-              </tbody>
-            </table>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {campaigns.map(c => <ActiveCampaignRow key={c.id} campaign={c} />)}
           </div>
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
+      {/* Grid 1fr/1fr — responsivo via CSS */}
+      <div className="dashboard-bottom-grid">
 
-        {/* ── Próximo agendamento ── */}
+        {/* Próximo agendamento */}
         <div className="card">
           <div className="card-title" style={{ marginBottom: 16 }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -337,7 +284,7 @@ export function Dashboard() {
           )}
         </div>
 
-        {/* ── Histórico recente ── */}
+        {/* Histórico recente */}
         <div className="card">
           <div className="card-title" style={{ marginBottom: 16 }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -359,15 +306,12 @@ export function Dashboard() {
                   <div key={c.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10,
                     padding: '8px 10px', borderRadius: 8,
-                    background: 'var(--bg2)',
-                    border: '1px solid var(--border)',
+                    background: 'var(--bg2)', border: '1px solid var(--border)',
                   }}>
                     <StatusBadge status={c.status} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {c.id.slice(0, 10)}…
-                        </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 10)}…</span>
                         <span style={{ fontSize: 11, color: 'var(--muted)' }}>· {fmtDate(c.created_at)}</span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>

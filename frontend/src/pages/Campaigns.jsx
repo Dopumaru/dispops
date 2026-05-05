@@ -20,7 +20,6 @@ function StatusBadge({ status }) {
   return <span className={`badge ${cls}`}>{label}</span>
 }
 
-/* ── fmtDur ──────────────────────────────────────────────────────────────────── */
 function fmtDur(sec) {
   if (!sec) return '—'
   if (sec < 60) return `${sec}s`
@@ -28,7 +27,6 @@ function fmtDur(sec) {
   return s > 0 ? `${m}m ${s}s` : `${m}m`
 }
 
-/* ── fmtEta ──────────────────────────────────────────────────────────────────── */
 function fmtEta(sec) {
   if (!sec || sec <= 0) return 'concluído'
   if (sec < 60)  return `${sec}s`
@@ -40,7 +38,6 @@ function fmtEta(sec) {
   return m > 0 ? `${h}h ${m}m` : `${h}h`
 }
 
-/* ── countCsvIds — conta IDs numéricos válidos no CSV (browser) ─────────────── */
 function countCsvIds(text) {
   const lines = text.split(/\r?\n/).filter(l => l.trim())
   if (lines.length < 2) return 0
@@ -56,21 +53,14 @@ function countCsvIds(text) {
   return count
 }
 
-/* ── EtaEstimate (painel de estimativa no formulário) ────────────────────────── */
 function EtaEstimate({ leadsCount, ratePerSecond }) {
   if (!leadsCount || leadsCount <= 0 || !ratePerSecond) return null
   const estimatedSeconds = Math.ceil(leadsCount / ratePerSecond)
   const finishAt = new Date(Date.now() + estimatedSeconds * 1000)
   const finishStr = finishAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 10,
-      padding: '10px 14px', borderRadius: 8,
-      background: 'rgba(99,102,241,0.07)',
-      border: '1px solid rgba(99,102,241,0.18)',
-      marginTop: 10,
-    }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8,
+      background: 'rgba(99,102,241,0.07)', border: '1px solid rgba(99,102,241,0.18)', marginTop: 10 }}>
       <Clock size={14} color="var(--accent)" style={{ flexShrink: 0 }} />
       <div style={{ fontSize: 12, lineHeight: 1.5 }}>
         <span style={{ color: 'var(--text)', fontWeight: 600 }}>Estimativa: </span>
@@ -83,10 +73,8 @@ function EtaEstimate({ leadsCount, ratePerSecond }) {
   )
 }
 
-/* ── EtaCell (célula da tabela com polling live) ─────────────────────────────── */
 function EtaCell({ campaignId, status }) {
   const [eta, setEta] = useState(null)
-
   const fetchEta = useCallback(async () => {
     if (status !== 'running' && status !== 'paused') return
     try {
@@ -94,31 +82,23 @@ function EtaCell({ campaignId, status }) {
       if (d?.eta) setEta(d.eta)
     } catch {}
   }, [campaignId, status])
-
   useEffect(() => {
     fetchEta()
     if (status !== 'running') return
     const t = setInterval(fetchEta, 5000)
     return () => clearInterval(t)
   }, [fetchEta, status])
-
   if (!eta) return <span style={{ color: 'var(--muted2)', fontSize: 11 }}>—</span>
-
   return (
     <div style={{ fontSize: 11, lineHeight: 1.6 }}>
-      <div style={{ fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)' }}>
-        {eta.formatted || '—'}
-      </div>
+      <div style={{ fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--accent)' }}>{eta.formatted || '—'}</div>
       {eta.currentRate > 0 && (
-        <div style={{ color: 'var(--muted)', fontSize: 10 }}>
-          {Number(eta.currentRate).toFixed(1)} msg/s
-        </div>
+        <div style={{ color: 'var(--muted)', fontSize: 10 }}>{Number(eta.currentRate).toFixed(1)} msg/s</div>
       )}
     </div>
   )
 }
 
-/* ── renderTelegramHtml ──────────────────────────────────────────────────────── */
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -130,7 +110,6 @@ function renderTelegramHtml(t) {
     .replace(/\n/g, '<br/>')
 }
 
-/* ── MsgEditor ───────────────────────────────────────────────────────────────── */
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
   function wrap(open, close) {
@@ -165,7 +144,6 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   )
 }
 
-/* ── MediaChip ───────────────────────────────────────────────────────────────── */
 function MediaChip({ icon, label }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, marginBottom: 10, fontSize: 12, color: 'var(--muted)' }}>
@@ -175,7 +153,6 @@ function MediaChip({ icon, label }) {
   )
 }
 
-/* ── Preview (prévia no formulário de criação) ───────────────────────────────── */
 function Preview({ message, buttons, fileType, selectedFile }) {
   const [objUrl, setObjUrl] = useState(null)
   useEffect(() => {
@@ -184,9 +161,7 @@ function Preview({ message, buttons, fileType, selectedFile }) {
     setObjUrl(u)
     return () => URL.revokeObjectURL(u)
   }, [selectedFile])
-
   const validBtns = (buttons || []).filter(b => b.text && b.value)
-
   function MediaEl() {
     if (!selectedFile && !objUrl) return null
     if (fileType === 'photo')     return objUrl ? <img src={objUrl} alt="" style={{ width: '100%', borderRadius: 8, marginBottom: 10, maxHeight: 200, objectFit: 'cover', display: 'block' }} /> : <MediaChip icon="🖼" label={selectedFile?.name} />
@@ -195,7 +170,6 @@ function Preview({ message, buttons, fileType, selectedFile }) {
     if (fileType === 'document') return <MediaChip icon="📄" label={selectedFile?.name} />
     return null
   }
-
   return (
     <div style={{ background: 'var(--bg2)', borderRadius: 12, padding: '14px 16px', minHeight: 64, fontSize: 13, lineHeight: 1.6, color: 'var(--text)', wordBreak: 'break-word', border: '1px solid var(--border)' }}>
       <MediaEl />
@@ -213,10 +187,8 @@ function Preview({ message, buttons, fileType, selectedFile }) {
   )
 }
 
-/* ── MessagePreviewModal ─────────────────────────────────────────────────────── */
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
-
   const message  = item.message_override || item.message || item.caption || ''
   const fileType = item.type || item.file_type || 'text'
   const fileUrl  = item.file_url || ''
@@ -226,16 +198,11 @@ export function MessagePreviewModal({ item, onClose }) {
   })()
   const validBtns = buttons.filter(b => b && b.text)
   const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
-
   const mediaIconMap = {
-    photo:      <Image size={36} color="var(--muted)" />,
-    video:      <Video size={36} color="var(--muted)" />,
-    video_note: <Video size={36} color="var(--muted)" />,
-    audio:      <Mic   size={36} color="var(--muted)" />,
-    voice:      <Mic   size={36} color="var(--muted)" />,
-    document:   <FileText size={36} color="var(--muted)" />,
+    photo: <Image size={36} color="var(--muted)" />, video: <Video size={36} color="var(--muted)" />,
+    video_note: <Video size={36} color="var(--muted)" />, audio: <Mic size={36} color="var(--muted)" />,
+    voice: <Mic size={36} color="var(--muted)" />, document: <FileText size={36} color="var(--muted)" />,
   }
-
   function MediaBlock() {
     if (fileType === 'text' || !fileType) return null
     return (
@@ -245,9 +212,7 @@ export function MessagePreviewModal({ item, onClose }) {
         {isUrl && (fileType === 'audio' || fileType === 'voice') && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', width: '100%' }}>
             <Mic size={20} color="var(--accent)" />
-            <div style={{ flex: 1, height: 4, background: 'var(--border)', borderRadius: 4 }}>
-              <div style={{ width: '40%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} />
-            </div>
+            <div style={{ flex: 1, height: 4, background: 'var(--border)', borderRadius: 4 }}><div style={{ width: '40%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} /></div>
             <span style={{ fontSize: 11, color: 'var(--muted)' }}>0:00</span>
           </div>
         )}
@@ -273,7 +238,6 @@ export function MessagePreviewModal({ item, onClose }) {
       </div>
     )
   }
-
   return (
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1000 }}>
       <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
@@ -284,7 +248,6 @@ export function MessagePreviewModal({ item, onClose }) {
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
-
         <div style={{ padding: '20px 24px' }}>
           <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
             {item.label && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--text)' }}>{item.label}</span>}
@@ -292,7 +255,6 @@ export function MessagePreviewModal({ item, onClose }) {
             {item.bot_username && <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(59,130,246,0.08)', borderRadius: 6, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>}
             {item.leads_count > 0 && <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{item.leads_count?.toLocaleString('pt-BR')} leads</span>}
           </div>
-
           <div style={{ background: 'var(--bg3)', borderRadius: 14, padding: '12px 14px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
             <div style={{ maxWidth: '92%' }}>
               <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: (message && fileType === 'text') ? '10px 14px' : '6px', boxShadow: '0 1px 4px rgba(0,0,0,0.15)', minWidth: 80 }}>
@@ -314,7 +276,6 @@ export function MessagePreviewModal({ item, onClose }) {
               )}
             </div>
           </div>
-
           {item.message_override && item.message && item.message_override !== item.message && (
             <div style={{ marginTop: 12, padding: '8px 12px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8 }}>
               <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Mensagem original</div>
@@ -322,7 +283,6 @@ export function MessagePreviewModal({ item, onClose }) {
             </div>
           )}
         </div>
-
         <div className="modal-footer">
           <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
         </div>
@@ -331,15 +291,12 @@ export function MessagePreviewModal({ item, onClose }) {
   )
 }
 
-/* ── TestSender ──────────────────────────────────────────────────────────────── */
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
   const fileRef = useRef()
   const acceptMap = { photo: 'image/*', video: 'video/*', audio: 'audio/*', voice: 'audio/*', document: '*/*', video_note: 'video/*' }
-
   useEffect(() => { if (onSelectedFile) onSelectedFile(null) }, [fileType])
-
   async function sendTest() {
     if (!botId)      { toast('Selecione um bot', 'err'); return }
     if (!telegramId) { toast('Informe seu Telegram ID', 'err'); return }
@@ -352,7 +309,6 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
       const reply_markup = validBtns.length > 0
         ? JSON.stringify({ inline_keyboard: validBtns.map(b => ([{ text: b.text, url: b.type === 'url' ? b.value : `https://t.me/${b.value}` }])) })
         : null
-
       if (fileType === 'text') {
         const params = new URLSearchParams({ chat_id: telegramId, text: message || 'Teste', parse_mode: 'HTML' })
         if (reply_markup) params.append('reply_markup', reply_markup)
@@ -383,7 +339,6 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
     } catch (e) { toast(e.message, 'err') }
     finally { setSending(false) }
   }
-
   return (
     <div className="card">
       <div className="card-title">Enviar teste</div>
@@ -397,13 +352,11 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
         </button>
       </div>
       <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>Use @userinfobot para descobrir seu ID</div>
-
       {fileType !== 'text' && (
         <div style={{ marginTop: 14 }}>
           <div className="divider" style={{ margin: '0 0 14px' }} />
           <input ref={fileRef} type="file" accept={acceptMap[fileType] || '*/*'} style={{ display: 'none' }}
             onChange={e => { if (e.target.files[0] && onSelectedFile) onSelectedFile(e.target.files[0]) }} />
-
           {selectedFile ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8 }}>
               <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
@@ -416,12 +369,10 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
               <button type="button" onClick={() => onFileUrl('')} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
             </div>
           ) : null}
-
           <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center', marginBottom: 12 }}
             onClick={() => fileRef.current.click()}>
             <Upload size={13} /> {selectedFile ? 'Trocar arquivo' : 'Selecionar arquivo'}
           </button>
-
           <div>
             <label className="label">Ou cole um file_id</label>
             <input className="input" placeholder="AgACAgIAAxk..." value={fileUrl} onChange={e => onFileUrl(e.target.value)} />
@@ -432,7 +383,6 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ───────────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -480,7 +430,7 @@ export function Campaigns({ toast }) {
   const [buttons, setButtons] = useState([])
   const [leadsSource, setLeadsSource] = useState('csv')
   const [csvFile, setCsvFile]           = useState(null)
-  const [csvLeadsCount, setCsvLeadsCount] = useState(null)   // ← contagem parsada no browser
+  const [csvLeadsCount, setCsvLeadsCount] = useState(null)
   const [sheetsUrl, setSheetsUrl]       = useState('')
   const [sheetsTag, setSheetsTag]       = useState('')
   const [sheetsTotal, setSheetsTotal]   = useState(null)
@@ -493,7 +443,6 @@ export function Campaigns({ toast }) {
   const [launchEta, setLaunchEta] = useState(null)
   const csvRef = useRef()
 
-  // Total de leads disponível para EtaEstimate
   const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount : sheetsTotal
 
   function handleFileTypeChange(newType) {
@@ -503,7 +452,6 @@ export function Campaigns({ toast }) {
     setRatePerSecond(getDefaultRate(newType))
   }
 
-  // Parse do CSV no browser para extrair contagem de IDs válidos
   function handleCsvSelect(file) {
     setCsvFile(file)
     setCsvLeadsCount(null)
@@ -514,9 +462,7 @@ export function Campaigns({ toast }) {
       try {
         const count = countCsvIds(e.target.result)
         setCsvLeadsCount(count > 0 ? count : null)
-      } catch {
-        setCsvLeadsCount(null)
-      }
+      } catch { setCsvLeadsCount(null) }
     }
     reader.readAsText(file, 'utf-8')
   }
@@ -562,9 +508,7 @@ export function Campaigns({ toast }) {
     } catch (e) {
       toast(e.message, 'err')
       setSheetsTotal(0)
-    } finally {
-      setSheetsLoading(false)
-    }
+    } finally { setSheetsLoading(false) }
   }
 
   async function submit() {
@@ -595,10 +539,7 @@ export function Campaigns({ toast }) {
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       const d = await api.createCampaign(fd)
       const etaFormatted = d.eta?.formatted
-      toast(
-        `Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads${etaFormatted ? ` · ETA ${etaFormatted}` : ''}`,
-        'ok'
-      )
+      toast(`Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads${etaFormatted ? ` · ETA ${etaFormatted}` : ''}`, 'ok')
       if (d.eta) setLaunchEta(d.eta)
       setCsvFile(null); setCsvLeadsCount(null)
       setSheetsTotal(null); setSheetsUrl(''); setSheetsTag('')
@@ -612,14 +553,9 @@ export function Campaigns({ toast }) {
     setCanceling(id)
     try {
       await api.cancelCampaign(id)
-      try {
-        await api.drainQueue()
-        toast('Campanha cancelada e fila limpa', 'ok')
-      } catch {
-        toast('Campanha cancelada (fila pode demorar a limpar)', 'warn')
-      }
-      loadActive()
-      loadHistory()
+      try { await api.drainQueue(); toast('Campanha cancelada e fila limpa', 'ok') }
+      catch { toast('Campanha cancelada (fila pode demorar a limpar)', 'warn') }
+      loadActive(); loadHistory()
     } catch (e) { toast(e.message, 'err') }
     finally { setCanceling(null) }
   }
@@ -643,7 +579,6 @@ export function Campaigns({ toast }) {
   const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
   const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
-
   const { min: rMin, max: rMax } = getLimits(form.fileType)
 
   return (
@@ -669,9 +604,10 @@ export function Campaigns({ toast }) {
       </div>
 
       {tab === 'new' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', gap: 20, alignItems: 'start' }}>
+        /* Grid 2 colunas no desktop, 1 no mobile via classe CSS */
+        <div className="campaigns-new-grid">
 
-          {/* ── Coluna esquerda ── */}
+          {/* Coluna esquerda */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
             <div className="card" style={{ padding: '16px 20px' }}>
@@ -712,7 +648,7 @@ export function Campaigns({ toast }) {
               {buttons.length === 0
                 ? <div style={{ fontSize: 12, color: 'var(--muted2)', padding: '8px 0' }}>Nenhum botão adicionado</div>
                 : buttons.map((b, i) => (
-                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 1fr 32px', gap: 6, marginBottom: 6 }}>
+                  <div key={i} className="btn-row-mobile" style={{ display: 'grid', gridTemplateColumns: '1fr 90px 1fr 32px', gap: 6, marginBottom: 6 }}>
                     <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
                     <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
                       <option value="url">URL</option>
@@ -770,9 +706,7 @@ export function Campaigns({ toast }) {
                   <SheetsLeadsPicker
                     sheetsUrl={sheetsUrl} onSheetsUrl={setSheetsUrl}
                     sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
-                    sheetsTotal={sheetsTotal}
-                    onLoad={loadSheetsLeads}
-                    loading={sheetsLoading}
+                    sheetsTotal={sheetsTotal} onLoad={loadSheetsLeads} loading={sheetsLoading}
                   />
                 </div>
               )}
@@ -782,20 +716,12 @@ export function Campaigns({ toast }) {
                 <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
                 </div>
-
-                {/* ── ETA estimado (CSV ou Sheets com leads disponíveis) ── */}
                 {leadsCountForEta > 0 && !launchEta && (
                   <EtaEstimate leadsCount={leadsCountForEta} ratePerSecond={ratePerSecond} />
                 )}
-
-                {/* ── ETA retornado após disparo confirmado ── */}
                 {launchEta && (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 10,
-                    padding: '10px 14px', borderRadius: 8, marginTop: 10,
-                    background: 'rgba(16,185,129,0.07)',
-                    border: '1px solid rgba(16,185,129,0.2)',
-                  }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8, marginTop: 10,
+                    background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.2)' }}>
                     <Clock size={14} color="var(--green)" style={{ flexShrink: 0 }} />
                     <div style={{ fontSize: 12, lineHeight: 1.5 }}>
                       <span style={{ color: 'var(--green)', fontWeight: 700 }}>Campanha em andamento · </span>
@@ -812,8 +738,8 @@ export function Campaigns({ toast }) {
             </div>
           </div>
 
-          {/* ── Coluna direita ── */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 0 }}>
+          {/* Coluna direita — Prévia + Teste */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="card">
               <div className="card-title">Prévia</div>
               <Preview message={form.message} buttons={buttons} fileType={form.fileType} selectedFile={selectedFile} />
@@ -828,65 +754,63 @@ export function Campaigns({ toast }) {
         </div>
       )}
 
+      {/* Aba Ativos — cards no mobile em vez de tabela */}
       {tab === 'active' && (
         <div className="card">
           {active.length === 0
             ? <div className="empty"><Send size={32} /><div className="empty-title">Nenhuma campanha ativa</div></div>
             : (
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Progresso</th><th>ETA</th><th></th></tr></thead>
-                  <tbody>
-                    {active.map(c => {
-                      const pct        = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
-                      const isPaused   = c.status === 'paused'
-                      const isCanceling = canceling === c.id
-                      const isToggling  = toggling  === c.id
-                      return (
-                        <tr key={c.id}>
-                          <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
-                          <td><StatusBadge status={c.status} /></td>
-                          <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
-                          <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
-                          <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
-                          <td style={{ minWidth: 160 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <div className="progress" style={{ flex: 1 }}><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
-                              <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
-                            </div>
-                          </td>
-                          <td style={{ minWidth: 90 }}>
-                            <EtaCell campaignId={c.id} status={c.status} />
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}>
-                                <Eye size={12} />
-                              </button>
-                              {isPaused
-                                ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} disabled={isToggling}>
-                                    <Play size={12} /> {isToggling ? '…' : 'Retomar'}
-                                  </button>
-                                : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} disabled={isToggling}>
-                                    <Pause size={12} /> {isToggling ? '…' : 'Pausar'}
-                                  </button>
-                              }
-                              <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)} disabled={isCanceling || isToggling}>
-                                <StopCircle size={12} /> {isCanceling ? 'Cancelando...' : 'Cancelar'}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {active.map(c => {
+                  const pct        = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
+                  const isPaused   = c.status === 'paused'
+                  const isCanceling = canceling === c.id
+                  const isToggling  = toggling  === c.id
+                  return (
+                    <div key={c.id} className="active-campaign-card">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.id.slice(0, 16)}…</span>
+                        <StatusBadge status={c.status} />
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <div className="progress" style={{ flex: 1 }}><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
+                          <span style={{ color: 'var(--muted)' }}>Total: </span>
+                          <span style={{ color: 'var(--text)' }}>{c.leads_count?.toLocaleString('pt-BR')}</span>
+                        </span>
+                        <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
+                          <span style={{ color: 'var(--muted)' }}>✓ </span>
+                          <span style={{ color: 'var(--green)' }}>{c.sent?.toLocaleString('pt-BR')}</span>
+                        </span>
+                        <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
+                          <span style={{ color: 'var(--muted)' }}>✗ </span>
+                          <span style={{ color: 'var(--red)' }}>{c.failed?.toLocaleString('pt-BR')}</span>
+                        </span>
+                        <EtaCell campaignId={c.id} status={c.status} />
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
+                        {isPaused
+                          ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} disabled={isToggling}><Play size={12} /> {isToggling ? '…' : 'Retomar'}</button>
+                          : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} disabled={isToggling}><Pause size={12} /> {isToggling ? '…' : 'Pausar'}</button>
+                        }
+                        <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)} disabled={isCanceling || isToggling}>
+                          <StopCircle size={12} /> {isCanceling ? 'Cancelando...' : 'Cancelar'}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             )
           }
         </div>
       )}
 
+      {/* Aba Histórico — tabela com scroll horizontal (já estava ok) */}
       {tab === 'history' && (
         <div className="card">
           {history.length === 0
@@ -905,11 +829,7 @@ export function Campaigns({ toast }) {
                         <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
-                        <td>
-                          <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}>
-                            <Eye size={12} />
-                          </button>
-                        </td>
+                        <td><button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button></td>
                       </tr>
                     ))}
                   </tbody>
