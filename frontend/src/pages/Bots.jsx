@@ -38,7 +38,7 @@ export function Bots({ toast }) {
     if (!confirm(`Liberar o lock preso do bot @${bot.username || bot.name}?\n\nFaça isso apenas se tiver certeza que não há nenhuma campanha ativa usando este bot.`)) return
     setReleasing(bot.id)
     try {
-      await api.post(`/api/bots/${bot.id}/release-lock`)
+      await api.releaseBotLock(bot.id)
       toast(`Lock de @${bot.username || bot.name} liberado`, 'ok')
       load()
     } catch (e) { toast(e.message, 'err') }
@@ -94,16 +94,14 @@ export function Bots({ toast }) {
                         <span style={{
                           display: 'inline-flex', alignItems: 'center', gap: 4,
                           fontSize: 11, fontWeight: 600,
-                          color: 'var(--color-warning, #b45309)',
-                          background: 'oklch(from var(--color-warning, #b45309) l c h / 0.1)',
+                          color: '#b45309',
+                          background: 'rgba(180,83,9,0.12)',
                           padding: '2px 8px', borderRadius: 99,
                         }}>
                           <AlertTriangle size={10} /> Lock ativo
                         </span>
                       ) : (
-                        <span style={{
-                          fontSize: 11, color: 'var(--muted)',
-                        }}>Livre</span>
+                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>Livre</span>
                       )}
                     </td>
                     <td style={{ color: 'var(--muted)', fontSize: 12 }}>

@@ -20,9 +20,10 @@ export const api = {
   checkAuth:   ()         => req('GET',  '/api/auth/check'),
 
   // Bots
-  listBots:    ()     => req('GET',    '/api/bots'),
-  createBot:   (data) => req('POST',   '/api/bots', data),
-  deleteBot:   (id)   => req('DELETE', `/api/bots/${id}`),
+  listBots:       ()   => req('GET',    '/api/bots'),
+  createBot:      (data) => req('POST',   '/api/bots', data),
+  deleteBot:      (id)   => req('DELETE', `/api/bots/${id}`),
+  releaseBotLock: (id)   => req('POST',   `/api/bots/${id}/release-lock`),
 
   // Planilhas cadastradas
   listSheets:   ()     => req('GET',    '/api/sheets'),
