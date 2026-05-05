@@ -38,6 +38,9 @@ const IS_PRODUCTION   = process.env.NODE_ENV === 'production'
 // Acima disso o parse síncrono bloqueia o event loop por vários segundos.
 const CSV_LEADS_LIMIT = parseInt(process.env.CSV_LEADS_LIMIT || '500000')
 
+// Timeout do fetch ao Google Sheets API. Configura via SHEETS_FETCH_TIMEOUT_MS.
+const SHEETS_FETCH_TIMEOUT_MS = parseInt(process.env.SHEETS_FETCH_TIMEOUT_MS || '60000')
+
 // ── Fila BullMQ ───────────────────────────────────────────────────────────────
 const queue = new Queue('dispops', {
   connection: makeRedis(),
@@ -170,13 +173,27 @@ async function calcEta(tokenKey, total, done, initialRps) {
   return { estimatedSeconds, estimatedFinishAt, currentRate }
 }
 
+/**
+ * Busca leads do Google Sheets com timeout configurável (SHEETS_FETCH_TIMEOUT_MS).
+ * Sem timeout o fetch pode ficar pendurado indefinidamente e travar o worker/dispatch.
+ */
 async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
   if (!GOOGLE_SHEETS_API_KEY) throw new Error('GOOGLE_SHEETS_API_KEY não configurada')
   const match = sheetsUrl.match(/\/d\/([\w-]+)/)
   if (!match) throw new Error('URL do Google Sheets inválida')
   const sheetId = match[1]
   const apiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/A:Z?key=${GOOGLE_SHEETS_API_KEY}`
-  const r = await fetch(apiUrl)
+
+  let r
+  try {
+    r = await fetch(apiUrl, { signal: AbortSignal.timeout(SHEETS_FETCH_TIMEOUT_MS) })
+  } catch (err) {
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+      throw new Error(`Timeout ao acessar Google Sheets após ${SHEETS_FETCH_TIMEOUT_MS / 1000}s. Verifique a URL ou tente novamente.`)
+    }
+    throw err
+  }
+
   const data = await r.json()
   if (!r.ok) throw new Error(data?.error?.message || 'Erro ao acessar Google Sheets')
   const [headers, ...rows] = data.values || []
