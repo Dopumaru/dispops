@@ -20,7 +20,7 @@ export const api = {
   checkAuth:   ()         => req('GET',  '/api/auth/check'),
 
   // Bots
-  listBots:       ()   => req('GET',    '/api/bots'),
+  listBots:       ()     => req('GET',    '/api/bots'),
   createBot:      (data) => req('POST',   '/api/bots', data),
   deleteBot:      (id)   => req('DELETE', `/api/bots/${id}`),
   releaseBotLock: (id)   => req('POST',   `/api/bots/${id}/release-lock`),
@@ -54,4 +54,9 @@ export const api = {
 
   // Dashboard
   getDashboard: () => req('GET', '/api/dashboard'),
+
+  // Templates
+  listTemplates:  ()     => req('GET',    '/api/templates'),
+  saveTemplate:   (data) => req('POST',   '/api/templates', data),
+  deleteTemplate: (id)   => req('DELETE', `/api/templates/${id}`),
 }

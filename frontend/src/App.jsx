@@ -6,11 +6,12 @@ import { Bots } from './pages/Bots'
 import { Campaigns } from './pages/Campaigns'
 import { Scheduled } from './pages/Scheduled'
 import { Sheets } from './pages/Sheets'
+import { Templates } from './pages/Templates'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
-  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X
+  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X, BookTemplate
 } from 'lucide-react'
 
 const PAGES = [
@@ -19,6 +20,7 @@ const PAGES = [
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'sheets',    label: 'Planilhas',    icon: FileSpreadsheet },
+  { id: 'templates', label: 'Templates',    icon: BookTemplate },
 ]
 
 export default function App() {
@@ -45,7 +47,7 @@ export default function App() {
       setPage(id)
       setPageKey(k => k + 1)
     }
-    setSidebar(false) // fecha drawer ao navegar
+    setSidebar(false)
   }
 
   const currentPage = PAGES.find(p => p.id === page)
@@ -69,7 +71,6 @@ export default function App() {
       {/* Topbar */}
       <header className="topbar">
 
-        {/* Hambúrguer — só visível no mobile via CSS */}
         <button
           className="topbar-hamburger"
           onClick={() => setSidebar(v => !v)}
@@ -89,7 +90,6 @@ export default function App() {
 
         <div className="topbar-right">
 
-          {/* Indicador de campanhas ativas */}
           {activeCampaigns > 0 && (
             <button
               className="topbar-campaign-badge"
@@ -101,7 +101,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Página atual */}
           {currentPage && (
             <span className="topbar-page-label">
               {currentPage.label}
@@ -114,7 +113,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Overlay backdrop — fecha sidebar ao clicar fora (mobile) */}
       {sidebarOpen && (
         <div
           className="sidebar-overlay open"
@@ -151,7 +149,7 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Content com fade-in a cada troca de página */}
+      {/* Content */}
       <main className="main">
         <div key={pageKey} className="page-transition">
           {page === 'dashboard' && <Dashboard />}
@@ -159,6 +157,7 @@ export default function App() {
           {page === 'scheduled' && <Scheduled toast={toast} />}
           {page === 'bots'      && <Bots toast={toast} />}
           {page === 'sheets'    && <Sheets toast={toast} />}
+          {page === 'templates' && <Templates toast={toast} />}
         </div>
       </main>
 
