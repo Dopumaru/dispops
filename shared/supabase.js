@@ -609,6 +609,51 @@ async function getDashboardStats() {
   };
 }
 
+// ── Templates de mensagem ─────────────────────────────────────────────────────────────────
+
+/**
+ * Lista todos os templates salvos, ordenados do mais recente para o mais antigo.
+ */
+async function listTemplates() {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_templates")
+    .select("id, name, file_type, message, file_url, buttons, created_at")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return data || [];
+}
+
+/**
+ * Cria um novo template de mensagem.
+ * @param {object} fields - { name, file_type, message, file_url, buttons }
+ */
+async function saveTemplate({ name, file_type, message, file_url, buttons }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_templates")
+    .insert({
+      name:      name || "Sem nome",
+      file_type: file_type || "text",
+      message:   message || "",
+      file_url:  file_url || null,
+      buttons:   buttons || [],
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+/**
+ * Remove um template pelo id.
+ */
+async function deleteTemplate(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_templates").delete().eq("id", id);
+  if (error) throw error;
+}
+
 module.exports = {
   // bots
   listBots, getBot, getBotByToken, createBot, deleteBot,
@@ -630,4 +675,6 @@ module.exports = {
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
   // métricas
   getDashboardStats,
+  // templates
+  listTemplates, saveTemplate, deleteTemplate,
 };
