@@ -159,7 +159,7 @@ html, body {
 }
 .topbar-hamburger:hover { background: var(--bg2); color: var(--text); }
 
-/* ── Campaign indicator badge ────────────────────────────────── */
+/* ── Campaign indicator badge ────────────────────────────────────── */
 @keyframes badge-appear {
   from { opacity: 0; transform: scale(0.8) translateY(-2px); }
   to   { opacity: 1; transform: scale(1)   translateY(0); }
@@ -202,7 +202,7 @@ html, body {
   animation: dot-pulse 1.4s ease-in-out infinite;
 }
 
-/* ── Sidebar nav badge (número sobre item) ───────────────────── */
+/* ── Sidebar nav badge (número sobre item) ───────────────────────── */
 .nav-badge {
   margin-left: auto;
   min-width: 18px;
@@ -302,7 +302,7 @@ html, body {
   font-family: var(--mono);
 }
 
-/* ── Overlay backdrop (mobile) ──────────────────────────────── */
+/* ── Overlay backdrop (mobile) ────────────────────────────────── */
 .sidebar-overlay {
   display: none;
   position: fixed;
@@ -468,7 +468,7 @@ html, body {
 ═══════════════════════════════════════ */
 @keyframes shimmer {
   0%   { background-position: -600px 0; }
-  100% { background-position:  600px 0; }
+   100% { background-position:  600px 0; }
 }
 
 .skeleton {
@@ -762,10 +762,12 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   background: rgba(0,0,0,0.75);
   backdrop-filter: blur(6px);
   display: flex;
-  align-items: center;
+  /* flex-start garante que o modal nunca saia da tela por cima */
+  align-items: flex-start;
   justify-content: center;
   z-index: 100;
-  padding: 20px;
+  padding: 24px 20px;
+  overflow-y: auto;
   animation: fadeIn 0.15s ease;
 }
 
@@ -775,10 +777,13 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   border-radius: var(--radius-xl);
   width: 100%;
   max-width: 540px;
-  max-height: 92vh;
-  overflow-y: auto;
+  /* remove overflow-y do próprio modal: o backdrop já faz o scroll */
+  max-height: none;
+  overflow-y: visible;
   box-shadow: var(--shadow-lg);
   animation: scaleIn 0.18s cubic-bezier(0.16,1,0.3,1);
+  /* fica no centro verticalmente quando há espaço sobrando */
+  margin: auto;
 }
 
 .modal-wide { max-width: 720px; }
@@ -1168,10 +1173,11 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     padding: 12px 14px;
   }
 
-  /* Modal: tela quase cheia no mobile */
+  /* Modal mobile: sobe do rodapé, tela quase cheia */
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;
+    overflow-y: hidden;
   }
 
   .modal,
@@ -1179,6 +1185,8 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     max-width: 100%;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
     max-height: 88vh;
+    overflow-y: auto;
+    margin: 0;
   }
 
   /* Toast: largura menor */
