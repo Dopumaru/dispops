@@ -1,7 +1,7 @@
 // api/server.js — API principal do Disparos Operações
 'use strict'
 
-// ── Validação de variáveis de ambiente obrigatórias ───────────────────────────
+// ── Validação de variáveis de ambiente obrigatórias ─────────────────────────────────────
 const REQUIRED_ENV = ['ADMIN_PASSWORD', 'INTERNAL_KEY']
 for (const key of REQUIRED_ENV) {
   if (!process.env[key]) {
@@ -58,7 +58,7 @@ const queue = new Queue('dispops', {
   },
 })
 
-// ── Middlewares ───────────────────────────────────────────────────────────────
+// ── Middlewares ───────────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '50mb' }))
 app.use(express.urlencoded({ extended: true, limit: '50mb' }))
 app.use(cookieParser())
@@ -68,7 +68,7 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 })
 
-// ── Rate limiting ─────────────────────────────────────────────────────────────
+// ── Rate limiting ───────────────────────────────────────────────────────────────
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -106,7 +106,7 @@ const campaignLimiter = rateLimit({
   },
 })
 
-// ── Timeout de resposta HTTP ──────────────────────────────────────────────────
+// ── Timeout de resposta HTTP ────────────────────────────────────────────────────────
 /**
  * Middleware de timeout por requisição.
  * Se a rota não responder dentro de `ms` milissegundos, devolve 503 ao cliente.
@@ -135,7 +135,7 @@ function requestTimeout(ms) {
   }
 }
 
-// ── Auth middleware ───────────────────────────────────────────────────────────
+// ── Auth middleware ───────────────────────────────────────────────────────────────────
 async function requireAuth(req, res, next) {
   const token = req.cookies?.session || req.headers?.['x-session-token']
   if (!token) return res.status(401).json({ ok: false, error: 'Não autenticado' })
@@ -150,7 +150,7 @@ function requireInternal(req, res, next) {
   next()
 }
 
-// ── Utilitários ───────────────────────────────────────────────────────────────
+// ── Utilitários ───────────────────────────────────────────────────────────────────────
 function parseButtons(raw) {
   if (!raw) return []
   try {
@@ -327,7 +327,7 @@ function buildPreviewPayload(record) {
   }
 }
 
-// ── Lê contadores reais do Redis para uma campanha ────────────────────────────
+// ── Lê contadores reais do Redis para uma campanha ────────────────────────────────────────
 async function readCampaignCounters(campaignId) {
   const raw = await redis.hgetall(`dispops:campaign:${campaignId}:counters`)
   return {
@@ -337,7 +337,7 @@ async function readCampaignCounters(campaignId) {
   }
 }
 
-// ── Auth ──────────────────────────────────────────────────────────────────────
+// ── Auth ──────────────────────────────────────────────────────────────────────────────
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   const { password } = req.body
   const ip = req.ip || req.headers['x-forwarded-for'] || '?'
@@ -366,7 +366,7 @@ app.post('/api/auth/logout', async (req, res) => {
 
 app.get('/api/auth/check', requireAuth, (req, res) => res.json({ ok: true }))
 
-// ── Bots ──────────────────────────────────────────────────────────────────────
+// ── Bots ──────────────────────────────────────────────────────────────────────────────
 app.get('/api/bots', requireAuth, async (req, res) => {
   try {
     const bots = await db.listBots()
@@ -411,7 +411,7 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
   }
 })
 
-// ── Liberar lock preso de um bot (emergência) ─────────────────────────────────
+// ── Liberar lock preso de um bot (emergência) ─────────────────────────────────────────────
 app.post('/api/bots/:id/release-lock', requireAuth, async (req, res) => {
   try {
     const bot = await db.getBot(req.params.id)
@@ -430,7 +430,7 @@ app.post('/api/bots/:id/release-lock', requireAuth, async (req, res) => {
   }
 })
 
-// ── Planilhas cadastradas ─────────────────────────────────────────────────────
+// ── Planilhas cadastradas ───────────────────────────────────────────────────────────────
 app.get('/api/sheets', requireAuth, async (req, res) => {
   try {
     const sheets = await db.listSheets()
@@ -468,7 +468,7 @@ app.delete('/api/sheets/:id', requireAuth, async (req, res) => {
   }
 })
 
-// ── Disparo imediato ──────────────────────────────────────────────────────────
+// ── Disparo imediato ──────────────────────────────────────────────────────────────────
 // Timeout dinâmico: Sheets recebe 90s (inclui os 60s do fetch interno),
 // CSV recebe 30s (parse + enfileiramento).
 app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
@@ -609,7 +609,7 @@ app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
   }
 })
 
-// ── Cancelar campanha ─────────────────────────────────────────────────────────
+// ── Cancelar campanha ───────────────────────────────────────────────────────────────────
 app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const id = req.params.id
@@ -634,7 +634,7 @@ app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeo
   }
 })
 
-// ── Pausa / Retomada de campanha ──────────────────────────────────────────────
+// ── Pausa / Retomada de campanha ──────────────────────────────────────────────────────────────
 app.post('/api/campaigns/:id/pause', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const id = req.params.id
@@ -680,7 +680,7 @@ app.post('/api/campaigns/:id/resume', requireAuth, campaignLimiter, requestTimeo
   }
 })
 
-// ── Agendamentos ──────────────────────────────────────────────────────────────
+// ── Agendamentos ────────────────────────────────────────────────────────────────────────
 app.get('/api/scheduled', requireAuth, async (req, res) => {
   try { return res.json({ ok: true, scheduled: await db.getScheduledList() }) }
   catch (e) {
@@ -874,7 +874,7 @@ app.post('/api/scheduled/:id/cancel-series', requireAuth, campaignLimiter, reque
   }
 })
 
-// ── Google Sheets leads ───────────────────────────────────────────────────────
+// ── Google Sheets leads ─────────────────────────────────────────────────────────────────
 app.get('/api/sheets-leads', requireAuth, async (req, res) => {
   try {
     const { url, tag } = req.query
@@ -888,7 +888,7 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
   }
 })
 
-// ── Dashboard ─────────────────────────────────────────────────────────────────
+// ── Dashboard ──────────────────────────────────────────────────────────────────────────────
 app.get('/api/dashboard', requireAuth, async (req, res) => {
   try { return res.json({ ok: true, ...(await db.getDashboardStats()) }) }
   catch (e) {
@@ -897,7 +897,50 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 })
 
-// ── Interno: worker → api ────────────────────────────────────────────────────
+// ── Templates de mensagem ─────────────────────────────────────────────────────────────────
+app.get('/api/templates', requireAuth, async (req, res) => {
+  try {
+    const templates = await db.listTemplates()
+    return res.json({ ok: true, templates })
+  } catch (e) {
+    log.error('API', 'GET /api/templates', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/templates', requireAuth, async (req, res) => {
+  try {
+    const { name, file_type, message, file_url, buttons } = req.body
+    if (!name || !name.trim())
+      return res.status(400).json({ ok: false, error: 'name é obrigatório' })
+    const parsedButtons = parseButtons(buttons)
+    const template = await db.saveTemplate({
+      name:      name.trim(),
+      file_type: file_type || 'text',
+      message:   message  || '',
+      file_url:  file_url || null,
+      buttons:   parsedButtons,
+    })
+    log.ok('API', 'Template salvo', { nome: template.name, tipo: template.file_type })
+    return res.status(201).json({ ok: true, template })
+  } catch (e) {
+    log.error('API', 'POST /api/templates', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.delete('/api/templates/:id', requireAuth, async (req, res) => {
+  try {
+    await db.deleteTemplate(req.params.id)
+    log.ok('API', 'Template removido', { id: req.params.id })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/templates/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Interno: worker → api ───────────────────────────────────────────────────────────────────
 app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
   try {
     const { scheduleId, campaignId, botToken,
@@ -986,10 +1029,10 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
   }
 })
 
-// ── Health ────────────────────────────────────────────────────────────────────
+// ── Health ──────────────────────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => res.json({ ok: true, service: 'dispops-api' }))
 
-// ── Static ────────────────────────────────────────────────────────────────────
+// ── Static ─────────────────────────────────────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/dist/index.html')))
 
