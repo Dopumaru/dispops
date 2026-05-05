@@ -56,7 +56,8 @@ export const api = {
   getDashboard: () => req('GET', '/api/dashboard'),
 
   // Templates
-  listTemplates:  ()     => req('GET',    '/api/templates'),
-  saveTemplate:   (data) => req('POST',   '/api/templates', data),
-  deleteTemplate: (id)   => req('DELETE', `/api/templates/${id}`),
+  // botId opcional: filtra templates do bot + globais. Sem botId retorna todos.
+  listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
+  saveTemplate:   (data)   => req('POST',   '/api/templates', data),
+  deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
 }
