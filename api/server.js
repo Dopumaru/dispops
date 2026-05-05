@@ -34,6 +34,10 @@ const SCHEDULE_LIMIT  = parseInt(process.env.SCHEDULE_LIMIT  || '20')
 const GOOGLE_SHEETS_API_KEY = process.env.GOOGLE_SHEETS_API_KEY || ''
 const IS_PRODUCTION   = process.env.NODE_ENV === 'production'
 
+// Limite máximo de leads por CSV. Configura via CSV_LEADS_LIMIT (padrão 500k).
+// Acima disso o parse síncrono bloqueia o event loop por vários segundos.
+const CSV_LEADS_LIMIT = parseInt(process.env.CSV_LEADS_LIMIT || '500000')
+
 // ── Fila BullMQ ───────────────────────────────────────────────────────────────
 const queue = new Queue('dispops', {
   connection: makeRedis(),
@@ -94,8 +98,23 @@ function parseButtons(raw) {
   } catch { return [] }
 }
 
+/**
+ * Faz parse do CSV e retorna os leads válidos.
+ * Lança erro se o número de linhas ultrapassar CSV_LEADS_LIMIT para
+ * evitar que o parse síncrono bloqueie o event loop com arquivos gigantes.
+ */
 function parseLeadsCsv(buffer, chatIdColumn = 'id') {
   const text = buffer.toString('utf-8')
+
+  // Contagem rápida de linhas antes do parse completo (evita alocar o array)
+  const lineCount = (text.match(/\n/g) || []).length
+  if (lineCount > CSV_LEADS_LIMIT) {
+    throw Object.assign(
+      new Error(`CSV com ${lineCount.toLocaleString('pt-BR')} linhas ultrapassa o limite de ${CSV_LEADS_LIMIT.toLocaleString('pt-BR')} leads por disparo.`),
+      { statusCode: 413 }
+    )
+  }
+
   const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
   return records
     .map(r => ({ id: r[chatIdColumn] || r['id'] || r['chat_id'], ...r }))
@@ -449,8 +468,9 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
       eta: { estimatedSeconds, estimatedFinishAt, currentRate, formatted: formatEta(estimatedSeconds) },
     })
   } catch (e) {
+    const status = e.statusCode || 500
     log.error('API', 'POST /api/campaigns', { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
   }
 })
 
@@ -736,8 +756,9 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
       } : null,
     })
   } catch (e) {
+    const status = e.statusCode || 500
     log.error('API', 'POST /api/scheduled', { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
   }
 })
 
