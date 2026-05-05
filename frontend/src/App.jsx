@@ -5,10 +5,11 @@ import { Dashboard } from './pages/Dashboard'
 import { Bots } from './pages/Bots'
 import { Campaigns } from './pages/Campaigns'
 import { Scheduled } from './pages/Scheduled'
+import { Sheets } from './pages/Sheets'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Sheet
 } from 'lucide-react'
 
 const PAGES = [
@@ -16,6 +17,7 @@ const PAGES = [
   { id: 'campaigns', label: 'Disparos',     icon: Send },
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
   { id: 'bots',      label: 'Bots',         icon: Bot },
+  { id: 'sheets',    label: 'Planilhas',    icon: Sheet },
 ]
 
 export default function App() {
@@ -109,6 +111,7 @@ export default function App() {
         {page === 'campaigns' && <Campaigns toast={toast} />}
         {page === 'scheduled' && <Scheduled toast={toast} />}
         {page === 'bots'      && <Bots toast={toast} />}
+        {page === 'sheets'    && <Sheets toast={toast} />}
       </main>
 
       <ToastList toasts={toasts} />

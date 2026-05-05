@@ -24,6 +24,11 @@ export const api = {
   createBot:   (data) => req('POST',   '/api/bots', data),
   deleteBot:   (id)   => req('DELETE', `/api/bots/${id}`),
 
+  // Planilhas
+  listSheets:   ()     => req('GET',    '/api/sheets'),
+  createSheet:  (data) => req('POST',   '/api/sheets', data),
+  deleteSheet:  (id)   => req('DELETE', `/api/sheets/${id}`),
+
   // Campanhas
   getCampaigns:      ()     => req('GET',  '/api/campaigns'),
   getCampaignStatus: (id)   => req('GET',  `/api/campaigns/${id}/status`),
@@ -43,7 +48,7 @@ export const api = {
   cancelScheduled:     (id)         => req('POST',  `/api/scheduled/${id}/cancel`),
   cancelSeries:        (id)         => req('POST',  `/api/scheduled/${id}/cancel-series`),
 
-  // Sheets
+  // Sheets leads (busca leads de uma URL avulsa)
   getSheetsLeads: (url, tag) => req('GET', `/api/sheets-leads?url=${encodeURIComponent(url)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`),
 
   // Dashboard

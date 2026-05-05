@@ -305,6 +305,55 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
   }
 })
 
+// ── Planilhas ─────────────────────────────────────────────────────────────────
+app.get('/api/sheets', requireAuth, async (req, res) => {
+  try {
+    const sheets = await db.listSheets()
+    return res.json({ ok: true, sheets })
+  } catch (e) {
+    log.error('API', 'GET /api/sheets', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/sheets', requireAuth, async (req, res) => {
+  try {
+    const { name, url } = req.body
+    if (!name) return res.status(400).json({ ok: false, error: 'name obrigatório' })
+    if (!url)  return res.status(400).json({ ok: false, error: 'url obrigatória' })
+    const match = url.match(/\/d\/([\w-]+)/)
+    if (!match) return res.status(400).json({ ok: false, error: 'URL do Google Sheets inválida' })
+    // Valida acesso à planilha antes de salvar
+    if (GOOGLE_SHEETS_API_KEY) {
+      const sheetId = match[1]
+      const testUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/A1?key=${GOOGLE_SHEETS_API_KEY}`
+      const r = await fetch(testUrl)
+      if (!r.ok) {
+        const data = await r.json().catch(() => {})
+        log.warn('API', 'Planilha inacessível na validação', { url })
+        return res.status(400).json({ ok: false, error: data?.error?.message || 'Planilha inacessível ou privada' })
+      }
+    }
+    const created = await db.createSheet({ name: name.trim(), url: url.trim() })
+    log.ok('API', 'Planilha cadastrada', { nome: created.name })
+    return res.json({ ok: true, sheet: created })
+  } catch (e) {
+    log.error('API', 'POST /api/sheets', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.delete('/api/sheets/:id', requireAuth, async (req, res) => {
+  try {
+    await db.deleteSheet(req.params.id)
+    log.ok('API', 'Planilha removida', { id: req.params.id })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/sheets/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Disparo imediato ───────────────────────────────────────────────────────────
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
