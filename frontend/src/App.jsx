@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { api } from './lib/api'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
@@ -21,9 +21,10 @@ const PAGES = [
 ]
 
 export default function App() {
-  const [auth, setAuth]   = useState(null)
-  const [page, setPage]   = useState('dashboard')
-  const { toasts, toast } = useToast()
+  const [auth, setAuth]         = useState(null)
+  const [page, setPage]         = useState('dashboard')
+  const [pageKey, setPageKey]   = useState(0)
+  const { toasts, toast }       = useToast()
 
   useEffect(() => {
     api.checkAuth()
@@ -36,22 +37,22 @@ export default function App() {
     setAuth(false)
   }
 
+  function navigate(id) {
+    if (id === page) return
+    setPage(id)
+    setPageKey(k => k + 1)
+  }
+
+  const currentPage = PAGES.find(p => p.id === page)
+
+  // ── App loading screen
   if (auth === null) {
     return (
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100vh', background: 'var(--bg)', color: 'var(--muted)', fontSize: 13,
-        gap: 10, flexDirection: 'column'
-      }}>
-        <div style={{
-          width: 32, height: 32, borderRadius: 8,
-          background: 'linear-gradient(135deg, #3B7EFF 0%, #6B5EFF 100%)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          boxShadow: '0 0 20px rgba(59,126,255,0.4)'
-        }}>
-          <Zap size={16} color="#fff" strokeWidth={2.5} />
+      <div className="app-loading">
+        <div className="app-loading-icon">
+          <Zap size={20} color="#fff" strokeWidth={2.5} />
         </div>
-        <span style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--muted2)' }}>carregando…</span>
+        <span className="app-loading-label">carregando</span>
       </div>
     )
   }
@@ -73,7 +74,11 @@ export default function App() {
         </div>
 
         <div className="topbar-right">
-          <span className="topbar-info" style={{ display: 'none' }} id="topbar-page-label" />
+          {currentPage && (
+            <span className="topbar-page-label">
+              {currentPage.label}
+            </span>
+          )}
           <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
             <LogOut size={13} /> Sair
           </button>
@@ -82,7 +87,7 @@ export default function App() {
 
       {/* Sidebar */}
       <nav className="sidebar">
-        <div className="nav-section">Menu</div>
+        <div className="nav-section">Navegação</div>
 
         {PAGES.map(p => {
           const Icon = p.icon
@@ -90,7 +95,7 @@ export default function App() {
             <button
               key={p.id}
               className={`nav-item ${page === p.id ? 'active' : ''}`}
-              onClick={() => setPage(p.id)}
+              onClick={() => navigate(p.id)}
             >
               <Icon size={15} />
               {p.label}
@@ -105,13 +110,15 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Content */}
+      {/* Content com fade-in a cada troca de página */}
       <main className="main">
-        {page === 'dashboard' && <Dashboard />}
-        {page === 'campaigns' && <Campaigns toast={toast} />}
-        {page === 'scheduled' && <Scheduled toast={toast} />}
-        {page === 'bots'      && <Bots toast={toast} />}
-        {page === 'sheets'    && <Sheets toast={toast} />}
+        <div key={pageKey} className="page-transition">
+          {page === 'dashboard' && <Dashboard />}
+          {page === 'campaigns' && <Campaigns toast={toast} />}
+          {page === 'scheduled' && <Scheduled toast={toast} />}
+          {page === 'bots'      && <Bots toast={toast} />}
+          {page === 'sheets'    && <Sheets toast={toast} />}
+        </div>
       </main>
 
       <ToastList toasts={toasts} />

@@ -5,7 +5,6 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 
-// ── Formata segundos em string legível ──────────────────────────────────────
 function fmtDuration(sec) {
   if (!sec || sec <= 0) return '—'
   if (sec < 60)  return `${sec}s`
@@ -30,7 +29,6 @@ function fmtNum(n) {
   return Number(n).toLocaleString('pt-BR')
 }
 
-// ── Badge de status ────────────────────────────────────────────────────────────
 const STATUS_STYLE = {
   completed:  { bg: 'rgba(74,222,128,.12)', color: 'var(--green)',  label: 'Concluída' },
   running:    { bg: 'rgba(99,179,237,.12)', color: 'var(--accent)', label: 'Rodando'  },
@@ -38,6 +36,7 @@ const STATUS_STYLE = {
   failed:     { bg: 'rgba(248,113,113,.12)',color: 'var(--red)',    label: 'Falhou'   },
   pending:    { bg: 'rgba(250,204,21,.12)', color: 'var(--yellow)', label: 'Pendente' },
 }
+
 function StatusBadge({ status }) {
   const s = STATUS_STYLE[status] || STATUS_STYLE.pending
   return (
@@ -49,7 +48,6 @@ function StatusBadge({ status }) {
   )
 }
 
-// ── Barra de progresso ─────────────────────────────────────────────────────────
 function ProgressBar({ pct, color = 'var(--accent)' }) {
   return (
     <div style={{ position: 'relative', height: 6, borderRadius: 999, background: 'var(--border)', overflow: 'hidden', flex: 1 }}>
@@ -64,7 +62,36 @@ function ProgressBar({ pct, color = 'var(--accent)' }) {
   )
 }
 
-// ── StatCard ──────────────────────────────────────────────────────────────────────
+// ── Skeleton de um StatCard ────────────────────────────────────────────────
+function StatCardSkeleton() {
+  return (
+    <div className="stat-card-skeleton">
+      <div className="skeleton skeleton-label" style={{ width: '45%' }} />
+      <div className="skeleton skeleton-value" />
+      <div className="skeleton skeleton-text" style={{ width: '55%' }} />
+    </div>
+  )
+}
+
+// ── Skeleton do card de histórico ─────────────────────────────────────────
+function CardRowSkeleton() {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 10,
+      padding: '8px 10px', borderRadius: 8,
+      background: 'var(--bg2)',
+      border: '1px solid var(--border)',
+    }}>
+      <div className="skeleton skeleton-badge" />
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="skeleton skeleton-text" style={{ width: '60%' }} />
+        <div className="skeleton skeleton-bar" style={{ width: '100%' }} />
+      </div>
+      <div className="skeleton skeleton-text" style={{ width: 36 }} />
+    </div>
+  )
+}
+
 function StatCard({ icon, label, value, sub, color }) {
   return (
     <div className="stat-card">
@@ -80,7 +107,6 @@ function StatCard({ icon, label, value, sub, color }) {
   )
 }
 
-// ── Campanha ativa com ETA ao vivo ──────────────────────────────────────────────
 function ActiveCampaignRow({ campaign }) {
   const [live, setLive] = useState(null)
 
@@ -96,12 +122,12 @@ function ActiveCampaignRow({ campaign }) {
     return () => { cancelled = true; clearInterval(t) }
   }, [campaign.id])
 
-  const sent     = live?.sent     ?? campaign.sent     ?? 0
-  const failed   = live?.failed   ?? campaign.failed   ?? 0
-  const total    = live?.total    ?? campaign.leads_count ?? 0
-  const pct      = live?.progress ?? (total > 0 ? Math.round(((sent + failed) / total) * 100) : 0)
-  const rate     = live?.eta?.currentRate
-  const eta      = live?.eta?.formatted
+  const sent   = live?.sent     ?? campaign.sent     ?? 0
+  const failed = live?.failed   ?? campaign.failed   ?? 0
+  const total  = live?.total    ?? campaign.leads_count ?? 0
+  const pct    = live?.progress ?? (total > 0 ? Math.round(((sent + failed) / total) * 100) : 0)
+  const rate   = live?.eta?.currentRate
+  const eta    = live?.eta?.formatted
 
   return (
     <tr>
@@ -136,14 +162,20 @@ function ActiveCampaignRow({ campaign }) {
   )
 }
 
-// ── Dashboard principal ────────────────────────────────────────────────────────────
 export function Dashboard() {
-  const [stats, setStats]       = useState(null)
+  const [stats, setStats]         = useState(null)
   const [campaigns, setCampaigns] = useState([])
+  const [loading, setLoading]     = useState(true)
 
   const refresh = useCallback(() => {
-    api.getDashboard().then(d => setStats(d)).catch(() => {})
-    api.getCampaigns().then(d => setCampaigns(d.active || [])).catch(() => {})
+    Promise.all([
+      api.getDashboard().catch(() => null),
+      api.getCampaigns().catch(() => ({ active: [] })),
+    ]).then(([d, c]) => {
+      if (d) setStats(d)
+      setCampaigns(c?.active || [])
+      setLoading(false)
+    })
   }, [])
 
   useEffect(() => {
@@ -152,8 +184,8 @@ export function Dashboard() {
     return () => clearInterval(t)
   }, [refresh])
 
-  const successRate   = stats?.successRate
-  const rateColor     = successRate == null ? 'var(--muted)'
+  const successRate = stats?.successRate
+  const rateColor   = successRate == null ? 'var(--muted)'
     : successRate >= 90 ? 'var(--green)'
     : successRate >= 70 ? 'var(--yellow)'
     : 'var(--red)'
@@ -167,48 +199,54 @@ export function Dashboard() {
         </div>
       </div>
 
-      {/* ── Stats ── */}
+      {/* ── Stats grid: skeleton enquanto carrega ── */}
       <div className="stats-grid">
-        <StatCard
-          icon={<Send size={15} />}
-          label="Enviados hoje"
-          value={stats?.todaySent ?? null}
-          sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null}
-          color="var(--green)"
-        />
-        <StatCard
-          icon={<XCircle size={15} />}
-          label="Falhas hoje"
-          value={stats?.todayFailed ?? null}
-          color="var(--red)"
-        />
-        <StatCard
-          icon={<TrendingUp size={15} />}
-          label="Taxa de sucesso"
-          value={successRate != null ? `${successRate}%` : '—'}
-          sub={successRate != null
-            ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico')
-            : 'Nenhum envio hoje'}
-          color={rateColor}
-        />
-        <StatCard
-          icon={<Activity size={15} />}
-          label="Campanhas hoje"
-          value={stats?.todayCampaigns ?? null}
-          color="var(--accent)"
-        />
-        <StatCard
-          icon={<Calendar size={15} />}
-          label="Agendamentos ativos"
-          value={stats?.activeSchedules ?? null}
-          color="var(--yellow)"
-        />
-        <StatCard
-          icon={<Bot size={15} />}
-          label="Bots cadastrados"
-          value={stats?.totalBots ?? null}
-          color="var(--muted)"
-        />
+        {loading ? (
+          Array.from({ length: 6 }).map((_, i) => <StatCardSkeleton key={i} />)
+        ) : (
+          <>
+            <StatCard
+              icon={<Send size={15} />}
+              label="Enviados hoje"
+              value={stats?.todaySent ?? null}
+              sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null}
+              color="var(--green)"
+            />
+            <StatCard
+              icon={<XCircle size={15} />}
+              label="Falhas hoje"
+              value={stats?.todayFailed ?? null}
+              color="var(--red)"
+            />
+            <StatCard
+              icon={<TrendingUp size={15} />}
+              label="Taxa de sucesso"
+              value={successRate != null ? `${successRate}%` : '—'}
+              sub={successRate != null
+                ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico')
+                : 'Nenhum envio hoje'}
+              color={rateColor}
+            />
+            <StatCard
+              icon={<Activity size={15} />}
+              label="Campanhas hoje"
+              value={stats?.todayCampaigns ?? null}
+              color="var(--accent)"
+            />
+            <StatCard
+              icon={<Calendar size={15} />}
+              label="Agendamentos ativos"
+              value={stats?.activeSchedules ?? null}
+              color="var(--yellow)"
+            />
+            <StatCard
+              icon={<Bot size={15} />}
+              label="Bots cadastrados"
+              value={stats?.totalBots ?? null}
+              color="var(--muted)"
+            />
+          </>
+        )}
       </div>
 
       {/* ── Campanhas em andamento ── */}
@@ -255,7 +293,7 @@ export function Dashboard() {
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginTop: 16 }}>
 
         {/* ── Próximo agendamento ── */}
         <div className="card">
@@ -265,7 +303,15 @@ export function Dashboard() {
               Próximo agendamento
             </span>
           </div>
-          {stats?.nextScheduled ? (
+          {loading ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="skeleton skeleton-title" style={{ width: '70%' }} />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div className="skeleton skeleton-badge" />
+                <div className="skeleton skeleton-badge" />
+              </div>
+            </div>
+          ) : stats?.nextScheduled ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>
                 {stats.nextScheduled.label || 'Sem rótulo'}
@@ -299,7 +345,11 @@ export function Dashboard() {
               Últimas campanhas
             </span>
           </div>
-          {stats?.recentCampaigns?.length > 0 ? (
+          {loading ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {Array.from({ length: 3 }).map((_, i) => <CardRowSkeleton key={i} />)}
+            </div>
+          ) : stats?.recentCampaigns?.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {stats.recentCampaigns.map(c => {
                 const successPct = (c.sent + c.failed) > 0
@@ -309,7 +359,7 @@ export function Dashboard() {
                   <div key={c.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10,
                     padding: '8px 10px', borderRadius: 8,
-                    background: 'var(--surface)',
+                    background: 'var(--bg2)',
                     border: '1px solid var(--border)',
                   }}>
                     <StatusBadge status={c.status} />
@@ -351,7 +401,7 @@ function Chip({ icon, label, color }) {
     <span style={{
       display: 'inline-flex', alignItems: 'center', gap: 4,
       fontSize: 11, padding: '2px 8px', borderRadius: 999,
-      background: 'var(--surface)', border: '1px solid var(--border)',
+      background: 'var(--bg2)', border: '1px solid var(--border)',
       color: color || 'var(--muted)',
     }}>
       {icon}{label}
