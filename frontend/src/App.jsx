@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { api } from './lib/api'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
@@ -10,7 +10,7 @@ import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
-  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap
+  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X
 } from 'lucide-react'
 
 const PAGES = [
@@ -22,11 +22,12 @@ const PAGES = [
 ]
 
 export default function App() {
-  const [auth, setAuth]       = useState(null)
-  const [page, setPage]       = useState('dashboard')
-  const [pageKey, setPageKey] = useState(0)
-  const { toasts, toast }     = useToast()
-  const activeCampaigns       = useActiveCampaigns(8000)
+  const [auth, setAuth]           = useState(null)
+  const [page, setPage]           = useState('dashboard')
+  const [pageKey, setPageKey]     = useState(0)
+  const [sidebarOpen, setSidebar] = useState(false)
+  const { toasts, toast }         = useToast()
+  const activeCampaigns           = useActiveCampaigns(8000)
 
   useEffect(() => {
     api.checkAuth()
@@ -40,9 +41,11 @@ export default function App() {
   }
 
   function navigate(id) {
-    if (id === page) return
-    setPage(id)
-    setPageKey(k => k + 1)
+    if (id !== page) {
+      setPage(id)
+      setPageKey(k => k + 1)
+    }
+    setSidebar(false) // fecha drawer ao navegar
   }
 
   const currentPage = PAGES.find(p => p.id === page)
@@ -65,6 +68,16 @@ export default function App() {
 
       {/* Topbar */}
       <header className="topbar">
+
+        {/* Hambúrguer — só visível no mobile via CSS */}
+        <button
+          className="topbar-hamburger"
+          onClick={() => setSidebar(v => !v)}
+          aria-label={sidebarOpen ? 'Fechar menu' : 'Abrir menu'}
+        >
+          {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
+        </button>
+
         <div className="topbar-brand">
           <div className="topbar-logo-icon">
             <Zap size={14} color="#fff" strokeWidth={2.5} />
@@ -101,8 +114,17 @@ export default function App() {
         </div>
       </header>
 
+      {/* Overlay backdrop — fecha sidebar ao clicar fora (mobile) */}
+      {sidebarOpen && (
+        <div
+          className="sidebar-overlay open"
+          onClick={() => setSidebar(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar */}
-      <nav className="sidebar">
+      <nav className={`sidebar${sidebarOpen ? ' open' : ''}`}>
         <div className="nav-section">Navegação</div>
 
         {PAGES.map(p => {
@@ -115,7 +137,6 @@ export default function App() {
             >
               <Icon size={15} />
               {p.label}
-              {/* Badge na sidebar para Disparos */}
               {p.id === 'campaigns' && activeCampaigns > 0 && (
                 <span className="nav-badge">{activeCampaigns}</span>
               )}
