@@ -305,6 +305,44 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
   }
 })
 
+// ── Planilhas cadastradas ─────────────────────────────────────────────────────
+app.get('/api/sheets', requireAuth, async (req, res) => {
+  try {
+    const sheets = await db.listSheets()
+    return res.json({ ok: true, sheets })
+  } catch (e) {
+    log.error('API', 'GET /api/sheets', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/sheets', requireAuth, async (req, res) => {
+  try {
+    const { name, url, tag_filter } = req.body
+    if (!name || !url)
+      return res.status(400).json({ ok: false, error: 'name e url obrigatórios' })
+    if (!url.includes('docs.google.com/spreadsheets'))
+      return res.status(400).json({ ok: false, error: 'URL deve ser de uma planilha Google Sheets' })
+    const sheet = await db.createSheet({ name, url, tag_filter: tag_filter || null })
+    log.ok('API', 'Planilha cadastrada', { nome: sheet.name })
+    return res.json({ ok: true, sheet })
+  } catch (e) {
+    log.error('API', 'POST /api/sheets', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.delete('/api/sheets/:id', requireAuth, async (req, res) => {
+  try {
+    await db.deleteSheet(req.params.id)
+    log.ok('API', 'Planilha removida', { id: req.params.id })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/sheets/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Disparo imediato ───────────────────────────────────────────────────────────
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
