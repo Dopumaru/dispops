@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { api } from '../lib/api'
-import { Sheet, Plus, Trash2, X, Tag, ExternalLink } from 'lucide-react'
+import { FileSpreadsheet, Plus, Trash2, X, Tag, ExternalLink } from 'lucide-react'
 
 export function Sheets({ toast }) {
   const [sheets, setSheets]   = useState([])
@@ -27,7 +27,11 @@ export function Sheets({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.createSheet({ name: form.name, url: form.url, tag_filter: form.tag_filter || null })
+      await api.createSheet({
+        name:       form.name,
+        url:        form.url,
+        tag_filter: form.tag_filter.trim() || null,
+      })
       toast('Planilha cadastrada', 'ok')
       setModal(false)
       load()
@@ -56,7 +60,7 @@ export function Sheets({ toast }) {
       <div className="card">
         {sheets.length === 0 ? (
           <div className="empty">
-            <Sheet size={32} />
+            <FileSpreadsheet size={32} />
             <div className="empty-title">Nenhuma planilha cadastrada</div>
             <div className="empty-sub">Cadastre um Google Sheets para usar como fonte de leads nos disparos</div>
           </div>

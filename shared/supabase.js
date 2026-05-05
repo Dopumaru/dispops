@@ -18,7 +18,7 @@ function db() {
 
 function enabled() { return !!db(); }
 
-// ── Bots ────────────────────────────────────────────────────────────────────────────────
+// ── Bots ──────────────────────────────────────────────────────────────────────────────
 
 async function listBots() {
   if (!enabled()) return [];
@@ -68,7 +68,7 @@ async function deleteBot(id) {
   if (error) throw error;
 }
 
-// ── Planilhas ────────────────────────────────────────────────────────────────
+// ── Planilhas ──────────────────────────────────────────────────────────────
 
 async function listSheets() {
   if (!enabled()) return [];
@@ -108,7 +108,7 @@ async function deleteSheet(id) {
   if (error) throw error;
 }
 
-// ── Campanhas ────────────────────────────────────────────────────────────────
+// ── Campanhas ──────────────────────────────────────────────────────────────
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec }) {
@@ -274,6 +274,23 @@ async function getScheduledByCampaignId(campaignId) {
     .eq("campaign_id", campaignId)
     .maybeSingle();
   return data;
+}
+
+/**
+ * Verifica se um bot já possui algum agendamento ativo (pending/fetching_leads/running).
+ * Usado pelo server.js para evitar agendamentos duplicados no mesmo bot.
+ * Retorna o agendamento conflitante ou null se nenhum.
+ */
+async function hasActiveScheduleForBot(botId) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("id, label, status")
+    .eq("bot_id", botId)
+    .in("status", ["pending", "fetching_leads", "running"])
+    .limit(1)
+    .maybeSingle();
+  return data || null;
 }
 
 async function updateScheduledStatus(id, status, extra = {}) {
@@ -448,7 +465,7 @@ async function rescheduleIfRecurring(campaignId) {
   return nextRow;
 }
 
-// ── Leads persistidos ───────────────────────────────────────────────────────────────────
+// ── Leads persistidos ──────────────────────────────────────────────────────────────────────
 
 async function saveLeadsBatch(scheduleId, leads, batchIndex = 0) {
   if (!enabled()) return;
@@ -476,7 +493,7 @@ async function deleteLeadsBatches(scheduleId) {
   await db().from("dops_scheduled_leads").delete().eq("schedule_id", scheduleId);
 }
 
-// ── Métricas do Dashboard ─────────────────────────────────────────────────────────────
+// ── Métricas do Dashboard ─────────────────────────────────────────────────────────────────
 
 async function getDashboardStats() {
   if (!enabled()) return {};
@@ -564,6 +581,7 @@ module.exports = {
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   cancelScheduled, cancelScheduledSeries,
   countActiveSchedules, getStuckFetchingLeads, rescheduleIfRecurring,
+  hasActiveScheduleForBot,
   // leads
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
   // métricas

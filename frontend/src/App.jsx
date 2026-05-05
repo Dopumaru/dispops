@@ -9,7 +9,7 @@ import { Sheets } from './pages/Sheets'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import {
-  LayoutDashboard, Bot, Send, Calendar, Sheet, LogOut, Zap
+  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap
 } from 'lucide-react'
 
 const PAGES = [
@@ -17,7 +17,7 @@ const PAGES = [
   { id: 'campaigns', label: 'Disparos',     icon: Send },
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
   { id: 'bots',      label: 'Bots',         icon: Bot },
-  { id: 'sheets',    label: 'Planilhas',    icon: Sheet },
+  { id: 'sheets',    label: 'Planilhas',    icon: FileSpreadsheet },
 ]
 
 export default function App() {
