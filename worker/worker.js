@@ -17,6 +17,12 @@ const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api
 const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
 const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
+// Retenção de campanhas antigas: padrão 30 dias, configurável via env
+const CAMPAIGN_RETENTION_DAYS = parseInt(process.env.CAMPAIGN_RETENTION_DAYS || '30')
+
+// CRON de purge roda uma vez por dia (24h em ms)
+const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000
+
 const CRON_ENABLED = (process.env.CRON_ENABLED ?? 'true') === 'true'
 
 log.boot('WORKER', `${WORKER_NAME} iniciando`, {
@@ -659,6 +665,34 @@ async function recoverStuckFetchingLeads() {
   }
 }
 
+// ── CRON: purge de campanhas antigas ─────────────────────────────────────────
+//
+// Roda uma vez por dia. Usa lock Redis (TTL 25h) para garantir que apenas
+// um worker execute o purge em ambientes multi-instância.
+// Configurável via CAMPAIGN_RETENTION_DAYS (padrão: 30 dias).
+
+const PURGE_LOCK_KEY = 'dispops:cron:purge_lock'
+const PURGE_LOCK_TTL = 25 * 60 * 60 // 25h em segundos
+
+async function runCampaignPurge() {
+  const lock = await redis.set(PURGE_LOCK_KEY, WORKER_NAME, 'NX', 'EX', PURGE_LOCK_TTL)
+  if (lock !== 'OK') return // outro worker já executou hoje
+
+  try {
+    const deleted = await db.purgeOldCampaigns(CAMPAIGN_RETENTION_DAYS)
+    if (deleted > 0) {
+      log.info('CRON', `🧹 Purge: ${deleted} campanha(s) com mais de ${CAMPAIGN_RETENTION_DAYS} dias removida(s)`, {
+        worker:    WORKER_NAME,
+        retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
+      })
+    }
+  } catch (e) {
+    log.error('CRON', 'runCampaignPurge falhou', { erro: e.message })
+    // Remove o lock para tentar novamente na próxima janela
+    await redis.del(PURGE_LOCK_KEY).catch(() => {})
+  }
+}
+
 async function processSingleScheduled(sc) {
   if (sc.delay_minutes > 0) {
     const delayedAt = new Date(sc.scheduled_at).getTime() + sc.delay_minutes * 60000
@@ -774,13 +808,16 @@ if (CRON_ENABLED) {
     await recoverZombieCampaigns()
     await recoverStuckFetchingLeads()
     await runScheduledCampaigns()
+    await runCampaignPurge()
   }, 10_000)
 
   setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
   setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
+  setInterval(runCampaignPurge, PURGE_INTERVAL_MS)
 
   log.info('WORKER', 'CRON de agendamentos ativo', {
     intervalo: CRON_INTERVAL_MS / 1000 + 's',
+    purge:     CAMPAIGN_RETENTION_DAYS + ' dias de retenção',
     worker:    WORKER_NAME,
   })
 } else {

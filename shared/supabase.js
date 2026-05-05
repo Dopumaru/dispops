@@ -209,6 +209,27 @@ async function getCampaignHistory(limit = 50) {
   return data || [];
 }
 
+/**
+ * Remove campanhas finalizadas (completed/canceled/failed) com mais de
+ * `retentionDays` dias. Padrão: 30 dias. Nunca toca em campanhas ativas.
+ * Retorna o número de registros deletados.
+ */
+async function purgeOldCampaigns(retentionDays = 30) {
+  if (!enabled()) return 0;
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await db()
+    .from("dops_campaigns")
+    .delete()
+    .in("status", ["completed", "canceled", "failed"])
+    .lt("created_at", cutoff)
+    .select("id");
+  if (error) {
+    console.error("❌ purgeOldCampaigns:", error.message);
+    return 0;
+  }
+  return (data || []).length;
+}
+
 // ── Agendamentos ───────────────────────────────────────────────────────────────────
 
 async function createScheduled(fields) {
@@ -597,6 +618,7 @@ module.exports = {
   createCampaign, updateCampaignCounters, finalizeCampaign,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
+  purgeOldCampaigns,
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
