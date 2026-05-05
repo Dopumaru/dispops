@@ -73,7 +73,10 @@ html, body {
   grid-template-columns: var(--sidebar-w) 1fr;
   grid-template-rows: var(--topbar-h) 1fr;
   height: 100vh;
-  overflow: hidden;
+  /* overflow:clip em vez de overflow:hidden — impede scroll do layout
+     mas NÃO cria stacking context, então position:fixed dos modais
+     funciona corretamente em toda a tela */
+  overflow: clip;
 }
 
 /* ═══════════════════════════════════════
@@ -762,7 +765,6 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   background: rgba(0,0,0,0.75);
   backdrop-filter: blur(6px);
   display: flex;
-  /* flex-start garante que o modal nunca saia da tela por cima */
   align-items: flex-start;
   justify-content: center;
   z-index: 100;
@@ -777,12 +779,10 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   border-radius: var(--radius-xl);
   width: 100%;
   max-width: 540px;
-  /* remove overflow-y do próprio modal: o backdrop já faz o scroll */
   max-height: none;
   overflow-y: visible;
   box-shadow: var(--shadow-lg);
   animation: scaleIn 0.18s cubic-bezier(0.16,1,0.3,1);
-  /* fica no centro verticalmente quando há espaço sobrando */
   margin: auto;
 }
 
