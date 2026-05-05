@@ -384,22 +384,38 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
+/* ── SheetsLeadsPicker — usa planilhas cadastradas ─────────────────────────────────── */
+function SheetsLeadsPicker({ sheets, sheetsId, onSheetsId, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
+  const selected = sheets.find(s => s.id === sheetsId) || null
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
-        <label className="label">URL do Google Sheets *</label>
-        <input className="input" placeholder="https://docs.google.com/spreadsheets/d/..." value={sheetsUrl} onChange={e => onSheetsUrl(e.target.value)} />
-        <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>
-          A planilha deve ter colunas: <span className="mono">user_id</span>, <span className="mono">first_name</span> (e opcionalmente <span className="mono">tag</span>)
-        </div>
+        <label className="label">Planilha *</label>
+        {sheets.length === 0 ? (
+          <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            Nenhuma planilha cadastrada. Adicione em <strong>Planilhas</strong>.
+          </div>
+        ) : (
+          <select className="select" value={sheetsId} onChange={e => onSheetsId(e.target.value)}>
+            <option value="">Selecionar planilha...</option>
+            {sheets.map(s => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        )}
+        {selected && (
+          <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {selected.url}
+          </div>
+        )}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'flex-end' }}>
         <div>
           <label className="label">Filtrar por tag <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(opcional)</span></label>
           <input className="input" placeholder="ex: vip, grupo_a" value={sheetsTag} onChange={e => onSheetsTag(e.target.value)} />
         </div>
-        <button type="button" className="btn btn-ghost" disabled={!sheetsUrl || loading} onClick={onLoad} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+        <button type="button" className="btn btn-ghost" disabled={!sheetsId || loading} onClick={onLoad} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
           <Table2 size={13} /> {loading ? 'Carregando...' : 'Carregar leads'}
         </button>
       </div>
@@ -424,6 +440,7 @@ function SheetsLeadsPicker({ sheetsUrl, onSheetsUrl, sheetsTag, onSheetsTag, she
 export function Campaigns({ toast }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
+  const [sheets, setSheets]   = useState([])
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
@@ -432,7 +449,7 @@ export function Campaigns({ toast }) {
   const [leadsSource, setLeadsSource] = useState('csv')
   const [csvFile, setCsvFile]           = useState(null)
   const [csvLeadsCount, setCsvLeadsCount] = useState(null)
-  const [sheetsUrl, setSheetsUrl]       = useState('')
+  const [sheetsId, setSheetsId]         = useState('')
   const [sheetsTag, setSheetsTag]       = useState('')
   const [sheetsTotal, setSheetsTotal]   = useState(null)
   const [sheetsLoading, setSheetsLoading] = useState(false)
@@ -471,6 +488,7 @@ export function Campaigns({ toast }) {
 
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
+    api.listSheets().then(d => setSheets(d.sheets || [])).catch(() => {})
     loadActive()
     loadHistory()
     const t = setInterval(async () => {
@@ -499,11 +517,13 @@ export function Campaigns({ toast }) {
   }
 
   async function loadSheetsLeads() {
-    if (!sheetsUrl) return
+    if (!sheetsId) return
+    const sheet = sheets.find(s => s.id === sheetsId)
+    if (!sheet) return
     setSheetsLoading(true)
     setSheetsTotal(null)
     try {
-      const d = await api.getSheetsLeads(sheetsUrl, sheetsTag)
+      const d = await api.getSheetsLeads(sheet.url, sheetsTag)
       setSheetsTotal(d.total ?? 0)
       if (!d.total) toast('Nenhum lead encontrado', 'warn')
       else toast(`${d.total.toLocaleString('pt-BR')} leads carregados`, 'ok')
@@ -518,7 +538,7 @@ export function Campaigns({ toast }) {
     if (leadsSource === 'csv') {
       if (!csvFile) { toast('Selecione um arquivo CSV', 'err'); return }
     } else {
-      if (!sheetsUrl)          { toast('Informe a URL do Google Sheets', 'err'); return }
+      if (!sheetsId)           { toast('Selecione uma planilha', 'err'); return }
       if (sheetsTotal === null) { toast('Clique em "Carregar leads" antes de disparar', 'warn'); return }
       if (sheetsTotal === 0)   { toast('Nenhum lead encontrado na planilha', 'err'); return }
     }
@@ -526,13 +546,14 @@ export function Campaigns({ toast }) {
     setLoading(true)
     setLaunchEta(null)
     try {
+      const sheet = sheets.find(s => s.id === sheetsId)
       const fd = new FormData()
       if (leadsSource === 'csv') {
         fd.append('csv', csvFile)
         fd.append('leadsSource', 'csv')
       } else {
         fd.append('leadsSource', 'sheets')
-        fd.append('sheetsUrl', sheetsUrl)
+        fd.append('sheetsUrl', sheet?.url || '')
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
       }
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
@@ -544,7 +565,7 @@ export function Campaigns({ toast }) {
       toast(`Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads${etaFormatted ? ` · ETA ${etaFormatted}` : ''}`, 'ok')
       if (d.eta) setLaunchEta(d.eta)
       setCsvFile(null); setCsvLeadsCount(null)
-      setSheetsTotal(null); setSheetsUrl(''); setSheetsTag('')
+      setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
       setTab('active'); loadActive()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
@@ -728,7 +749,8 @@ export function Campaigns({ toast }) {
               ) : (
                 <div style={{ marginBottom: 16 }}>
                   <SheetsLeadsPicker
-                    sheetsUrl={sheetsUrl} onSheetsUrl={setSheetsUrl}
+                    sheets={sheets}
+                    sheetsId={sheetsId} onSheetsId={id => { setSheetsId(id); setSheetsTotal(null) }}
                     sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
                     sheetsTotal={sheetsTotal} onLoad={loadSheetsLeads} loading={sheetsLoading}
                   />
