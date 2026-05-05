@@ -120,11 +120,6 @@ const RPS_LIMITS = {
   video_note: { min: 1,  max: 8  },
 }
 
-/**
- * Valida e normaliza o ratePerSecond enviado pelo cliente.
- * Se não informado, usa o máximo permitido para o tipo.
- * Sempre clamp entre min e max do tipo.
- */
 function resolveRps(ratePerSecond, fileType) {
   const t      = String(fileType || 'text').toLowerCase()
   const limits = RPS_LIMITS[t] || RPS_LIMITS.text
@@ -216,7 +211,6 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps }
 }
 
-// ── Monta payload de prévia ────────────────────────────────────────────────────
 function buildPreviewPayload(record) {
   const buttons = (() => {
     try {
@@ -232,6 +226,16 @@ function buildPreviewPayload(record) {
     caption:   record.caption    || null,
     parseMode: record.parse_mode || null,
     buttons,
+  }
+}
+
+// ── Lê contadores reais do Redis para uma campanha ────────────────────────────
+async function readCampaignCounters(campaignId) {
+  const raw = await redis.hgetall(`dispops:campaign:${campaignId}:counters`)
+  return {
+    sent:     parseInt(raw?.sent     || 0),
+    failed:   parseInt(raw?.failed   || 0),
+    canceled: parseInt(raw?.canceled || 0),
   }
 }
 
@@ -353,7 +357,6 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
-    // ── Bot lock: impede o mesmo bot em múltiplas campanhas simultâneas ──────
     const lockOwner = await getBotLockOwner(bot.token)
     if (lockOwner) {
       log.warn('API', 'Campanha bloqueada — bot já em uso', {
@@ -381,8 +384,6 @@ app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) =
     if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
 
     const campaignId = crypto.randomBytes(10).toString('hex')
-
-    // Usa o ratePerSecond enviado pelo frontend, validado pelos limites do tipo
     const ratePerSec = resolveRps(req.body.ratePerSecond, fileType)
 
     const acquired = await acquireBotLock(bot.token, campaignId)
@@ -470,7 +471,6 @@ app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
   }
 })
 
-// ── Prévia de mensagem de campanha ────────────────────────────────────────────
 app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
   try {
     const c = await db.getCampaign(req.params.id)
@@ -482,15 +482,26 @@ app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
   }
 })
 
+// ── Cancelar campanha ─────────────────────────────────────────────────────────
+// CORRIGIDO: lê os contadores reais do Redis antes de finalizar,
+// em vez de gravar sent:0, failed:0, canceled:0 hardcoded.
 app.post('/api/campaigns/:id/cancel', requireAuth, async (req, res) => {
   try {
     const id = req.params.id
     await redis.set(`dispops:campaign:${id}:canceled`, '1', 'EX', 7200)
     await redis.del(`dispops:campaign:${id}:paused`)
-    await db.finalizeCampaign(id, { sent: 0, failed: 0, canceled: 0, status: 'canceled', durationSec: 0 })
+    const { sent, failed, canceled } = await readCampaignCounters(id)
     const c = await db.getCampaign(id)
+    const durationSec = c?.created_at
+      ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
+      : 0
+    await db.finalizeCampaign(id, { sent, failed, canceled, status: 'canceled', durationSec })
     if (c?.bot_token) await releaseBotLock(c.bot_token, id)
-    log.warn('API', 'Campanha cancelada manualmente', { id: id.slice(0, 8) + '…' })
+    log.warn('API', 'Campanha cancelada manualmente', {
+      id:      id.slice(0, 8) + '…',
+      enviados: sent,
+      falhas:   failed,
+    })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'POST /api/campaigns/:id/cancel', { erro: e.message })
@@ -591,7 +602,6 @@ app.get('/api/scheduled/estimate', requireAuth, async (req, res) => {
   }
 })
 
-// ── Prévia de mensagem de agendamento ─────────────────────────────────────────
 app.get('/api/scheduled/:id/preview', requireAuth, async (req, res) => {
   try {
     const sc = await db.getScheduledById(req.params.id)
@@ -621,7 +631,6 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
-    // ── Conflito de agendamento: mesmo bot já tem agendamento ativo ────────────
     const botConflict = await db.hasActiveScheduleForBot(bot.id)
     if (botConflict) {
       log.warn('API', 'Agendamento bloqueado — bot já tem agendamento ativo', {
@@ -635,7 +644,6 @@ app.post('/api/scheduled', requireAuth, upload.single('csv'), async (req, res) =
       })
     }
 
-    // Verifica se o bot está com campanha imediata em andamento
     const lockOwner = await getBotLockOwner(bot.token)
     if (lockOwner) {
       log.warn('API', 'Agendamento bloqueado — bot com campanha em andamento', {
@@ -773,7 +781,6 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     const sc = await db.getScheduledById(scheduleId)
     if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
 
-    // ── Bot lock ───────────────────────────────────────────────────────────────
     const effectiveToken = botToken || sc.bot_token
     const lockOwner = await getBotLockOwner(effectiveToken)
     if (lockOwner && lockOwner !== campaignId) {
