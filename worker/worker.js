@@ -177,9 +177,18 @@ async function waitWhilePaused(campaignId) {
     poll:     PAUSE_POLL_MS / 1000 + 's',
   })
 
+  // FIX: checa cancelamento ANTES do sleep, não depois.
+  // Sem isso, um cancelamento durante a pausa só era percebido após o próximo
+  // ciclo de PAUSE_POLL_MS (3s), fazendo o log parar em "aguardando retomada"
+  // sem nunca registrar o cancelamento.
   while (true) {
-    await new Promise(r => setTimeout(r, PAUSE_POLL_MS))
-    if (await isCampaignCanceled(campaignId)) return
+    if (await isCampaignCanceled(campaignId)) {
+      log.info('WORKER', 'Campanha cancelada durante pausa — abortando job', {
+        worker:   WORKER_NAME,
+        campaign: campaignId.slice(0, 8) + '…',
+      })
+      return
+    }
     if (!await isCampaignPaused(campaignId)) {
       log.info('WORKER', 'Campanha retomada — continuando envio', {
         worker:   WORKER_NAME,
@@ -187,6 +196,7 @@ async function waitWhilePaused(campaignId) {
       })
       return
     }
+    await new Promise(r => setTimeout(r, PAUSE_POLL_MS))
   }
 }
 
