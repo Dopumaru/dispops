@@ -268,11 +268,16 @@ app.post('/api/auth/logout', async (req, res) => {
 
 app.get('/api/auth/check', requireAuth, (req, res) => res.json({ ok: true }))
 
-// ── Bots ───────────────────────────────────────────────────────────────────────
+// ── Bots ──────────────────────────────────────────────────────────────────────
 app.get('/api/bots', requireAuth, async (req, res) => {
   try {
     const bots = await db.listBots()
-    return res.json({ ok: true, bots })
+    // Para cada bot, verifica se há lock ativo no Redis
+    const botsWithLock = await Promise.all(bots.map(async b => {
+      const lockOwner = await getBotLockOwner(b.token)
+      return { ...b, locked: !!lockOwner, lockOwner: lockOwner || null }
+    }))
+    return res.json({ ok: true, bots: botsWithLock })
   } catch (e) {
     log.error('API', 'GET /api/bots', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
@@ -305,6 +310,25 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'DELETE /api/bots/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Liberar lock preso de um bot (emergência) ─────────────────────────────────
+app.post('/api/bots/:id/release-lock', requireAuth, async (req, res) => {
+  try {
+    const bot = await db.getBot(req.params.id)
+    if (!bot) return res.status(404).json({ ok: false, error: 'Bot não encontrado' })
+    const lockKey = `dispops:bot-lock:${bot.token}`
+    const owner   = await redis.get(lockKey)
+    await redis.del(lockKey)
+    log.warn('API', '🔓 Lock de bot liberado manualmente', {
+      bot:      '@' + (bot.username || bot.name),
+      campaign: owner ? owner.slice(0, 8) + '…' : '(nenhum)',
+    })
+    return res.json({ ok: true, released: true, wasLockedBy: owner || null })
+  } catch (e) {
+    log.error('API', 'POST /api/bots/:id/release-lock', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
@@ -347,7 +371,7 @@ app.delete('/api/sheets/:id', requireAuth, async (req, res) => {
   }
 })
 
-// ── Disparo imediato ───────────────────────────────────────────────────────────
+// ── Disparo imediato ──────────────────────────────────────────────────────────
 app.post('/api/campaigns', requireAuth, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
@@ -556,7 +580,7 @@ app.post('/api/campaigns/:id/resume', requireAuth, async (req, res) => {
   }
 })
 
-// ── Agendamentos ───────────────────────────────────────────────────────────────
+// ── Agendamentos ──────────────────────────────────────────────────────────────
 app.get('/api/scheduled', requireAuth, async (req, res) => {
   try { return res.json({ ok: true, scheduled: await db.getScheduledList() }) }
   catch (e) {
@@ -749,7 +773,7 @@ app.post('/api/scheduled/:id/cancel-series', requireAuth, async (req, res) => {
   }
 })
 
-// ── Google Sheets leads ────────────────────────────────────────────────────────
+// ── Google Sheets leads ───────────────────────────────────────────────────────
 app.get('/api/sheets-leads', requireAuth, async (req, res) => {
   try {
     const { url, tag } = req.query
@@ -763,7 +787,7 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
   }
 })
 
-// ── Dashboard ──────────────────────────────────────────────────────────────────
+// ── Dashboard ─────────────────────────────────────────────────────────────────
 app.get('/api/dashboard', requireAuth, async (req, res) => {
   try { return res.json({ ok: true, ...(await db.getDashboardStats()) }) }
   catch (e) {
@@ -772,7 +796,7 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 })
 
-// ── Interno: worker → api ─────────────────────────────────────────────────────
+// ── Interno: worker → api ────────────────────────────────────────────────────
 app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
   try {
     const { scheduleId, campaignId, botToken,
@@ -861,10 +885,10 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
   }
 })
 
-// ── Health ─────────────────────────────────────────────────────────────────────
+// ── Health ────────────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => res.json({ ok: true, service: 'dispops-api' }))
 
-// ── Static ─────────────────────────────────────────────────────────────────────
+// ── Static ────────────────────────────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/dist/index.html')))
 

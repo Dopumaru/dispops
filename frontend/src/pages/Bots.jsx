@@ -1,13 +1,14 @@
 import { useState, useEffect } from 'react'
 import { api } from '../lib/api'
-import { Bot, Plus, Trash2, X } from 'lucide-react'
+import { Bot, Plus, Trash2, X, Unlock, AlertTriangle } from 'lucide-react'
 
 export function Bots({ toast }) {
-  const [bots, setBots]     = useState([])
-  const [modal, setModal]   = useState(false)
-  const [token, setToken]   = useState('')
-  const [name, setName]     = useState('')
+  const [bots, setBots]       = useState([])
+  const [modal, setModal]     = useState(false)
+  const [token, setToken]     = useState('')
+  const [name, setName]       = useState('')
   const [loading, setLoading] = useState(false)
+  const [releasing, setReleasing] = useState(null)
 
   useEffect(() => { load() }, [])
 
@@ -31,6 +32,17 @@ export function Bots({ toast }) {
     if (!confirm('Remover este bot?')) return
     try { await api.deleteBot(id); toast('Bot removido', 'ok'); load() }
     catch (e) { toast(e.message, 'err') }
+  }
+
+  async function releaseLock(bot) {
+    if (!confirm(`Liberar o lock preso do bot @${bot.username || bot.name}?\n\nFaça isso apenas se tiver certeza que não há nenhuma campanha ativa usando este bot.`)) return
+    setReleasing(bot.id)
+    try {
+      await api.post(`/api/bots/${bot.id}/release-lock`)
+      toast(`Lock de @${bot.username || bot.name} liberado`, 'ok')
+      load()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setReleasing(null) }
   }
 
   return (
@@ -60,6 +72,7 @@ export function Bots({ toast }) {
                   <th>Nome</th>
                   <th>Username</th>
                   <th>Token</th>
+                  <th>Status</th>
                   <th>Criado em</th>
                   <th></th>
                 </tr>
@@ -76,10 +89,39 @@ export function Bots({ toast }) {
                         {b.token.slice(0, 10)}…{b.token.slice(-6)}
                       </span>
                     </td>
+                    <td>
+                      {b.locked ? (
+                        <span style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 4,
+                          fontSize: 11, fontWeight: 600,
+                          color: 'var(--color-warning, #b45309)',
+                          background: 'oklch(from var(--color-warning, #b45309) l c h / 0.1)',
+                          padding: '2px 8px', borderRadius: 99,
+                        }}>
+                          <AlertTriangle size={10} /> Lock ativo
+                        </span>
+                      ) : (
+                        <span style={{
+                          fontSize: 11, color: 'var(--muted)',
+                        }}>Livre</span>
+                      )}
+                    </td>
                     <td style={{ color: 'var(--muted)', fontSize: 12 }}>
                       {new Date(b.created_at).toLocaleDateString('pt-BR')}
                     </td>
-                    <td>
+                    <td style={{ display: 'flex', gap: 6 }}>
+                      {b.locked && (
+                        <button
+                          className="btn btn-warning btn-sm"
+                          title="Liberar lock preso (emergência)"
+                          disabled={releasing === b.id}
+                          onClick={() => releaseLock(b)}
+                          style={{ gap: 4 }}
+                        >
+                          <Unlock size={12} />
+                          {releasing === b.id ? '…' : 'Lock'}
+                        </button>
+                      )}
                       <button className="btn btn-danger btn-sm" onClick={() => remove(b.id)}>
                         <Trash2 size={12} />
                       </button>
