@@ -302,15 +302,37 @@ async function updateScheduledStatus(id, status, extra = {}) {
   if (error) console.error("❌ updateScheduledStatus:", error.message);
 }
 
+/**
+ * Finaliza um agendamento vinculado a uma campanha e limpa os leads
+ * persistidos em dops_scheduled_leads para evitar acúmulo de dados.
+ * A limpeza é feita após atualizar o status para garantir que o worker
+ * não tente reler os leads de um agendamento já encerrado.
+ */
 async function finalizeScheduled(campaignId, campaignStatus) {
   if (!enabled()) return;
   const schedStatus = campaignStatus === "canceled" ? "canceled" : "done";
+
+  // 1. Busca o id do agendamento vinculado antes de alterar o status
+  const { data: sc } = await db()
+    .from("dops_scheduled")
+    .select("id")
+    .eq("campaign_id", campaignId)
+    .in("status", ["running", "fetching_leads"])
+    .maybeSingle();
+
+  // 2. Atualiza status do agendamento
   const { error } = await db()
     .from("dops_scheduled")
     .update({ status: schedStatus, updated_at: new Date().toISOString() })
     .eq("campaign_id", campaignId)
     .in("status", ["running", "fetching_leads"]);
   if (error) console.error("❌ finalizeScheduled:", error.message);
+
+  // 3. Remove leads persistidos para liberar espaço em dops_scheduled_leads
+  if (sc?.id) {
+    await deleteLeadsBatches(sc.id);
+    console.log(`🧹 Leads de dops_scheduled_leads removidos para schedule ${sc.id}`);
+  }
 }
 
 /**
