@@ -1,263 +1,359 @@
-import { useState, useEffect, useCallback } from 'react'
-import { api } from '../lib/api'
-import { FileText, Plus, Trash2, Copy, Image, Video, Music, File, Mic, Clapperboard, CircleDot } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check } from 'lucide-react'
+import { MsgEditor, MessagePreviewModal } from './Campaigns'
 
-const TYPE_LABELS = {
-  text:       { label: 'Texto',       icon: FileText },
-  photo:      { label: 'Foto',        icon: Image },
-  video:      { label: 'Vídeo',       icon: Video },
-  audio:      { label: 'Áudio',       icon: Music },
-  voice:      { label: 'Voz',         icon: Mic },
-  document:   { label: 'Documento',   icon: File },
-  animation:  { label: 'Animação',    icon: Clapperboard },
-  video_note: { label: 'Vídeo Nota',  icon: CircleDot },
+const STORAGE_KEY = 'dispops_templates'
+
+function loadTemplates() {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY)
+    return raw ? JSON.parse(raw) : []
+  } catch { return [] }
 }
 
-const EMPTY_FORM = {
-  name:      '',
-  file_type: 'text',
-  message:   '',
-  file_url:  '',
-  buttons:   '',
+function saveTemplates(list) {
+  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(list)) } catch {}
 }
 
-export function Templates({ toast }) {
-  const [templates, setTemplates] = useState([])
-  const [loading, setLoading]     = useState(true)
-  const [showForm, setShowForm]   = useState(false)
-  const [form, setForm]           = useState(EMPTY_FORM)
-  const [saving, setSaving]       = useState(false)
-  const [deletingId, setDeletingId] = useState(null)
+function uid() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
+}
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const { templates } = await api.listTemplates()
-      setTemplates(templates)
-    } catch (e) {
-      toast?.('error', e.message)
-    } finally {
-      setLoading(false)
-    }
-  }, [toast])
+const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [] }
 
-  useEffect(() => { load() }, [load])
+function TemplateFormModal({ initial, onSave, onClose, toast }) {
+  const [form, setForm] = useState(initial || EMPTY_FORM)
+  const [buttons, setButtons] = useState(initial?.buttons || [])
 
-  function set(field, value) {
-    setForm(f => ({ ...f, [field]: value }))
-  }
+  function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
+  const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
+  const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
-  async function handleSave(e) {
-    e.preventDefault()
-    if (!form.name.trim()) return toast?.('error', 'Nome é obrigatório')
-    setSaving(true)
-    try {
-      let parsedButtons = []
-      if (form.buttons.trim()) {
-        try { parsedButtons = JSON.parse(form.buttons) }
-        catch { return toast?.('error', 'Botões: JSON inválido') }
-      }
-      await api.saveTemplate({
-        name:      form.name.trim(),
-        file_type: form.file_type,
-        message:   form.message,
-        file_url:  form.file_url || null,
-        buttons:   parsedButtons,
-      })
-      toast?.('success', 'Template salvo!')
-      setForm(EMPTY_FORM)
-      setShowForm(false)
-      load()
-    } catch (e) {
-      toast?.('error', e.message)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function handleDelete(id) {
-    if (!confirm('Remover este template?')) return
-    setDeletingId(id)
-    try {
-      await api.deleteTemplate(id)
-      toast?.('success', 'Template removido')
-      setTemplates(t => t.filter(x => x.id !== id))
-    } catch (e) {
-      toast?.('error', e.message)
-    } finally {
-      setDeletingId(null)
-    }
-  }
-
-  function copyToClipboard(text) {
-    navigator.clipboard.writeText(text).then(
-      () => toast?.('success', 'Mensagem copiada!'),
-      () => toast?.('error', 'Não foi possível copiar'),
-    )
+  function save() {
+    if (!form.name.trim())    { toast('Informe um nome para o template', 'err'); return }
+    if (!form.message.trim()) { toast('A mensagem não pode estar vazia', 'err'); return }
+    onSave({ ...form, buttons })
   }
 
   return (
-    <div className="page-container">
-
-      {/* Header */}
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Templates</h1>
-          <p className="page-subtitle">Salve mensagens reutilizáveis para disparos e agendamentos</p>
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 560, width: '100%' }}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BookTemplate size={15} color="var(--accent)" />
+            <span className="modal-title">{initial?.id ? 'Editar template' : 'Novo template'}</span>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
-        <button
-          className="btn btn-primary"
-          onClick={() => { setShowForm(v => !v); setForm(EMPTY_FORM) }}
-        >
-          <Plus size={14} />
-          {showForm ? 'Cancelar' : 'Novo template'}
+
+        <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto', maxHeight: 'calc(90vh - 130px)' }}>
+
+          <div>
+            <label className="label">Nome do template *</label>
+            <input className="input" placeholder="Ex: Promoção semanal" value={form.name} onChange={e => setF('name', e.target.value)} />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div>
+              <label className="label">Tipo de mensagem</label>
+              <select className="select" value={form.fileType} onChange={e => { setF('fileType', e.target.value); setF('fileUrl', '') }}>
+                <option value="text">Texto</option>
+                <option value="photo">Foto</option>
+                <option value="video">Vídeo</option>
+                <option value="audio">Áudio</option>
+                <option value="document">Documento</option>
+                <option value="video_note">Vídeo circular</option>
+                <option value="voice">Voz</option>
+              </select>
+            </div>
+            {form.fileType !== 'text' && (
+              <div>
+                <label className="label">File ID (Telegram)</label>
+                <input className="input" placeholder="AgACAgIAAxk..." value={form.fileUrl} onChange={e => setF('fileUrl', e.target.value)} />
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <label className="label" style={{ margin: 0 }}>{form.fileType === 'text' ? 'Mensagem *' : 'Legenda'}</label>
+              <span style={{ fontSize: 11, color: 'var(--muted2)', fontFamily: 'var(--mono)' }}>
+                {(form.message || '').replace(/<[^>]+>/g, '').length} chars
+              </span>
+            </div>
+            <MsgEditor
+              value={form.message}
+              onChange={v => setF('message', v)}
+              placeholder="Digite o texto... Use {first_name} para variáveis"
+            />
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span className="label" style={{ margin: 0 }}>Botões inline</span>
+              {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Adicionar</button>}
+            </div>
+            {buttons.length === 0
+              ? <div style={{ fontSize: 12, color: 'var(--muted2)', padding: '6px 0' }}>Nenhum botão adicionado</div>
+              : buttons.map((b, i) => (
+                <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 1fr 32px', gap: 6, marginBottom: 6 }}>
+                  <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
+                  <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
+                    <option value="url">URL</option>
+                    <option value="start">START</option>
+                  </select>
+                  <input className="input" placeholder={b.type === 'url' ? 'https://...' : 'param'} value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 8px' }}><X size={12} /></button>
+                </div>
+              ))
+            }
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" onClick={save}>
+            <Check size={13} /> {initial?.id ? 'Salvar alterações' : 'Criar template'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function renderTelegramHtml(t) {
+  if (!t) return ''
+  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs, '<strong>$1</strong>')
+    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs, '<em>$1</em>')
+    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs, '<u>$1</u>')
+    .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs, '<s>$1</s>')
+    .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
+    .replace(/\n/g, '<br/>')
+}
+
+function TemplateCard({ tpl, onEdit, onDelete, onPreview }) {
+  const validBtns = (tpl.buttons || []).filter(b => b.text)
+  return (
+    <div className="card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)', marginBottom: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {tpl.name}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
+            {validBtns.length > 0 && <span className="badge badge-blue" style={{ fontSize: 10 }}>{validBtns.length} botão{validBtns.length > 1 ? 'ões' : ''}</span>}
+            <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{(tpl.message || '').replace(/<[^>]+>/g, '').slice(0, 60)}{tpl.message?.length > 60 ? '…' : ''}</span>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+          <button className="btn btn-ghost btn-sm" title="Prévia" onClick={() => onPreview(tpl)}><Eye size={13} /></button>
+          <button className="btn btn-ghost btn-sm" title="Editar" onClick={() => onEdit(tpl)}><Pencil size={13} /></button>
+          <button className="btn btn-danger btn-sm" title="Excluir" onClick={() => onDelete(tpl.id)}><Trash2 size={13} /></button>
+        </div>
+      </div>
+
+      {tpl.message && (
+        <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '10px 12px', fontSize: 12, color: 'var(--text)', lineHeight: 1.6, maxHeight: 80, overflow: 'hidden', position: 'relative' }}>
+          <div dangerouslySetInnerHTML={{ __html: renderTelegramHtml(tpl.message) }} />
+          <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 24, background: 'linear-gradient(transparent, var(--bg3))' }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Templates({ toast }) {
+  const [templates, setTemplates] = useState(loadTemplates)
+  const [modal, setModal]         = useState(null) // null | 'new' | tpl object
+  const [previewItem, setPreviewItem] = useState(null)
+  const [search, setSearch]       = useState('')
+
+  function persist(list) {
+    setTemplates(list)
+    saveTemplates(list)
+  }
+
+  function handleSave(data) {
+    if (data.id) {
+      // edição
+      persist(templates.map(t => t.id === data.id ? { ...data } : t))
+      toast('Template atualizado', 'ok')
+    } else {
+      // criação
+      persist([...templates, { ...data, id: uid(), createdAt: new Date().toISOString() }])
+      toast('Template criado', 'ok')
+    }
+    setModal(null)
+  }
+
+  function handleDelete(id) {
+    if (!confirm('Excluir este template?')) return
+    persist(templates.filter(t => t.id !== id))
+    toast('Template excluído', 'ok')
+  }
+
+  const filtered = templates.filter(t =>
+    t.name.toLowerCase().includes(search.toLowerCase()) ||
+    (t.message || '').toLowerCase().includes(search.toLowerCase())
+  )
+
+  return (
+    <div className="page">
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div className="page-title">Templates</div>
+          <div className="page-sub">Mensagens reutilizáveis para disparos e agendamentos</div>
+        </div>
+        <button className="btn btn-primary" onClick={() => setModal('new')}>
+          <Plus size={14} /> Novo template
         </button>
       </div>
 
-      {/* Formulário */}
-      {showForm && (
-        <form className="card" onSubmit={handleSave} style={{ marginBottom: 'var(--space-6)' }}>
-          <h2 className="card-title" style={{ marginBottom: 'var(--space-5)' }}>Novo template</h2>
-
-          <div className="form-grid">
-            <div className="form-group">
-              <label className="form-label">Nome *</label>
-              <input
-                className="form-input"
-                placeholder="Ex: Boas-vindas, Promoção junho…"
-                value={form.name}
-                onChange={e => set('name', e.target.value)}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Tipo de mídia</label>
-              <select className="form-select" value={form.file_type} onChange={e => set('file_type', e.target.value)}>
-                {Object.entries(TYPE_LABELS).map(([v, { label }]) => (
-                  <option key={v} value={v}>{label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Mensagem</label>
-            <textarea
-              className="form-textarea"
-              rows={5}
-              placeholder="Texto da mensagem. Use {first_name} para personalizar."
-              value={form.message}
-              onChange={e => set('message', e.target.value)}
-            />
-          </div>
-
-          {form.file_type !== 'text' && (
-            <div className="form-group">
-              <label className="form-label">URL do arquivo</label>
-              <input
-                className="form-input"
-                placeholder="https://…"
-                value={form.file_url}
-                onChange={e => set('file_url', e.target.value)}
-              />
-            </div>
-          )}
-
-          <div className="form-group">
-            <label className="form-label">Botões (JSON, opcional)</label>
-            <textarea
-              className="form-textarea"
-              rows={3}
-              placeholder={'[{"text":"Acesse","type":"url","value":"https://…"}]'}
-              value={form.buttons}
-              onChange={e => set('buttons', e.target.value)}
-            />
-          </div>
-
-          <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'flex-end', marginTop: 'var(--space-4)' }}>
-            <button type="button" className="btn btn-ghost" onClick={() => setShowForm(false)}>Cancelar</button>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Salvando…' : 'Salvar template'}
-            </button>
-          </div>
-        </form>
+      {templates.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <input
+            className="input"
+            placeholder="Buscar por nome ou conteúdo..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            style={{ maxWidth: 360 }}
+          />
+        </div>
       )}
 
-      {/* Lista */}
-      {loading ? (
-        <div className="empty-state">
-          <div className="spinner" />
-          <span>Carregando templates…</span>
-        </div>
-      ) : templates.length === 0 ? (
-        <div className="empty-state">
-          <FileText size={32} className="empty-state-icon" />
-          <p className="empty-state-text">Nenhum template salvo ainda.</p>
-          <p className="empty-state-sub">Crie seu primeiro template para reutilizar mensagens rapidamente.</p>
+      {filtered.length === 0 ? (
+        <div className="card">
+          <div className="empty">
+            <BookTemplate size={32} />
+            <div className="empty-title">
+              {search ? 'Nenhum template encontrado' : 'Nenhum template criado'}
+            </div>
+            {!search && (
+              <div style={{ marginTop: 8 }}>
+                <button className="btn btn-primary" onClick={() => setModal('new')}>
+                  <Plus size={13} /> Criar primeiro template
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="templates-grid">
-          {templates.map(t => {
-            const meta = TYPE_LABELS[t.file_type] || TYPE_LABELS.text
-            const Icon = meta.icon
-            const btns = (() => { try { return Array.isArray(t.buttons) ? t.buttons : JSON.parse(t.buttons || '[]') } catch { return [] } })()
-            return (
-              <div key={t.id} className="template-card">
-                <div className="template-card-header">
-                  <div className="template-card-title">
-                    <span className="template-type-badge">
-                      <Icon size={11} />
-                      {meta.label}
-                    </span>
-                    <span className="template-name">{t.name}</span>
-                  </div>
-                  <div className="template-card-actions">
-                    {t.message && (
-                      <button
-                        className="btn btn-ghost btn-icon"
-                        title="Copiar mensagem"
-                        onClick={() => copyToClipboard(t.message)}
-                      >
-                        <Copy size={13} />
-                      </button>
-                    )}
-                    <button
-                      className="btn btn-ghost btn-icon btn-danger"
-                      title="Remover template"
-                      onClick={() => handleDelete(t.id)}
-                      disabled={deletingId === t.id}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-
-                {t.message && (
-                  <p className="template-message">{t.message}</p>
-                )}
-
-                {t.file_url && (
-                  <p className="template-url">
-                    <a href={t.file_url} target="_blank" rel="noopener noreferrer">{t.file_url}</a>
-                  </p>
-                )}
-
-                {btns.length > 0 && (
-                  <div className="template-buttons-preview">
-                    {btns.map((b, i) => (
-                      <span key={i} className="template-btn-chip">{b.text}</span>
-                    ))}
-                  </div>
-                )}
-
-                <div className="template-card-footer">
-                  {new Date(t.created_at).toLocaleDateString('pt-BR')}
-                </div>
-              </div>
-            )
-          })}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+          {filtered.map(tpl => (
+            <TemplateCard
+              key={tpl.id}
+              tpl={tpl}
+              onEdit={t => setModal(t)}
+              onDelete={handleDelete}
+              onPreview={setPreviewItem}
+            />
+          ))}
         </div>
       )}
+
+      {(modal === 'new' || (modal && modal.id)) && (
+        <TemplateFormModal
+          initial={modal === 'new' ? null : modal}
+          onSave={handleSave}
+          onClose={() => setModal(null)}
+          toast={toast}
+        />
+      )}
+
+      {previewItem && (
+        <MessagePreviewModal
+          item={{
+            message: previewItem.message,
+            type: previewItem.fileType,
+            file_url: previewItem.fileUrl,
+            buttons: previewItem.buttons,
+            label: previewItem.name,
+          }}
+          onClose={() => setPreviewItem(null)}
+        />
+      )}
+    </div>
+  )
+}
+
+/* ── TemplatePickerModal — usado em Campaigns.jsx ─────────────────────────── */
+export function TemplatePickerModal({ onApply, onClose }) {
+  const [templates] = useState(loadTemplates)
+  const [search, setSearch] = useState('')
+  const [hovered, setHovered] = useState(null)
+
+  const filtered = templates.filter(t =>
+    t.name.toLowerCase().includes(search.toLowerCase()) ||
+    (t.message || '').toLowerCase().includes(search.toLowerCase())
+  )
+
+  return (
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1100 }}>
+      <div className="modal" style={{ maxWidth: 500, width: '100%' }}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BookTemplate size={15} color="var(--accent)" />
+            <span className="modal-title">Usar template</span>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+
+        <div style={{ padding: '16px 24px 8px' }}>
+          <input
+            className="input"
+            placeholder="Buscar template..."
+            value={search}
+            autoFocus
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
+
+        <div style={{ maxHeight: 360, overflowY: 'auto', padding: '8px 24px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {templates.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '32px 0', color: 'var(--muted)', fontSize: 13 }}>
+              <BookTemplate size={28} style={{ margin: '0 auto 8px', opacity: 0.4 }} />
+              <div>Nenhum template criado ainda.</div>
+              <div style={{ fontSize: 12, marginTop: 4, color: 'var(--muted2)' }}>Vá em <strong>Templates</strong> para criar.</div>
+            </div>
+          ) : filtered.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)', fontSize: 13 }}>Nenhum resultado</div>
+          ) : (
+            filtered.map(tpl => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => onApply(tpl)}
+                onMouseEnter={() => setHovered(tpl.id)}
+                onMouseLeave={() => setHovered(null)}
+                style={{
+                  display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,
+                  padding: '10px 14px', borderRadius: 10, border: '1px solid',
+                  borderColor: hovered === tpl.id ? 'var(--accent)' : 'var(--border)',
+                  background: hovered === tpl.id ? 'rgba(99,102,241,0.06)' : 'var(--bg2)',
+                  cursor: 'pointer', textAlign: 'left', transition: 'all 0.15s', width: '100%',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                  <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)', flex: 1 }}>{tpl.name}</span>
+                  <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
+                </div>
+                {tpl.message && (
+                  <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                    {tpl.message.replace(/<[^>]+>/g, '').slice(0, 80)}{tpl.message.length > 80 ? '…' : ''}
+                  </div>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+        </div>
+      </div>
     </div>
   )
 }

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
+import { TemplatePickerModal } from './Templates'
 
 /* ── StatusBadge ─────────────────────────────────────────────────────────────── */
 function StatusBadge({ status }) {
@@ -441,6 +442,7 @@ export function Campaigns({ toast }) {
   const [toggling, setToggling]   = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
   const [launchEta, setLaunchEta] = useState(null)
+  const [templatePicker, setTemplatePicker] = useState(false)
   const csvRef = useRef()
 
   const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount : sheetsTotal
@@ -576,6 +578,17 @@ export function Campaigns({ toast }) {
     finally { setToggling(null) }
   }
 
+  function applyTemplate(tpl) {
+    setF('message', tpl.message || '')
+    if (tpl.fileType) {
+      handleFileTypeChange(tpl.fileType)
+      if (tpl.fileUrl) setF('fileUrl', tpl.fileUrl)
+    }
+    if (tpl.buttons && tpl.buttons.length > 0) setButtons(tpl.buttons)
+    setTemplatePicker(false)
+    toast(`Template "${tpl.name}" aplicado`, 'ok')
+  }
+
   const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
   const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
@@ -604,7 +617,6 @@ export function Campaigns({ toast }) {
       </div>
 
       {tab === 'new' && (
-        /* Grid 2 colunas no desktop, 1 no mobile via classe CSS */
         <div className="campaigns-new-grid">
 
           {/* Coluna esquerda */}
@@ -635,9 +647,21 @@ export function Campaigns({ toast }) {
             </div>
 
             <div className="card">
+              {/* Header do card: título + botão Templates */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>{form.fileType === 'text' ? 'Mensagem' : 'Legenda'}</span>
-                <span style={{ fontSize: 11, color: 'var(--muted2)', fontFamily: 'var(--mono)' }}>{(form.message || '').replace(/<[^>]+>/g, '').length} chars</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 11, color: 'var(--muted2)', fontFamily: 'var(--mono)' }}>{(form.message || '').replace(/<[^>]+>/g, '').length} chars</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Usar template de mensagem"
+                    onClick={() => setTemplatePicker(true)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                  >
+                    <BookTemplate size={13} /> Templates
+                  </button>
+                </div>
               </div>
               <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" />
 
@@ -754,7 +778,7 @@ export function Campaigns({ toast }) {
         </div>
       )}
 
-      {/* Aba Ativos — cards no mobile em vez de tabela */}
+      {/* Aba Ativos */}
       {tab === 'active' && (
         <div className="card">
           {active.length === 0
@@ -810,7 +834,7 @@ export function Campaigns({ toast }) {
         </div>
       )}
 
-      {/* Aba Histórico — tabela com scroll horizontal (já estava ok) */}
+      {/* Aba Histórico */}
       {tab === 'history' && (
         <div className="card">
           {history.length === 0
@@ -841,6 +865,7 @@ export function Campaigns({ toast }) {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
+      {templatePicker && <TemplatePickerModal onApply={applyTemplate} onClose={() => setTemplatePicker(false)} />}
     </div>
   )
 }
