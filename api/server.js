@@ -898,9 +898,12 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
 })
 
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
+// GET /api/templates?botId=<uuid>  → retorna templates do bot + globais (bot_id IS NULL)
+// GET /api/templates               → retorna todos os templates
 app.get('/api/templates', requireAuth, async (req, res) => {
   try {
-    const templates = await db.listTemplates()
+    const botId     = req.query.botId || null
+    const templates = await db.listTemplates(botId)
     return res.json({ ok: true, templates })
   } catch (e) {
     log.error('API', 'GET /api/templates', { erro: e.message })
@@ -908,9 +911,10 @@ app.get('/api/templates', requireAuth, async (req, res) => {
   }
 })
 
+// POST /api/templates  → bot_id no body é opcional; null = template global
 app.post('/api/templates', requireAuth, async (req, res) => {
   try {
-    const { name, file_type, message, file_url, buttons } = req.body
+    const { name, file_type, message, file_url, buttons, bot_id } = req.body
     if (!name || !name.trim())
       return res.status(400).json({ ok: false, error: 'name é obrigatório' })
     const parsedButtons = parseButtons(buttons)
@@ -920,8 +924,13 @@ app.post('/api/templates', requireAuth, async (req, res) => {
       message:   message  || '',
       file_url:  file_url || null,
       buttons:   parsedButtons,
+      bot_id:    bot_id   || null,
     })
-    log.ok('API', 'Template salvo', { nome: template.name, tipo: template.file_type })
+    log.ok('API', 'Template salvo', {
+      nome: template.name,
+      tipo: template.file_type,
+      bot:  bot_id ? bot_id.slice(0, 8) + '…' : 'global',
+    })
     return res.status(201).json({ ok: true, template })
   } catch (e) {
     log.error('API', 'POST /api/templates', { erro: e.message })
@@ -1025,6 +1034,18 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     })
   } catch (e) {
     log.error('API', '/internal/schedule-dispatch', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Admin: esvaziar fila ──────────────────────────────────────────────────────────────────
+app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
+  try {
+    await queue.drain()
+    log.warn('API', 'Fila esvaziada manualmente')
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'POST /api/admin/queue/drain', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
