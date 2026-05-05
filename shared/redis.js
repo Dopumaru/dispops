@@ -23,4 +23,47 @@ const redis = makeRedis();
 redis.on("error",   (e) => console.error("Redis error:", e.message));
 redis.on("connect", ()  => console.log("✅ Redis conectado"));
 
-module.exports = { redis, makeRedis };
+// ── Bot Lock ──────────────────────────────────────────────────────────────────
+// Garante que apenas uma campanha por bot rode simultaneamente.
+// A chave é: dispops:bot-lock:<botToken>
+// O valor é o campaignId dono do lock.
+// TTL de 12h como segurança contra locks órfãos (worker crash, etc).
+
+const BOT_LOCK_TTL = 12 * 60 * 60; // 12 horas em segundos
+
+/**
+ * Tenta adquirir o lock de um bot para uma campanha.
+ * Usa SET NX (only if not exists) para garantir atomicidade.
+ * Retorna true se o lock foi adquirido, false se já estava bloqueado.
+ */
+async function acquireBotLock(botToken, campaignId) {
+  const key    = `dispops:bot-lock:${botToken}`;
+  const result = await redis.set(key, campaignId, "EX", BOT_LOCK_TTL, "NX");
+  return result === "OK";
+}
+
+/**
+ * Retorna o campaignId que detém o lock do bot, ou null se livre.
+ */
+async function getBotLockOwner(botToken) {
+  const key = `dispops:bot-lock:${botToken}`;
+  return await redis.get(key);
+}
+
+/**
+ * Libera o lock do bot somente se o campaignId fornecido for o dono atual.
+ * Usa um script Lua para garantir atomicidade (check-and-delete).
+ */
+async function releaseBotLock(botToken, campaignId) {
+  const key = `dispops:bot-lock:${botToken}`;
+  const script = `
+    if redis.call("GET", KEYS[1]) == ARGV[1] then
+      return redis.call("DEL", KEYS[1])
+    else
+      return 0
+    end
+  `;
+  await redis.eval(script, 1, key, campaignId);
+}
+
+module.exports = { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock };
