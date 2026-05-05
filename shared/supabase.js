@@ -151,11 +151,6 @@ async function finalizeCampaign(id, { sent, failed, canceled, status, durationSe
   if (error) console.error("❌ finalizeCampaign:", error.message);
 }
 
-/**
- * Pausa uma campanha em andamento: muda status para 'paused'.
- * Os jobs na fila BullMQ são preservados — o worker os reagenda
- * ao detectar a flag Redis enquanto a campanha está pausada.
- */
 async function pauseCampaign(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_campaigns").update({
@@ -165,9 +160,6 @@ async function pauseCampaign(id) {
   if (error) console.error("❌ pauseCampaign:", error.message);
 }
 
-/**
- * Retoma uma campanha pausada: volta status para 'running'.
- */
 async function resumeCampaign(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_campaigns").update({
@@ -183,11 +175,6 @@ async function getCampaign(id) {
   return data;
 }
 
-/**
- * Retorna campanhas em andamento ou pausadas.
- * Status 'paused' é incluído para que o frontend mostre corretamente
- * campanhas que foram suspensas pelo usuário.
- */
 async function getActiveCampaigns() {
   if (!enabled()) return [];
   const { data } = await db()
@@ -209,11 +196,6 @@ async function getCampaignHistory(limit = 50) {
   return data || [];
 }
 
-/**
- * Remove campanhas finalizadas (completed/canceled/failed) com mais de
- * `retentionDays` dias. Padrão: 30 dias. Nunca toca em campanhas ativas.
- * Retorna o número de registros deletados.
- */
 async function purgeOldCampaigns(retentionDays = 30) {
   if (!enabled()) return 0;
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
@@ -297,11 +279,6 @@ async function getScheduledByCampaignId(campaignId) {
   return data;
 }
 
-/**
- * Verifica se um bot já possui algum agendamento ativo (pending/fetching_leads/running).
- * Usado pelo server.js para evitar agendamentos duplicados no mesmo bot.
- * Retorna o agendamento conflitante ou null se nenhum.
- */
 async function hasActiveScheduleForBot(botId) {
   if (!enabled()) return null;
   const { data } = await db()
@@ -323,17 +300,10 @@ async function updateScheduledStatus(id, status, extra = {}) {
   if (error) console.error("❌ updateScheduledStatus:", error.message);
 }
 
-/**
- * Finaliza um agendamento vinculado a uma campanha e limpa os leads
- * persistidos em dops_scheduled_leads para evitar acúmulo de dados.
- * A limpeza é feita após atualizar o status para garantir que o worker
- * não tente reler os leads de um agendamento já encerrado.
- */
 async function finalizeScheduled(campaignId, campaignStatus) {
   if (!enabled()) return;
   const schedStatus = campaignStatus === "canceled" ? "canceled" : "done";
 
-  // 1. Busca o id do agendamento vinculado antes de alterar o status
   const { data: sc } = await db()
     .from("dops_scheduled")
     .select("id")
@@ -341,7 +311,6 @@ async function finalizeScheduled(campaignId, campaignStatus) {
     .in("status", ["running", "fetching_leads"])
     .maybeSingle();
 
-  // 2. Atualiza status do agendamento
   const { error } = await db()
     .from("dops_scheduled")
     .update({ status: schedStatus, updated_at: new Date().toISOString() })
@@ -349,30 +318,23 @@ async function finalizeScheduled(campaignId, campaignStatus) {
     .in("status", ["running", "fetching_leads"]);
   if (error) console.error("❌ finalizeScheduled:", error.message);
 
-  // 3. Remove leads persistidos para liberar espaço em dops_scheduled_leads
   if (sc?.id) {
     await deleteLeadsBatches(sc.id);
     console.log(`🧹 Leads de dops_scheduled_leads removidos para schedule ${sc.id}`);
   }
 }
 
-/**
- * Atualiza campos opcionais de um agendamento (delay, override de mensagem).
- * Aceita tanto camelCase (delayMinutes) quanto snake_case (delay_minutes)
- * para compatibilidade com diferentes camadas que chamam esta função.
- */
 async function updateScheduledOccurrence(id, body = {}) {
   if (!enabled()) return;
   const updates = { updated_at: new Date().toISOString() };
 
-  // Suporta camelCase (delayMinutes) e snake_case (delay_minutes)
   const delayVal = body.delayMinutes !== undefined ? body.delayMinutes : body.delay_minutes;
   if (delayVal !== undefined) updates.delay_minutes = parseInt(delayVal) || 0;
 
   const overrideVal = body.messageOverride !== undefined ? body.messageOverride : body.message_override;
   if (overrideVal !== undefined) updates.message_override = overrideVal || null;
 
-  if (Object.keys(updates).length === 1) return; // só updated_at, nada a salvar
+  if (Object.keys(updates).length === 1) return;
 
   const { error } = await db().from("dops_scheduled").update(updates).eq("id", id);
   if (error) console.error("❌ updateScheduledOccurrence:", error.message);
@@ -402,11 +364,6 @@ async function countActiveSchedules() {
   return count || 0;
 }
 
-/**
- * Busca agendamentos travados em 'fetching_leads' há mais de `thresholdMs` ms.
- * Isso indica que o worker morreu antes de concluir o dispatch e o
- * registro precisa ser resetado para 'pending' para ser reprocessado.
- */
 async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
   if (!enabled()) return [];
   const cutoff = new Date(Date.now() - thresholdMs).toISOString();
@@ -551,35 +508,29 @@ async function getDashboardStats() {
     nextSchedRes,
     allTimeRes,
   ] = await Promise.all([
-    // Campanhas de hoje
     db().from("dops_campaigns")
       .select("id, sent, failed, status, created_at, type, duration_sec, leads_count")
       .gte("created_at", today.toISOString()),
 
-    // Agendamentos ativos
     db().from("dops_scheduled")
       .select("id, status")
       .in("status", ["pending", "running", "fetching_leads"]),
 
-    // Total de bots
     db().from("dops_bots")
       .select("id", { count: "exact", head: true }),
 
-    // Histórico recente (5 últimas campanhas concluídas)
     db().from("dops_campaigns")
       .select("id, sent, failed, status, created_at, type, duration_sec, leads_count")
       .in("status", ["completed", "canceled", "failed"])
       .order("created_at", { ascending: false })
       .limit(5),
 
-    // Próximo agendamento pendente
     db().from("dops_scheduled")
       .select("id, label, scheduled_at, leads_count, bot_username, is_recurring, recurrence_type")
       .eq("status", "pending")
       .order("scheduled_at", { ascending: true })
       .limit(1),
 
-    // Total enviado histórico (todas campanhas concluídas)
     db().from("dops_campaigns")
       .select("sent")
       .eq("status", "completed"),
@@ -594,16 +545,13 @@ async function getDashboardStats() {
   const totalSentAllTime = (allTimeRes.data || []).reduce((a, c) => a + (c.sent || 0), 0);
 
   return {
-    // Hoje
     todayCampaigns:    todayCampaigns.length,
     todaySent:         totalSent,
     todayFailed:       totalFailed,
     successRate,
-    // Geral
     activeSchedules:   (scheduledRes.data || []).length,
     totalBots:         botsRes.count || 0,
     totalSentAllTime,
-    // Listas
     recentCampaigns:   recentRes.data  || [],
     nextScheduled:     (nextSchedRes.data || [])[0] || null,
   };
@@ -612,23 +560,30 @@ async function getDashboardStats() {
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
 
 /**
- * Lista todos os templates salvos, ordenados do mais recente para o mais antigo.
+ * Lista templates. Se botId for informado, retorna templates desse bot
+ * mais os globais (bot_id IS NULL). Sem botId, retorna todos.
  */
-async function listTemplates() {
+async function listTemplates(botId) {
   if (!enabled()) return [];
-  const { data, error } = await db()
+  let query = db()
     .from("dops_templates")
-    .select("id, name, file_type, message, file_url, buttons, created_at")
+    .select("id, name, file_type, message, file_url, buttons, bot_id, created_at")
     .order("created_at", { ascending: false });
+
+  if (botId) {
+    query = query.or(`bot_id.eq.${botId},bot_id.is.null`);
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
   return data || [];
 }
 
 /**
  * Cria um novo template de mensagem.
- * @param {object} fields - { name, file_type, message, file_url, buttons }
+ * @param {object} fields - { name, file_type, message, file_url, buttons, bot_id }
  */
-async function saveTemplate({ name, file_type, message, file_url, buttons }) {
+async function saveTemplate({ name, file_type, message, file_url, buttons, bot_id }) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_templates")
@@ -638,6 +593,7 @@ async function saveTemplate({ name, file_type, message, file_url, buttons }) {
       message:   message || "",
       file_url:  file_url || null,
       buttons:   buttons || [],
+      bot_id:    bot_id  || null,
     })
     .select()
     .single();
