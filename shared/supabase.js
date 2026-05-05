@@ -68,6 +68,46 @@ async function deleteBot(id) {
   if (error) throw error;
 }
 
+// ── Planilhas ────────────────────────────────────────────────────────────────
+
+async function listSheets() {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_sheets")
+    .select("id, name, url, tag_filter, created_at")
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+async function getSheet(id) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_sheets")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+async function createSheet({ name, url, tag_filter }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_sheets")
+    .insert({ name, url, tag_filter: tag_filter || null })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function deleteSheet(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_sheets").delete().eq("id", id);
+  if (error) throw error;
+}
+
 // ── Campanhas ────────────────────────────────────────────────────────────────
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
@@ -512,6 +552,8 @@ async function getDashboardStats() {
 module.exports = {
   // bots
   listBots, getBot, getBotByToken, createBot, deleteBot,
+  // planilhas
+  listSheets, getSheet, createSheet, deleteSheet,
   // campanhas
   createCampaign, updateCampaignCounters, finalizeCampaign,
   pauseCampaign, resumeCampaign,
