@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check } from 'lucide-react'
 import { MsgEditor, MessagePreviewModal } from './Campaigns'
+import { api } from '../lib/api'
 
 const STORAGE_KEY = 'dispops_templates'
 
@@ -19,11 +20,16 @@ function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
 }
 
-const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [] }
+const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [], bot_id: '' }
 
 function TemplateFormModal({ initial, onSave, onClose, toast }) {
   const [form, setForm] = useState(initial || EMPTY_FORM)
   const [buttons, setButtons] = useState(initial?.buttons || [])
+  const [bots, setBots] = useState([])
+
+  useEffect(() => {
+    api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
+  }, [])
 
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
   const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
@@ -52,6 +58,17 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
           <div>
             <label className="label">Nome do template *</label>
             <input className="input" placeholder="Ex: Promoção semanal" value={form.name} onChange={e => setF('name', e.target.value)} />
+          </div>
+
+          <div>
+            <label className="label">Vincular a um bot <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(opcional)</span></label>
+            <select className="select" value={form.bot_id || ''} onChange={e => setF('bot_id', e.target.value)}>
+              <option value="">Global (qualquer bot)</option>
+              {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.username ? ` (@${b.username})` : ''}</option>)}
+            </select>
+            <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>
+              Templates vinculados a um bot aparecem primeiro ao selecionar aquele bot no disparo.
+            </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -133,8 +150,9 @@ function renderTelegramHtml(t) {
     .replace(/\n/g, '<br/>')
 }
 
-function TemplateCard({ tpl, onEdit, onDelete, onPreview }) {
+function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
   const validBtns = (tpl.buttons || []).filter(b => b.text)
+  const botName = tpl.bot_id ? bots.find(b => b.id === tpl.bot_id)?.name : null
   return (
     <div className="card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
@@ -144,6 +162,7 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview }) {
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
+            {botName && <span className="badge badge-blue" style={{ fontSize: 10 }}>{botName}</span>}
             {validBtns.length > 0 && <span className="badge badge-blue" style={{ fontSize: 10 }}>{validBtns.length} botão{validBtns.length > 1 ? 'ões' : ''}</span>}
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{(tpl.message || '').replace(/<[^>]+>/g, '').slice(0, 60)}{tpl.message?.length > 60 ? '…' : ''}</span>
           </div>
@@ -167,9 +186,14 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview }) {
 
 export function Templates({ toast }) {
   const [templates, setTemplates] = useState(loadTemplates)
-  const [modal, setModal]         = useState(null) // null | 'new' | tpl object
+  const [modal, setModal]         = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
   const [search, setSearch]       = useState('')
+  const [bots, setBots]           = useState([])
+
+  useEffect(() => {
+    api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
+  }, [])
 
   function persist(list) {
     setTemplates(list)
@@ -178,11 +202,9 @@ export function Templates({ toast }) {
 
   function handleSave(data) {
     if (data.id) {
-      // edição
       persist(templates.map(t => t.id === data.id ? { ...data } : t))
       toast('Template atualizado', 'ok')
     } else {
-      // criação
       persist([...templates, { ...data, id: uid(), createdAt: new Date().toISOString() }])
       toast('Template criado', 'ok')
     }
@@ -246,6 +268,7 @@ export function Templates({ toast }) {
             <TemplateCard
               key={tpl.id}
               tpl={tpl}
+              bots={bots}
               onEdit={t => setModal(t)}
               onDelete={handleDelete}
               onPreview={setPreviewItem}
@@ -279,16 +302,63 @@ export function Templates({ toast }) {
   )
 }
 
-/* ── TemplatePickerModal — usado em Campaigns.jsx ─────────────────────────── */
-export function TemplatePickerModal({ onApply, onClose }) {
-  const [templates] = useState(loadTemplates)
+/* ── TemplatePickerModal — usado em Campaigns.jsx e Scheduled.jsx ──────────── */
+export function TemplatePickerModal({ botId, onApply, onClose }) {
+  const allTemplates = loadTemplates()
   const [search, setSearch] = useState('')
   const [hovered, setHovered] = useState(null)
 
-  const filtered = templates.filter(t =>
+  // Templates do bot selecionado primeiro, depois globais (sem bot_id)
+  // Se nenhum bot selecionado, mostra todos
+  const visible = botId
+    ? allTemplates.filter(t => !t.bot_id || t.bot_id === botId)
+    : allTemplates
+
+  // Ordena: vinculados ao bot no topo, globais abaixo
+  const sorted = botId
+    ? [
+        ...visible.filter(t => t.bot_id === botId),
+        ...visible.filter(t => !t.bot_id),
+      ]
+    : visible
+
+  const filtered = sorted.filter(t =>
     t.name.toLowerCase().includes(search.toLowerCase()) ||
     (t.message || '').toLowerCase().includes(search.toLowerCase())
   )
+
+  const hasBotTemplates = botId && sorted.some(t => t.bot_id === botId)
+  const hasGlobalTemplates = sorted.some(t => !t.bot_id)
+
+  function renderList(list) {
+    return list.map(tpl => (
+      <button
+        key={tpl.id}
+        type="button"
+        onClick={() => onApply(tpl)}
+        onMouseEnter={() => setHovered(tpl.id)}
+        onMouseLeave={() => setHovered(null)}
+        style={{
+          display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,
+          padding: '10px 14px', borderRadius: 10, border: '1px solid',
+          borderColor: hovered === tpl.id ? 'var(--accent)' : 'var(--border)',
+          background: hovered === tpl.id ? 'rgba(99,102,241,0.06)' : 'var(--bg2)',
+          cursor: 'pointer', textAlign: 'left', transition: 'all 0.15s', width: '100%',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+          <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)', flex: 1 }}>{tpl.name}</span>
+          <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
+          {tpl.bot_id && <span className="badge badge-blue" style={{ fontSize: 10 }}>Este bot</span>}
+        </div>
+        {tpl.message && (
+          <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+            {tpl.message.replace(/<[^>]+>/g, '').slice(0, 80)}{tpl.message.length > 80 ? '…' : ''}
+          </div>
+        )}
+      </button>
+    ))
+  }
 
   return (
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1100 }}>
@@ -297,6 +367,7 @@ export function TemplatePickerModal({ onApply, onClose }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <BookTemplate size={15} color="var(--accent)" />
             <span className="modal-title">Usar template</span>
+            {botId && <span className="badge badge-blue" style={{ fontSize: 10 }}>Filtrado por bot</span>}
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
@@ -311,8 +382,8 @@ export function TemplatePickerModal({ onApply, onClose }) {
           />
         </div>
 
-        <div style={{ maxHeight: 360, overflowY: 'auto', padding: '8px 24px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {templates.length === 0 ? (
+        <div style={{ maxHeight: 380, overflowY: 'auto', padding: '8px 24px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {allTemplates.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '32px 0', color: 'var(--muted)', fontSize: 13 }}>
               <BookTemplate size={28} style={{ margin: '0 auto 8px', opacity: 0.4 }} />
               <div>Nenhum template criado ainda.</div>
@@ -321,32 +392,15 @@ export function TemplatePickerModal({ onApply, onClose }) {
           ) : filtered.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)', fontSize: 13 }}>Nenhum resultado</div>
           ) : (
-            filtered.map(tpl => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => onApply(tpl)}
-                onMouseEnter={() => setHovered(tpl.id)}
-                onMouseLeave={() => setHovered(null)}
-                style={{
-                  display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,
-                  padding: '10px 14px', borderRadius: 10, border: '1px solid',
-                  borderColor: hovered === tpl.id ? 'var(--accent)' : 'var(--border)',
-                  background: hovered === tpl.id ? 'rgba(99,102,241,0.06)' : 'var(--bg2)',
-                  cursor: 'pointer', textAlign: 'left', transition: 'all 0.15s', width: '100%',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
-                  <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)', flex: 1 }}>{tpl.name}</span>
-                  <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
-                </div>
-                {tpl.message && (
-                  <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
-                    {tpl.message.replace(/<[^>]+>/g, '').slice(0, 80)}{tpl.message.length > 80 ? '…' : ''}
-                  </div>
-                )}
-              </button>
-            ))
+            // Se há bot selecionado e ambos os grupos existem, exibe separadores
+            botId && hasBotTemplates && hasGlobalTemplates && !search ? (
+              <>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '2px 0 4px' }}>Este bot</div>
+                {renderList(filtered.filter(t => t.bot_id === botId))}
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '10px 0 4px', borderTop: '1px solid var(--border)', marginTop: 4 }}>Globais</div>
+                {renderList(filtered.filter(t => !t.bot_id))}
+              </>
+            ) : renderList(filtered)
           )}
         </div>
 
