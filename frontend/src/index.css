@@ -1016,6 +1016,38 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 .char-count.warn { color: var(--yellow); }
 
 /* ═══════════════════════════════════════
+   DASHBOARD — grid inferior (Próx. agendamento + Últimas campanhas)
+═══════════════════════════════════════ */
+.dashboard-bottom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-top: 20px;
+}
+
+/* ═══════════════════════════════════════
+   DISPAROS — grid novo disparo (form + prévia)
+═══════════════════════════════════════ */
+.campaigns-new-grid {
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  gap: 20px;
+  align-items: start;
+}
+
+/* ═══════════════════════════════════════
+   ACTIVE CAMPAIGN CARD (Dashboard + Disparos)
+═══════════════════════════════════════ */
+.active-campaign-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  transition: border-color 0.15s;
+}
+.active-campaign-card:hover { border-color: var(--border2); }
+
+/* ═══════════════════════════════════════
    RESPONSIVE — MOBILE (≤ 768px)
 ═══════════════════════════════════════ */
 @media (max-width: 768px) {
@@ -1103,6 +1135,39 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     gap: 10px;
   }
 
+  /* ── Dashboard: grid inferior vira 1 coluna ─── */
+  .dashboard-bottom-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    margin-top: 14px;
+  }
+
+  /* ── Disparos: grid novo disparo vira 1 coluna ─── */
+  .campaigns-new-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  /* ── Disparos: grid de botões inline colapsa ─── */
+  /* "Texto | Tipo(90px) | URL/Param | X" → 2 linhas no mobile */
+  .btn-row-mobile {
+    grid-template-columns: 1fr 32px !important;
+    grid-template-rows: auto auto;
+  }
+  /* Texto: linha 1 col 1 */
+  .btn-row-mobile > *:nth-child(1) { grid-column: 1; grid-row: 1; }
+  /* Botão X: linha 1 col 2 */
+  .btn-row-mobile > *:nth-child(4) { grid-column: 2; grid-row: 1; }
+  /* Select tipo: linha 2 col 1-2 span */
+  .btn-row-mobile > *:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  /* Input URL/param: linha 3 col 1-2 span */
+  .btn-row-mobile > *:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
+
+  /* ── Dashboard/Disparos: cards de campanha ativa ─── */
+  .active-campaign-card {
+    padding: 12px 14px;
+  }
+
   /* Modal: tela quase cheia no mobile */
   .modal-backdrop {
     align-items: flex-end;
@@ -1148,5 +1213,15 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
   .stats-grid {
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  }
+
+  /* Tablet: grid inferior do dashboard ainda cabe em 2 colunas */
+  .dashboard-bottom-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  /* Tablet: disparos colapsa pois 360px de prévia fica apertado */
+  .campaigns-new-grid {
+    grid-template-columns: 1fr;
   }
 }
