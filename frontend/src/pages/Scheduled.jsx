@@ -401,13 +401,13 @@ export function Scheduled({ toast }) {
 
       {modal && (
         <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
-          <div className="modal" style={{ maxWidth: 860, maxHeight: '90vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <div className="modal" style={{ maxWidth: 860, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
             <div className="modal-header">
               <span className="modal-title">Novo agendamento</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', flex: 1, overflow: 'hidden' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', flex: 1, minHeight: 0 }}>
               {/* Esquerda: formulário */}
               <form id="sched-form" onSubmit={create} style={{ overflowY: 'auto', padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
 
