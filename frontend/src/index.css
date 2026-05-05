@@ -142,6 +142,23 @@ html, body {
   font-family: var(--mono);
 }
 
+/* Botão hambúrguer — só aparece no mobile */
+.topbar-hamburger {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: transparent;
+  border: 1px solid var(--border2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  flex-shrink: 0;
+}
+.topbar-hamburger:hover { background: var(--bg2); color: var(--text); }
+
 /* ── Campaign indicator badge ────────────────────────────────── */
 @keyframes badge-appear {
   from { opacity: 0; transform: scale(0.8) translateY(-2px); }
@@ -284,6 +301,18 @@ html, body {
   color: var(--muted2);
   font-family: var(--mono);
 }
+
+/* ── Overlay backdrop (mobile) ──────────────────────────────── */
+.sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.6);
+  backdrop-filter: blur(3px);
+  z-index: 89;
+  animation: fadeIn 0.18s ease;
+}
+.sidebar-overlay.open { display: block; }
 
 /* ═══════════════════════════════════════
    MAIN CONTENT
@@ -985,3 +1014,139 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   color: var(--muted2);
 }
 .char-count.warn { color: var(--yellow); }
+
+/* ═══════════════════════════════════════
+   RESPONSIVE — MOBILE (≤ 768px)
+═══════════════════════════════════════ */
+@media (max-width: 768px) {
+
+  /* Layout: colapsa para 1 coluna, sidebar sai do fluxo */
+  .layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: var(--topbar-h) 1fr;
+  }
+
+  /* Topbar: brand ocupa o espaço todo, sem border-right */
+  .topbar {
+    padding: 0 16px;
+  }
+
+  .topbar-brand {
+    width: auto;
+    flex: 1;
+    border-right: none;
+    padding: 0;
+    gap: 8px;
+  }
+
+  /* Hambúrguer visível no mobile */
+  .topbar-hamburger {
+    display: flex;
+    order: -1; /* fica antes do logo */
+    margin-right: 4px;
+  }
+
+  /* Labels da topbar somem no mobile para economizar espaço */
+  .topbar-page-label { display: none; }
+
+  /* Sidebar: posição fixa, entra da esquerda como drawer */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 260px;
+    height: 100vh;
+    z-index: 90;
+    transform: translateX(-100%);
+    transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    border-right: 1px solid var(--border2);
+    box-shadow: var(--shadow-lg);
+    padding-top: calc(var(--topbar-h) + 8px);
+  }
+
+  /* Sidebar aberta (classe adicionada via JS) */
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  /* Conteúdo principal ocupa a tela toda */
+  .main {
+    grid-column: 1 / -1;
+  }
+
+  /* Page: padding menor no mobile */
+  .page {
+    padding: 20px 16px;
+  }
+
+  /* page-header: empilha verticalmente se não couber */
+  .page-header {
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+
+  /* Grids: colapsa para 1 coluna */
+  .grid-2,
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  /* Input rows: colapsa para 1 coluna */
+  .input-row-2,
+  .input-row-3 {
+    grid-template-columns: 1fr;
+  }
+
+  /* Stats grid: mínimo menor para caber 2 por linha no mobile */
+  .stats-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+
+  /* Modal: tela quase cheia no mobile */
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal,
+  .modal-wide {
+    max-width: 100%;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    max-height: 88vh;
+  }
+
+  /* Toast: largura menor */
+  .toast {
+    min-width: 260px;
+    max-width: calc(100vw - 32px);
+  }
+
+  .toast-wrap {
+    bottom: 16px;
+    right: 16px;
+    left: 16px;
+  }
+
+  /* Tabs: scroll horizontal se não couber */
+  .tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+}
+
+/* ═══════════════════════════════════════
+   RESPONSIVE — TABLET (769px–1024px)
+═══════════════════════════════════════ */
+@media (min-width: 769px) and (max-width: 1024px) {
+
+  :root { --sidebar-w: 200px; }
+
+  .page { padding: 22px 24px; }
+
+  .stats-grid {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  }
+}
