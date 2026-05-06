@@ -758,6 +758,11 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
 /* ═══════════════════════════════════════
    MODAL
+   Estratégia: o backdrop é o container
+   rolável (overflow-y: auto). O .modal
+   NÃO tem max-height nem overflow — ele
+   cresce livremente e o backdrop rola.
+   Isso evita qualquer corte de conteúdo.
 ═══════════════════════════════════════ */
 .modal-backdrop {
   position: fixed;
@@ -768,7 +773,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   align-items: flex-start;
   justify-content: center;
   z-index: 100;
-  padding: 24px 20px;
+  padding: 40px 20px;
   overflow-y: auto;
   animation: fadeIn 0.15s ease;
 }
@@ -779,11 +784,13 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   border-radius: var(--radius-xl);
   width: 100%;
   max-width: 540px;
-  max-height: none;
-  overflow-y: visible;
+  /* sem max-height, sem overflow — o modal cresce o quanto precisar */
   box-shadow: var(--shadow-lg);
   animation: scaleIn 0.18s cubic-bezier(0.16,1,0.3,1);
+  /* margin: auto empurra para o centro vertical quando o conteúdo
+     é menor que o viewport; quando é maior, fica no topo com padding */
   margin: auto;
+  flex-shrink: 0;
 }
 
 .modal-wide { max-width: 720px; }
@@ -1173,7 +1180,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     padding: 12px 14px;
   }
 
-  /* Modal mobile: sobe do rodapé, tela quase cheia */
+  /* Modal mobile: sobe do rodapé como bottom sheet */
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;
@@ -1184,7 +1191,8 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   .modal-wide {
     max-width: 100%;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    max-height: 88vh;
+    /* no mobile o modal tem altura máxima e rola internamente */
+    max-height: 90vh;
     overflow-y: auto;
     margin: 0;
   }
