@@ -329,7 +329,7 @@ async function sendTelegram(bot, tokenKey, payload) {
       await bot.sendDocument(chatId, fileUrl, mediaOpts)
       break
     case 'animation':
-      await bot.sendDocument(chatId, fileUrl, { ...mediaOpts, disable_content_type_detection: false })
+      await bot.sendAnimation(chatId, fileUrl, mediaOpts)
       break
     case 'video_note':
       await bot.sendVideoNote(chatId, fileUrl)
@@ -405,14 +405,11 @@ async function logCampaignStart(campaignId) {
 
 // ── Log/finalização fim de campanha ──────────────────────────────────────────
 //
-// BUG CORRIGIDO: a versão anterior usava redis.llen() em uma chave que nunca
-// era populada, retornando sempre 0 e fazendo a campanha ser finalizada pelo
-// PRIMEIRO job concluído, independente de quantos ainda estavam na fila.
-// Agora usa as contagens reais do BullMQ (waiting + active + delayed).
-//
-// Para campanhas com leads duplicados (mesmo chatId), o BullMQ não deduplica
-// por padrão — cada job tem jobId único (campaignId:chatId:index), então todos
-// os 200 jobs são enfileirados e processados normalmente.
+// FIX: agora a verificação de jobs pendentes considera SOMENTE jobs cuja
+// campaignId coincide com a campanha atual. Antes, a checagem somava todos
+// os jobs da fila (waiting + active + delayed), o que podia impedir que
+// campanhas fossem finalizadas corretamente em ambientes com múltiplas
+// campanhas intercaladas.
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return
@@ -425,15 +422,11 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
     return
   }
 
-  // Verifica se ainda há jobs pendentes na fila do BullMQ para esta campanha
   try {
-    const [waiting, activeJobs, delayed] = await Promise.all([
-      sharedQueue.getWaitingCount(),
-      sharedQueue.getActiveCount(),
-      sharedQueue.getDelayedCount(),
-    ])
-    const totalQueued = waiting + activeJobs + delayed
-    if (totalQueued > 0) {
+    const jobs = await sharedQueue.getJobs(['waiting', 'active', 'delayed'])
+    const pendingForCampaign = jobs.filter(j => j?.data?.campaignId === campaignId).length
+
+    if (pendingForCampaign > 0) {
       await redis.del(doneKey)
       return
     }
