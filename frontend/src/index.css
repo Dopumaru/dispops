@@ -1061,6 +1061,40 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 .active-campaign-card:hover { border-color: var(--border2); }
 
 /* ═══════════════════════════════════════
+   MODAL AGENDAMENTO — grid interno
+   Desktop: formulário (esq) + prévia (dir)
+   Mobile:  empilhado em coluna única
+═══════════════════════════════════════ */
+.sched-modal-grid {
+  display: grid;
+  grid-template-columns: 1fr 280px;
+  min-height: 0;
+}
+
+.sched-preview-panel {
+  border-left: 1px solid var(--border);
+  padding: 20px 18px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+/* Grid 2 colunas dentro do formulário do agendamento */
+.sched-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+/* Linha de botão inline (texto | tipo | valor | remover) */
+.sched-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 80px 1fr 32px;
+  gap: 8px;
+  margin-bottom: 8px;
+  align-items: center;
+}
+
+/* ═══════════════════════════════════════
    RESPONSIVE — MOBILE (≤ 768px)
 ═══════════════════════════════════════ */
 @media (max-width: 768px) {
@@ -1143,6 +1177,35 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
   .active-campaign-card { padding: 12px 14px; }
 
+  /* ── MODAL AGENDAMENTO MOBILE ─────────────────────────────────────
+     O grid interno passa a ser coluna única: formulário em cima,
+     prévia embaixo (oculta por padrão para economizar espaço).
+  ─────────────────────────────────────────────────────────────────── */
+  .sched-modal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sched-preview-panel {
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding: 16px;
+  }
+
+  .sched-row-2 {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .sched-btn-row {
+    grid-template-columns: 1fr 70px 32px;
+    gap: 6px;
+  }
+
+  /* esconde a coluna de valor em telas muito pequenas */
+  .sched-btn-row > *:nth-child(3) {
+    display: none;
+  }
+
   /* ── MODAL MOBILE ─────────────────────────────────────────────────
      Centralizado na tela, ocupa toda a largura com padding lateral
      de 12px. Altura limitada a 92dvh com scroll interno no body.
@@ -1204,5 +1267,19 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
   .campaigns-new-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Tablet: grid do agendamento também vira coluna única */
+  .sched-modal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sched-preview-panel {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .sched-row-2 {
+    grid-template-columns: 1fr 1fr;
   }
 }
