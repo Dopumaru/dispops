@@ -842,9 +842,66 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
   }
 })
 
+const ALLOWED_SCHEDULE_PATCH_FIELDS = new Set([
+  'label',
+  'message_override',
+  'scheduled_at',
+  'recurrence_end_date',
+  'recurrence_time',
+  'recurrence_days',
+  'status',
+])
+
+function sanitizeSchedulePatch(body) {
+  const updates = {}
+  if (!body || typeof body !== 'object') return updates
+
+  for (const [key, value] of Object.entries(body)) {
+    if (!ALLOWED_SCHEDULE_PATCH_FIELDS.has(key)) continue
+
+    switch (key) {
+      case 'label':
+      case 'message_override':
+        if (typeof value === 'string') updates[key] = value
+        break
+      case 'scheduled_at':
+      case 'recurrence_end_date':
+        if (value) {
+          const d = new Date(value)
+          if (!isNaN(d.getTime())) updates[key] = d.toISOString()
+        }
+        break
+      case 'recurrence_time':
+        if (typeof value === 'string') updates[key] = value
+        break
+      case 'recurrence_days':
+        if (Array.isArray(value)) {
+          const days = value
+            .map(v => parseInt(v))
+            .filter(v => Number.isInteger(v) && v >= 0 && v <= 6)
+          if (days.length) updates[key] = days
+        }
+        break
+      case 'status': {
+        const allowedStatus = new Set(['pending', 'skipped', 'done'])
+        if (typeof value === 'string' && allowedStatus.has(value)) updates[key] = value
+        break
+      }
+      default:
+        break
+    }
+  }
+
+  return updates
+}
+
 app.patch('/api/scheduled/:id', requireAuth, async (req, res) => {
   try {
-    await db.updateScheduledOccurrence(req.params.id, req.body)
+    const updates = sanitizeSchedulePatch(req.body)
+    if (!Object.keys(updates).length)
+      return res.status(400).json({ ok: false, error: 'Nenhum campo válido para atualização' })
+
+    await db.updateScheduledOccurrence(req.params.id, updates)
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/scheduled/:id', { erro: e.message })
