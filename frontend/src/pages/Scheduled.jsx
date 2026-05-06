@@ -304,7 +304,7 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
   )
 }
 
-export function Scheduled({ toast }) {
+export function Scheduled({ toast, registerNew }) {
   const [tab, setTab]         = useState('active')
   const [list, setList]       = useState([])
   const [history, setHistory] = useState([])
@@ -328,6 +328,12 @@ export function Scheduled({ toast }) {
   const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
   const [buttons, setButtons]   = useState([])
   const [csvFile, setCsvFile]   = useState(null)
+
+  // Registra openModal no ref global para o atalho N
+  useEffect(() => {
+    registerNew?.(openModal)
+    return () => registerNew?.(null)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
