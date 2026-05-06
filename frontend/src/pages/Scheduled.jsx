@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from './Campaigns'
@@ -153,7 +154,7 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
     finally { setSaving(false) }
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 360 }}>
         <div className="modal-header">
@@ -180,7 +181,8 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
           <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -272,6 +274,202 @@ export function Scheduled({ toast }) {
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
   const { min: rMin, max: rMax } = getLimits(form.type)
+
+  const newScheduleModal = modal && createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
+      <div className="modal modal-wide">
+        <div className="modal-header">
+          <span className="modal-title">Novo agendamento</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px' }}>
+          {/* Esquerda: formulário */}
+          <form id="sched-form" onSubmit={create} style={{ padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
+
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="label">Label / nome</label>
+                <input className="input" placeholder="Ex: Live segunda 22h" value={form.label} onChange={e => setF('label', e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label className="label">Bot *</label>
+                <select className="select" value={form.botId} onChange={e => setF('botId', e.target.value)} required>
+                  <option value="">Selecionar</option>
+                  {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="form-group">
+                <label className="label">Tipo de mensagem</label>
+                <select className="select" value={form.type} onChange={e => handleTypeChange(e.target.value)}>
+                  <option value="text">Texto</option>
+                  <option value="photo">Foto</option>
+                  <option value="video">Vídeo</option>
+                  <option value="audio">Áudio</option>
+                  <option value="document">Documento</option>
+                  <option value="video_note">Vídeo circular</option>
+                  <option value="voice">Voz</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="label">Data e hora *</label>
+                <input className="input" type="datetime-local" value={form.scheduledAt} onChange={e => setF('scheduledAt', e.target.value)} required />
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label className="label">Mensagem / Legenda</label>
+              <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span className="label" style={{ margin: 0 }}>Botões inline</span>
+              {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Botão</button>}
+            </div>
+            {buttons.length === 0
+              ? <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 12 }}>Nenhum botão</div>
+              : buttons.map((b, i) => (
+                <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 1fr 28px', gap: 6, marginBottom: 6 }}>
+                  <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
+                  <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
+                    <option value="url">URL</option>
+                    <option value="start">START</option>
+                  </select>
+                  <input className="input" placeholder="https://..." value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 6px' }}><X size={11} /></button>
+                </div>
+              ))
+            }
+
+            <div className="divider" />
+
+            <div className="form-group">
+              <label className="label">Fonte de leads</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {[['csv', 'CSV'], ['sheets', 'Google Sheets']].map(([v, l]) => (
+                  <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+                    onClick={() => setF('leadsSource', v)}>{l}</button>
+                ))}
+              </div>
+            </div>
+
+            {form.leadsSource === 'csv' && (
+              <div className="form-group">
+                <input ref={fileRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
+                {csvFile ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8 }}>
+                    <span style={{ fontSize: 12, flex: 1 }}>{csvFile.name}</span>
+                    <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}><X size={12} /></button>
+                  </div>
+                ) : (
+                  <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => fileRef.current.click()}>
+                    <Plus size={13} /> Selecionar CSV
+                  </button>
+                )}
+              </div>
+            )}
+
+            {form.leadsSource === 'sheets' && (
+              <div className="grid-2">
+                <div className="form-group">
+                  <label className="label">URL da planilha</label>
+                  <input className="input" placeholder="https://docs.google.com/..." value={form.sheetsUrl} onChange={e => setF('sheetsUrl', e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label className="label">Tag (filtro)</label>
+                  <input className="input" placeholder="vip" value={form.sheetsTag} onChange={e => setF('sheetsTag', e.target.value)} />
+                </div>
+              </div>
+            )}
+
+            <div className="divider" />
+
+            <div className="form-group">
+              <SpeedSlider fileType={form.type} value={ratePerSecond} onChange={setRatePerSecond} />
+              <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
+                Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.type}</strong>
+              </div>
+            </div>
+
+            <div className="divider" />
+
+            <div className="form-group">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
+                <input type="checkbox" checked={form.isRecurring} onChange={e => setF('isRecurring', e.target.checked)} />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Repetir automaticamente</span>
+              </label>
+            </div>
+
+            {form.isRecurring && (
+              <>
+                <div className="form-group">
+                  <label className="label">Tipo</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    {[['daily', 'Diário'], ['weekly', 'Semanal']].map(([v, l]) => (
+                      <button key={v} type="button" className={`btn ${form.recurrenceType === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+                        onClick={() => setF('recurrenceType', v)}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                {form.recurrenceType === 'weekly' && (
+                  <div className="form-group">
+                    <label className="label">Dias da semana</label>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {days.map(d => (
+                        <button key={d.v} type="button"
+                          className={`btn ${form.recurrenceDays.includes(d.v) ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+                          onClick={() => toggleDay(d.v)}>{d.l}</button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="grid-2">
+                  <div className="form-group">
+                    <label className="label">Horário</label>
+                    <input className="input" type="time" value={form.recurrenceTime} onChange={e => setF('recurrenceTime', e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label className="label">Repetir até</label>
+                    <input className="input" type="date" value={form.recurrenceEndDate} onChange={e => setF('recurrenceEndDate', e.target.value)} />
+                  </div>
+                </div>
+              </>
+            )}
+          </form>
+
+          {/* Direita: prévia + teste */}
+          <div style={{ padding: '20px 16px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: 0 }}>
+            <MessagePreview
+              type={form.type}
+              message={form.message}
+              buttons={buttons}
+              fileUrl={form.fileUrl}
+              selectedFile={selectedFile}
+            />
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
+              <TestSender
+                botId={form.botId} bots={bots}
+                fileType={form.type} fileUrl={form.fileUrl} onFileUrl={v => setF('fileUrl', v)}
+                selectedFile={selectedFile} onSelectedFile={setSelectedFile}
+                message={form.message} buttons={buttons} toast={toast}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button type="button" className="btn btn-ghost" onClick={() => setModal(false)}>Cancelar</button>
+          <button type="submit" form="sched-form" className="btn btn-primary" disabled={loading}>
+            {loading ? 'Salvando...' : <><Calendar size={14} /> Agendar</>}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
 
   return (
     <div className="page">
@@ -396,204 +594,9 @@ export function Scheduled({ toast }) {
         />
       )}
 
-      {/* Modal de prévia */}
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
 
-      {modal && (
-        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
-          {/* Sem maxHeight nem display:flex — o modal cresce livremente e o backdrop rola */}
-          <div className="modal modal-wide">
-            <div className="modal-header">
-              <span className="modal-title">Novo agendamento</span>
-              <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px' }}>
-              {/* Esquerda: formulário */}
-              <form id="sched-form" onSubmit={create} style={{ padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
-
-                <div className="grid-2">
-                  <div className="form-group">
-                    <label className="label">Label / nome</label>
-                    <input className="input" placeholder="Ex: Live segunda 22h" value={form.label} onChange={e => setF('label', e.target.value)} />
-                  </div>
-                  <div className="form-group">
-                    <label className="label">Bot *</label>
-                    <select className="select" value={form.botId} onChange={e => setF('botId', e.target.value)} required>
-                      <option value="">Selecionar</option>
-                      {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid-2">
-                  <div className="form-group">
-                    <label className="label">Tipo de mensagem</label>
-                    <select className="select" value={form.type} onChange={e => handleTypeChange(e.target.value)}>
-                      <option value="text">Texto</option>
-                      <option value="photo">Foto</option>
-                      <option value="video">Vídeo</option>
-                      <option value="audio">Áudio</option>
-                      <option value="document">Documento</option>
-                      <option value="video_note">Vídeo circular</option>
-                      <option value="voice">Voz</option>
-                    </select>
-                  </div>
-                  <div className="form-group">
-                    <label className="label">Data e hora *</label>
-                    <input className="input" type="datetime-local" value={form.scheduledAt} onChange={e => setF('scheduledAt', e.target.value)} required />
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label className="label">Mensagem / Legenda</label>
-                  <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span className="label" style={{ margin: 0 }}>Botões inline</span>
-                  {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Botão</button>}
-                </div>
-                {buttons.length === 0
-                  ? <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 12 }}>Nenhum botão</div>
-                  : buttons.map((b, i) => (
-                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 1fr 28px', gap: 6, marginBottom: 6 }}>
-                      <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
-                      <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
-                        <option value="url">URL</option>
-                        <option value="start">START</option>
-                      </select>
-                      <input className="input" placeholder="https://..." value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 6px' }}><X size={11} /></button>
-                    </div>
-                  ))
-                }
-
-                <div className="divider" />
-
-                <div className="form-group">
-                  <label className="label">Fonte de leads</label>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {[['csv', 'CSV'], ['sheets', 'Google Sheets']].map(([v, l]) => (
-                      <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                        onClick={() => setF('leadsSource', v)}>{l}</button>
-                    ))}
-                  </div>
-                </div>
-
-                {form.leadsSource === 'csv' && (
-                  <div className="form-group">
-                    <input ref={fileRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
-                    {csvFile ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8 }}>
-                        <span style={{ fontSize: 12, flex: 1 }}>{csvFile.name}</span>
-                        <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}><X size={12} /></button>
-                      </div>
-                    ) : (
-                      <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => fileRef.current.click()}>
-                        <Plus size={13} /> Selecionar CSV
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {form.leadsSource === 'sheets' && (
-                  <div className="grid-2">
-                    <div className="form-group">
-                      <label className="label">URL da planilha</label>
-                      <input className="input" placeholder="https://docs.google.com/..." value={form.sheetsUrl} onChange={e => setF('sheetsUrl', e.target.value)} />
-                    </div>
-                    <div className="form-group">
-                      <label className="label">Tag (filtro)</label>
-                      <input className="input" placeholder="vip" value={form.sheetsTag} onChange={e => setF('sheetsTag', e.target.value)} />
-                    </div>
-                  </div>
-                )}
-
-                <div className="divider" />
-
-                <div className="form-group">
-                  <SpeedSlider fileType={form.type} value={ratePerSecond} onChange={setRatePerSecond} />
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
-                    Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.type}</strong>
-                  </div>
-                </div>
-
-                <div className="divider" />
-
-                <div className="form-group">
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
-                    <input type="checkbox" checked={form.isRecurring} onChange={e => setF('isRecurring', e.target.checked)} />
-                    <span style={{ fontSize: 13, fontWeight: 600 }}>Repetir automaticamente</span>
-                  </label>
-                </div>
-
-                {form.isRecurring && (
-                  <>
-                    <div className="form-group">
-                      <label className="label">Tipo</label>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        {[['daily', 'Diário'], ['weekly', 'Semanal']].map(([v, l]) => (
-                          <button key={v} type="button" className={`btn ${form.recurrenceType === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                            onClick={() => setF('recurrenceType', v)}>{l}</button>
-                        ))}
-                      </div>
-                    </div>
-                    {form.recurrenceType === 'weekly' && (
-                      <div className="form-group">
-                        <label className="label">Dias da semana</label>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          {days.map(d => (
-                            <button key={d.v} type="button"
-                              className={`btn ${form.recurrenceDays.includes(d.v) ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                              onClick={() => toggleDay(d.v)}>{d.l}</button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <div className="grid-2">
-                      <div className="form-group">
-                        <label className="label">Horário</label>
-                        <input className="input" type="time" value={form.recurrenceTime} onChange={e => setF('recurrenceTime', e.target.value)} />
-                      </div>
-                      <div className="form-group">
-                        <label className="label">Repetir até</label>
-                        <input className="input" type="date" value={form.recurrenceEndDate} onChange={e => setF('recurrenceEndDate', e.target.value)} />
-                      </div>
-                    </div>
-                  </>
-                )}
-              </form>
-
-              {/* Direita: prévia + teste */}
-              <div style={{ padding: '20px 16px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: 0 }}>
-                <MessagePreview
-                  type={form.type}
-                  message={form.message}
-                  buttons={buttons}
-                  fileUrl={form.fileUrl}
-                  selectedFile={selectedFile}
-                />
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-                  <TestSender
-                    botId={form.botId} bots={bots}
-                    fileType={form.type} fileUrl={form.fileUrl} onFileUrl={v => setF('fileUrl', v)}
-                    selectedFile={selectedFile} onSelectedFile={setSelectedFile}
-                    message={form.message} buttons={buttons} toast={toast}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="modal-footer">
-              <button type="button" className="btn btn-ghost" onClick={() => setModal(false)}>Cancelar</button>
-              <button type="submit" form="sched-form" className="btn btn-primary" disabled={loading}>
-                {loading ? 'Salvando...' : <><Calendar size={14} /> Agendar</>}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {newScheduleModal}
     </div>
   )
 }
