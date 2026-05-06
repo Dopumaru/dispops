@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
@@ -235,6 +235,40 @@ export function Scheduled({ toast }) {
   const days = [{ v: '0', l: 'Dom' }, { v: '1', l: 'Seg' }, { v: '2', l: 'Ter' }, { v: '3', l: 'Qua' }, { v: '4', l: 'Qui' }, { v: '5', l: 'Sex' }, { v: '6', l: 'Sáb' }]
 
   function openModal() { setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); setRatePerSecond(getDefaultRate('text')); setModal(true) }
+
+  // ── Duplicar agendamento ──────────────────────────────────────────────────
+  function duplicateSchedule(s) {
+    // Encontra o bot correspondente para preencher o botId
+    const bot = bots.find(b => b.username === s.bot_username || b.token === s.bot_token)
+
+    // Parseia os botões salvos (podem vir como string JSON ou array)
+    let parsedButtons = []
+    try {
+      parsedButtons = typeof s.buttons === 'string' ? JSON.parse(s.buttons) : (s.buttons || [])
+    } catch { parsedButtons = [] }
+
+    setForm({
+      botId:             bot?.id || '',
+      label:             s.label ? `${s.label} (cópia)` : '(cópia)',
+      type:              s.type || s.file_type || 'text',
+      message:           s.message || '',
+      fileUrl:           s.file_url || '',
+      scheduledAt:       '',           // deixa em branco para o usuário escolher nova data
+      leadsSource:       s.leads_source || 'csv',
+      sheetsUrl:         s.sheets_url || '',
+      sheetsTag:         s.sheets_tag || s.tag_filter || '',
+      isRecurring:       s.is_recurring || false,
+      recurrenceType:    s.recurrence_type || 'weekly',
+      recurrenceTime:    s.recurrence_time || '',
+      recurrenceDays:    s.recurrence_days || [],
+      recurrenceEndDate: s.recurrence_end_date || '',
+    })
+    setButtons(parsedButtons)
+    setCsvFile(null)
+    setSelectedFile(null)
+    setRatePerSecond(s.rate_per_sec || getDefaultRate(s.type || s.file_type || 'text'))
+    setModal(true)
+  }
 
   async function create(e) {
     e.preventDefault()
@@ -539,6 +573,9 @@ export function Scheduled({ toast }) {
                             <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
                               <Eye size={12} />
                             </button>
+                            <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
+                              <Copy size={12} />
+                            </button>
                             {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => cancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Série</button>}
                             <button className="btn btn-danger btn-sm" onClick={() => cancelOne(s.id)}><Trash2 size={11} /></button>
                           </div>
@@ -575,9 +612,14 @@ export function Scheduled({ toast }) {
                             : <span style={{ color: 'var(--muted)', fontSize: 12 }}>Único</span>}
                         </td>
                         <td>
-                          <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
-                            <Eye size={12} />
-                          </button>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
+                              <Eye size={12} />
+                            </button>
+                            <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
+                              <Copy size={12} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
