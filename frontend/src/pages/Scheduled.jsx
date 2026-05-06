@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
@@ -51,6 +51,17 @@ function MsgEditor({ value, onChange, placeholder, minHeight = 90 }) {
       />
     </div>
   )
+}
+
+function renderTelegramHtml(t) {
+  if (!t) return ''
+  return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs,'<strong>$1</strong>')
+    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs,'<em>$1</em>')
+    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs,'<u>$1</u>')
+    .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs,'<s>$1</s>')
+    .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs,'<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
+    .replace(/\n/g,'<br/>')
 }
 
 function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
@@ -114,7 +125,7 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
               {message && (
                 <div
                   style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.55, wordBreak: 'break-word', padding: type !== 'text' ? '4px 6px 2px' : 0 }}
-                  dangerouslySetInnerHTML={{ __html: message.replace(/\n/g, '<br/>') }}
+                  dangerouslySetInnerHTML={{ __html: renderTelegramHtml(message) }}
                 />
               )}
               <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
@@ -186,6 +197,113 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
   )
 }
 
+/* ── EditMessageModal ───────────────────────────────────────────────────────────────────── */
+function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
+  const [message, setMessage] = useState(schedule.message || '')
+  const [buttons, setButtons] = useState(() => {
+    try { return typeof schedule.buttons === 'string' ? JSON.parse(schedule.buttons) : (schedule.buttons || []) }
+    catch { return [] }
+  })
+  const [saving, setSaving] = useState(false)
+
+  const fileType = schedule.type || schedule.file_type || 'text'
+
+  const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
+  const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
+
+  async function save() {
+    setSaving(true)
+    try {
+      const vb = buttons.filter(b => b.text && b.value)
+      await api.updateScheduled(schedule.id, {
+        message,
+        buttons: vb.length ? JSON.stringify(vb) : '[]',
+      })
+      toast('Mensagem atualizada', 'ok')
+      onSave({ message, buttons: vb })
+      onClose()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setSaving(false) }
+  }
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 580, width: '100%' }}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Pencil size={15} color="var(--accent)" />
+            <span className="modal-title">Editar mensagem</span>
+            {schedule.label && (
+              <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>
+                {schedule.label}
+              </span>
+            )}
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0 }}>
+          {/* Esquerda: editor */}
+          <div style={{ padding: '20px 20px', borderRight: '1px solid var(--border)' }}>
+            <div className="form-group">
+              <label className="label">{fileType === 'text' ? 'Mensagem' : 'Legenda'}</label>
+              <MsgEditor
+                value={message}
+                onChange={setMessage}
+                placeholder="Texto da mensagem..."
+                minHeight={140}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span className="label" style={{ margin: 0 }}>Botões inline</span>
+              {buttons.length < 3 && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Botão</button>
+              )}
+            </div>
+            {buttons.length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 8 }}>Nenhum botão</div>
+            ) : buttons.map((b, i) => (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 76px 1fr 28px', gap: 5, marginBottom: 6 }}>
+                <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
+                <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
+                  <option value="url">URL</option>
+                  <option value="start">START</option>
+                </select>
+                <input className="input" placeholder={b.type === 'url' ? 'https://...' : 'param'} value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 6px' }}><X size={11} /></button>
+              </div>
+            ))}
+
+            <div style={{ marginTop: 12, padding: '10px 12px', background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8, fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
+              ⚠️ Apenas a mensagem e os botões são alterados. Bot, leads e horário permanecem os mesmos.
+            </div>
+          </div>
+
+          {/* Direita: prévia */}
+          <div style={{ padding: '20px 20px', background: 'var(--bg3)' }}>
+            <MessagePreview
+              type={fileType}
+              message={message}
+              buttons={buttons}
+              fileUrl={schedule.file_url || ''}
+            />
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" onClick={save} disabled={saving}>
+            {saving ? 'Salvando...' : <><Pencil size={13} /> Salvar mensagem</>}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 export function Scheduled({ toast }) {
   const [tab, setTab]         = useState('active')
   const [list, setList]       = useState([])
@@ -196,6 +314,7 @@ export function Scheduled({ toast }) {
   const [selectedFile, setSelectedFile] = useState(null)
   const [delayTarget, setDelayTarget]   = useState(null)
   const [previewItem, setPreviewItem]   = useState(null)
+  const [editMsgTarget, setEditMsgTarget] = useState(null)
   const fileRef = useRef()
 
   const initForm = {
@@ -236,24 +355,18 @@ export function Scheduled({ toast }) {
 
   function openModal() { setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); setRatePerSecond(getDefaultRate('text')); setModal(true) }
 
-  // ── Duplicar agendamento ──────────────────────────────────────────────────
   function duplicateSchedule(s) {
-    // Encontra o bot correspondente para preencher o botId
     const bot = bots.find(b => b.username === s.bot_username || b.token === s.bot_token)
-
-    // Parseia os botões salvos (podem vir como string JSON ou array)
     let parsedButtons = []
-    try {
-      parsedButtons = typeof s.buttons === 'string' ? JSON.parse(s.buttons) : (s.buttons || [])
-    } catch { parsedButtons = [] }
-
+    try { parsedButtons = typeof s.buttons === 'string' ? JSON.parse(s.buttons) : (s.buttons || []) }
+    catch { parsedButtons = [] }
     setForm({
       botId:             bot?.id || '',
       label:             s.label ? `${s.label} (cópia)` : '(cópia)',
       type:              s.type || s.file_type || 'text',
       message:           s.message || '',
       fileUrl:           s.file_url || '',
-      scheduledAt:       '',           // deixa em branco para o usuário escolher nova data
+      scheduledAt:       '',
       leadsSource:       s.leads_source || 'csv',
       sheetsUrl:         s.sheets_url || '',
       sheetsTag:         s.sheets_tag || s.tag_filter || '',
@@ -268,6 +381,10 @@ export function Scheduled({ toast }) {
     setSelectedFile(null)
     setRatePerSecond(s.rate_per_sec || getDefaultRate(s.type || s.file_type || 'text'))
     setModal(true)
+  }
+
+  function handleEditMsgSave(id, updated) {
+    setList(l => l.map(s => s.id === id ? { ...s, message: updated.message, buttons: updated.buttons } : s))
   }
 
   async function create(e) {
@@ -317,11 +434,8 @@ export function Scheduled({ toast }) {
           <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
         </div>
 
-        {/* Corpo scrollável */}
         <div className="modal-body" style={{ padding: 0 }}>
-          {/* Layout: em desktop lado a lado; em mobile empilhado */}
           <div className="sched-modal-grid">
-            {/* Esquerda / topo (mobile): formulário */}
             <form id="sched-form" onSubmit={create} style={{ padding: '20px 20px' }}>
 
               <div className="sched-row-2">
@@ -477,7 +591,6 @@ export function Scheduled({ toast }) {
               )}
             </form>
 
-            {/* Direita / baixo (mobile): prévia + teste */}
             <div className="sched-preview-panel">
               <MessagePreview
                 type={form.type}
@@ -566,13 +679,18 @@ export function Scheduled({ toast }) {
                         <td>
                           {s.is_recurring
                             ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
-                            : <span style={{ color: 'var(--muted)', fontSize: 12 }}>Único</span>}
+                            : <span style={{ color: 'var(--muted)', fontSize: 12 }}>'Único'</span>}
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6 }}>
                             <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
                               <Eye size={12} />
                             </button>
+                            {s.status === 'pending' && (
+                              <button className="btn btn-ghost btn-sm" title="Editar mensagem" onClick={() => setEditMsgTarget(s)}>
+                                <Pencil size={12} />
+                              </button>
+                            )}
                             <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
                               <Copy size={12} />
                             </button>
@@ -609,7 +727,7 @@ export function Scheduled({ toast }) {
                         <td>
                           {s.is_recurring
                             ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
-                            : <span style={{ color: 'var(--muted)', fontSize: 12 }}>Único</span>}
+                            : <span style={{ color: 'var(--muted)', fontSize: 12 }}>'Único'</span>}
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6 }}>
@@ -636,6 +754,16 @@ export function Scheduled({ toast }) {
           schedule={delayTarget}
           onClose={() => setDelayTarget(null)}
           onSave={mins => updateDelayInList(delayTarget.id, mins)}
+          toast={toast}
+        />
+      )}
+
+      {editMsgTarget && (
+        <EditMessageModal
+          schedule={editMsgTarget}
+          bots={bots}
+          onClose={() => setEditMsgTarget(null)}
+          onSave={updated => handleEditMsgSave(editMsgTarget.id, updated)}
           toast={toast}
         />
       )}
