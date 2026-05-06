@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { api } from './lib/api'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
@@ -23,6 +23,9 @@ const PAGES = [
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
 ]
 
+// Páginas que suportam o atalho N → abre modal de criação
+const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates'])
+
 export default function App() {
   const [auth, setAuth]           = useState(null)
   const [page, setPage]           = useState('dashboard')
@@ -31,11 +34,32 @@ export default function App() {
   const { toasts, toast }         = useToast()
   const activeCampaigns           = useActiveCampaigns(8000)
 
+  // Ref de callback exposto pela página ativa para o atalho N
+  const newActionRef = useRef(null)
+
   useEffect(() => {
     api.checkAuth()
       .then(() => setAuth(true))
       .catch(() => setAuth(false))
   }, [])
+
+  // Atalho global: tecla N (sem modificadores) fora de inputs/textareas
+  useEffect(() => {
+    function onKeyDown(e) {
+      if (!SHORTCUT_N_PAGES.has(page)) return
+      if (e.key !== 'n' && e.key !== 'N') return
+      const tag = document.activeElement?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+      if (document.activeElement?.isContentEditable) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      // Não aciona se já tiver um modal aberto
+      if (document.querySelector('.modal-backdrop')) return
+      e.preventDefault()
+      newActionRef.current?.()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [page])
 
   async function logout() {
     await api.logout().catch(() => {})
@@ -46,6 +70,7 @@ export default function App() {
     if (id !== page) {
       setPage(id)
       setPageKey(k => k + 1)
+      newActionRef.current = null
     }
     setSidebar(false)
   }
@@ -153,11 +178,11 @@ export default function App() {
       <main className="main">
         <div key={pageKey} className="page-transition">
           {page === 'dashboard' && <Dashboard />}
-          {page === 'campaigns' && <Campaigns toast={toast} />}
-          {page === 'scheduled' && <Scheduled toast={toast} />}
+          {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+          {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'bots'      && <Bots toast={toast} />}
           {page === 'sheets'    && <Sheets toast={toast} />}
-          {page === 'templates' && <Templates toast={toast} />}
+          {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
         </div>
       </main>
 
