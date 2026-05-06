@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -533,6 +533,29 @@ export function Campaigns({ toast }) {
     } finally { setSheetsLoading(false) }
   }
 
+  function reuseFromHistory(c) {
+    const fileType = c.file_type || c.type || 'text'
+    const message  = c.message_override || c.message || c.caption || ''
+    const fileUrl  = c.file_url || ''
+    const parsedButtons = (() => {
+      try { return Array.isArray(c.buttons) ? c.buttons : (c.buttons ? JSON.parse(c.buttons) : []) }
+      catch { return [] }
+    })()
+
+    setForm({ botId: c.bot_id || '', message, fileUrl, fileType })
+    setButtons(parsedButtons.filter(b => b && b.text))
+    setRatePerSecond(getDefaultRate(fileType))
+    setCsvFile(null)
+    setCsvLeadsCount(null)
+    setSheetsTotal(null)
+    setSheetsId('')
+    setSheetsTag('')
+    setLaunchEta(null)
+    setSelectedFile(null)
+    setTab('new')
+    toast('Campanha copiada — selecione os leads e dispare', 'ok')
+  }
+
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
     if (leadsSource === 'csv') {
@@ -875,7 +898,12 @@ export function Campaigns({ toast }) {
                         <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
-                        <td><button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button></td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
+                            <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
