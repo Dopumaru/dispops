@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check } from 'lucide-react'
 import { MsgEditor, MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
@@ -42,7 +43,7 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
     onSave({ ...form, buttons })
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 560, width: '100%' }}>
         <div className="modal-header">
@@ -135,7 +136,8 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -286,7 +288,7 @@ export function Templates({ toast }) {
         />
       )}
 
-      {previewItem && (
+      {previewItem && createPortal(
         <MessagePreviewModal
           item={{
             message: previewItem.message,
@@ -296,7 +298,8 @@ export function Templates({ toast }) {
             label: previewItem.name,
           }}
           onClose={() => setPreviewItem(null)}
-        />
+        />,
+        document.body
       )}
     </div>
   )
@@ -308,13 +311,10 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
   const [search, setSearch] = useState('')
   const [hovered, setHovered] = useState(null)
 
-  // Templates do bot selecionado primeiro, depois globais (sem bot_id)
-  // Se nenhum bot selecionado, mostra todos
   const visible = botId
     ? allTemplates.filter(t => !t.bot_id || t.bot_id === botId)
     : allTemplates
 
-  // Ordena: vinculados ao bot no topo, globais abaixo
   const sorted = botId
     ? [
         ...visible.filter(t => t.bot_id === botId),
@@ -360,7 +360,7 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
     ))
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1100 }}>
       <div className="modal" style={{ maxWidth: 500, width: '100%' }}>
         <div className="modal-header">
@@ -392,7 +392,6 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
           ) : filtered.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)', fontSize: 13 }}>Nenhum resultado</div>
           ) : (
-            // Se há bot selecionado e ambos os grupos existem, exibe separadores
             botId && hasBotTemplates && hasGlobalTemplates && !search ? (
               <>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '2px 0 4px' }}>Este bot</div>
@@ -408,6 +407,7 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

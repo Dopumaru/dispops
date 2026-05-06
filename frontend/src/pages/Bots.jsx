@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Bot, Plus, Trash2, X, Unlock, AlertTriangle } from 'lucide-react'
 
@@ -132,7 +133,7 @@ export function Bots({ toast }) {
         )}
       </div>
 
-      {modal && (
+      {modal && createPortal(
         <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
           <div className="modal">
             <div className="modal-header">
@@ -161,7 +162,8 @@ export function Bots({ toast }) {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   )

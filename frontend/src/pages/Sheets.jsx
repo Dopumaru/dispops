@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { FileSpreadsheet, Plus, Trash2, X, Tag, ExternalLink } from 'lucide-react'
 
@@ -125,7 +126,7 @@ export function Sheets({ toast }) {
         )}
       </div>
 
-      {modal && (
+      {modal && createPortal(
         <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
           <div className="modal">
             <div className="modal-header">
@@ -178,7 +179,8 @@ export function Sheets({ toast }) {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   )
