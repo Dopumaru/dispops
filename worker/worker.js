@@ -6,6 +6,7 @@ const TelegramBot  = require('node-telegram-bot-api')
 const { makeRedis, redis, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const log          = require('../shared/log')
+const crypto       = require('crypto')
 
 // ── Configuração ──────────────────────────────────────────────────────────────
 
@@ -183,10 +184,6 @@ async function waitWhilePaused(campaignId) {
     poll:     PAUSE_POLL_MS / 1000 + 's',
   })
 
-  // FIX: checa cancelamento ANTES do sleep, não depois.
-  // Sem isso, um cancelamento durante a pausa só era percebido após o próximo
-  // ciclo de PAUSE_POLL_MS (3s), fazendo o log parar em "aguardando retomada"
-  // sem nunca registrar o cancelamento.
   while (true) {
     if (await isCampaignCanceled(campaignId)) {
       log.info('WORKER', 'Campanha cancelada durante pausa — abortando job', {
@@ -210,7 +207,9 @@ async function waitWhilePaused(campaignId) {
 
 async function incCampaign(campaignId, field) {
   if (!campaignId) return
-  await redis.hincrby(`dispops:campaign:${campaignId}:counters`, field, 1)
+  const key = `dispops:campaign:${campaignId}:counters`
+  await redis.hincrby(key, field, 1)
+  await redis.expire(key, 86400 * 7)
 }
 
 async function getCounters(campaignId) {
@@ -404,12 +403,6 @@ async function logCampaignStart(campaignId) {
 }
 
 // ── Log/finalização fim de campanha ──────────────────────────────────────────
-//
-// FIX: agora a verificação de jobs pendentes considera SOMENTE jobs cuja
-// campaignId coincide com a campanha atual. Antes, a checagem somava todos
-// os jobs da fila (waiting + active + delayed), o que podia impedir que
-// campanhas fossem finalizadas corretamente em ambientes com múltiplas
-// campanhas intercaladas.
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return
@@ -659,17 +652,13 @@ async function recoverStuckFetchingLeads() {
 }
 
 // ── CRON: purge de campanhas antigas ─────────────────────────────────────────
-//
-// Roda uma vez por dia. Usa lock Redis (TTL 25h) para garantir que apenas
-// um worker execute o purge em ambientes multi-instância.
-// Configurável via CAMPAIGN_RETENTION_DAYS (padrão: 30 dias).
 
 const PURGE_LOCK_KEY = 'dispops:cron:purge_lock'
 const PURGE_LOCK_TTL = 25 * 60 * 60 // 25h em segundos
 
 async function runCampaignPurge() {
   const lock = await redis.set(PURGE_LOCK_KEY, WORKER_NAME, 'NX', 'EX', PURGE_LOCK_TTL)
-  if (lock !== 'OK') return // outro worker já executou hoje
+  if (lock !== 'OK') return
 
   try {
     const deleted = await db.purgeOldCampaigns(CAMPAIGN_RETENTION_DAYS)
@@ -681,7 +670,6 @@ async function runCampaignPurge() {
     }
   } catch (e) {
     log.error('CRON', 'runCampaignPurge falhou', { erro: e.message })
-    // Remove o lock para tentar novamente na próxima janela
     await redis.del(PURGE_LOCK_KEY).catch(() => {})
   }
 }
@@ -693,7 +681,7 @@ async function processSingleScheduled(sc) {
   }
 
   const effectiveMessage = sc.message_override || sc.message || ''
-  const campaignId = require('crypto').randomBytes(10).toString('hex')
+  const campaignId = crypto.randomBytes(10).toString('hex')
 
   log.campaign('CRON', 'Disparando agendamento', {
     schedule: sc.id.slice(0, 8) + '…',
@@ -755,7 +743,7 @@ async function processSingleScheduled(sc) {
 async function recoverZombieCampaigns() {
   if (!CRON_ENABLED) return
   try {
-    const active = await db.getActiveCampaigns()
+    const active  = await db.getActiveCampaigns()
     const running = active.filter(c => c.status === 'running')
     if (!running.length) return
 
@@ -763,15 +751,11 @@ async function recoverZombieCampaigns() {
 
     for (const c of running) {
       try {
-        const [waiting, active_jobs, delayed] = await Promise.all([
-          q.getWaitingCount(),
-          q.getActiveCount(),
-          q.getDelayedCount(),
-        ])
-        const totalQueued = waiting + active_jobs + delayed
+        const jobs = await q.getJobs(['waiting', 'active', 'delayed'])
+        const pendingForCampaign = jobs.filter(j => j?.data?.campaignId === c.id).length
         const ageMs = Date.now() - new Date(c.updated_at || c.created_at).getTime()
 
-        if (totalQueued === 0 && ageMs > 5 * 60 * 1000) {
+        if (pendingForCampaign === 0 && ageMs > 5 * 60 * 1000) {
           const { sent, failed, canceled } = await getCounters(c.id)
           const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
           log.warn('WORKER', 'Campanha zumbi detectada no boot — finalizando', {
