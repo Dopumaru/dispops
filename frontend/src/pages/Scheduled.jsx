@@ -401,15 +401,16 @@ export function Scheduled({ toast }) {
 
       {modal && (
         <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
-          <div className="modal" style={{ maxWidth: 860, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+          {/* Sem maxHeight nem display:flex — o modal cresce livremente e o backdrop rola */}
+          <div className="modal modal-wide">
             <div className="modal-header">
               <span className="modal-title">Novo agendamento</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', flex: 1, minHeight: 0 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px' }}>
               {/* Esquerda: formulário */}
-              <form id="sched-form" onSubmit={create} style={{ overflowY: 'auto', padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
+              <form id="sched-form" onSubmit={create} style={{ padding: '20px 24px', borderRight: '1px solid var(--border)' }}>
 
                 <div className="grid-2">
                   <div className="form-group">
@@ -565,7 +566,7 @@ export function Scheduled({ toast }) {
               </form>
 
               {/* Direita: prévia + teste */}
-              <div style={{ overflowY: 'auto', padding: '20px 16px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: 0 }}>
+              <div style={{ padding: '20px 16px', background: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: 0 }}>
                 <MessagePreview
                   type={form.type}
                   message={form.message}
