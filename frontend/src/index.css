@@ -73,9 +73,6 @@ html, body {
   grid-template-columns: var(--sidebar-w) 1fr;
   grid-template-rows: var(--topbar-h) 1fr;
   height: 100vh;
-  /* overflow:clip em vez de overflow:hidden — impede scroll do layout
-     mas NÃO cria stacking context, então position:fixed dos modais
-     funciona corretamente em toda a tela */
   overflow: clip;
 }
 
@@ -758,11 +755,11 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
 /* ═══════════════════════════════════════
    MODAL
-   Estratégia: o backdrop é o container
-   rolável (overflow-y: auto). O .modal
-   NÃO tem max-height nem overflow — ele
-   cresce livremente e o backdrop rola.
-   Isso evita qualquer corte de conteúdo.
+   Regra de ouro: NUNCA colocar max-height
+   nem overflow no .modal. O backdrop
+   (position:fixed, overflow-y:auto) é
+   quem rola — em qualquer breakpoint.
+   O .modal cresce livremente.
 ═══════════════════════════════════════ */
 .modal-backdrop {
   position: fixed;
@@ -784,11 +781,8 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   border-radius: var(--radius-xl);
   width: 100%;
   max-width: 540px;
-  /* sem max-height, sem overflow — o modal cresce o quanto precisar */
   box-shadow: var(--shadow-lg);
   animation: scaleIn 0.18s cubic-bezier(0.16,1,0.3,1);
-  /* margin: auto empurra para o centro vertical quando o conteúdo
-     é menor que o viewport; quando é maior, fica no topo com padding */
   margin: auto;
   flex-shrink: 0;
 }
@@ -1028,7 +1022,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 .char-count.warn { color: var(--yellow); }
 
 /* ═══════════════════════════════════════
-   DASHBOARD — grid inferior (Próx. agendamento + Últimas campanhas)
+   DASHBOARD — grid inferior
 ═══════════════════════════════════════ */
 .dashboard-bottom-grid {
   display: grid;
@@ -1038,7 +1032,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 }
 
 /* ═══════════════════════════════════════
-   DISPAROS — grid novo disparo (form + prévia)
+   DISPAROS — grid novo disparo
 ═══════════════════════════════════════ */
 .campaigns-new-grid {
   display: grid;
@@ -1048,7 +1042,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 }
 
 /* ═══════════════════════════════════════
-   ACTIVE CAMPAIGN CARD (Dashboard + Disparos)
+   ACTIVE CAMPAIGN CARD
 ═══════════════════════════════════════ */
 .active-campaign-card {
   background: var(--bg2);
@@ -1064,16 +1058,12 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 ═══════════════════════════════════════ */
 @media (max-width: 768px) {
 
-  /* Layout: colapsa para 1 coluna, sidebar sai do fluxo */
   .layout {
     grid-template-columns: 1fr;
     grid-template-rows: var(--topbar-h) 1fr;
   }
 
-  /* Topbar: brand ocupa o espaço todo, sem border-right */
-  .topbar {
-    padding: 0 16px;
-  }
+  .topbar { padding: 0 16px; }
 
   .topbar-brand {
     width: auto;
@@ -1083,17 +1073,14 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     gap: 8px;
   }
 
-  /* Hambúrguer visível no mobile */
   .topbar-hamburger {
     display: flex;
-    order: -1; /* fica antes do logo */
+    order: -1;
     margin-right: 4px;
   }
 
-  /* Labels da topbar somem no mobile para economizar espaço */
   .topbar-page-label { display: none; }
 
-  /* Sidebar: posição fixa, entra da esquerda como drawer */
   .sidebar {
     position: fixed;
     top: 0;
@@ -1108,96 +1095,66 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     padding-top: calc(var(--topbar-h) + 8px);
   }
 
-  /* Sidebar aberta (classe adicionada via JS) */
-  .sidebar.open {
-    transform: translateX(0);
-  }
+  .sidebar.open { transform: translateX(0); }
 
-  /* Conteúdo principal ocupa a tela toda */
-  .main {
-    grid-column: 1 / -1;
-  }
+  .main { grid-column: 1 / -1; }
 
-  /* Page: padding menor no mobile */
-  .page {
-    padding: 20px 16px;
-  }
+  .page { padding: 20px 16px; }
 
-  /* page-header: empilha verticalmente se não couber */
   .page-header {
     flex-wrap: wrap;
     margin-bottom: 20px;
   }
 
-  /* Grids: colapsa para 1 coluna */
-  .grid-2,
-  .grid-3 {
-    grid-template-columns: 1fr;
-  }
+  .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  .input-row-2, .input-row-3 { grid-template-columns: 1fr; }
 
-  /* Input rows: colapsa para 1 coluna */
-  .input-row-2,
-  .input-row-3 {
-    grid-template-columns: 1fr;
-  }
-
-  /* Stats grid: mínimo menor para caber 2 por linha no mobile */
   .stats-grid {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 10px;
   }
 
-  /* ── Dashboard: grid inferior vira 1 coluna ─── */
   .dashboard-bottom-grid {
     grid-template-columns: 1fr;
     gap: 14px;
     margin-top: 14px;
   }
 
-  /* ── Disparos: grid novo disparo vira 1 coluna ─── */
   .campaigns-new-grid {
     grid-template-columns: 1fr;
     gap: 14px;
   }
 
-  /* ── Disparos: grid de botões inline colapsa ─── */
-  /* "Texto | Tipo(90px) | URL/Param | X" → 2 linhas no mobile */
   .btn-row-mobile {
     grid-template-columns: 1fr 32px !important;
     grid-template-rows: auto auto;
   }
-  /* Texto: linha 1 col 1 */
   .btn-row-mobile > *:nth-child(1) { grid-column: 1; grid-row: 1; }
-  /* Botão X: linha 1 col 2 */
   .btn-row-mobile > *:nth-child(4) { grid-column: 2; grid-row: 1; }
-  /* Select tipo: linha 2 col 1-2 span */
   .btn-row-mobile > *:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
-  /* Input URL/param: linha 3 col 1-2 span */
   .btn-row-mobile > *:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
 
-  /* ── Dashboard/Disparos: cards de campanha ativa ─── */
-  .active-campaign-card {
-    padding: 12px 14px;
-  }
+  .active-campaign-card { padding: 12px 14px; }
 
-  /* Modal mobile: sobe do rodapé como bottom sheet */
+  /* ── MODAL MOBILE ───────────────────────────────────────────────
+     Mesma regra do desktop: backdrop rola, modal cresce livremente.
+     Apresentação como bottom sheet (sobe do rodapé), mas SEM
+     max-height nem overflow no .modal — sem corte de conteúdo.
+  ─────────────────────────────────────────────────────────────── */
   .modal-backdrop {
     align-items: flex-end;
     padding: 0;
-    overflow-y: hidden;
+    /* overflow-y: auto mantido do estilo base — não sobrescrever */
   }
 
   .modal,
   .modal-wide {
     max-width: 100%;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    /* no mobile o modal tem altura máxima e rola internamente */
-    max-height: 90vh;
-    overflow-y: auto;
     margin: 0;
+    /* NÃO definir max-height nem overflow aqui — nunca */
   }
 
-  /* Toast: largura menor */
   .toast {
     min-width: 260px;
     max-width: calc(100vw - 32px);
@@ -1209,7 +1166,6 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     left: 16px;
   }
 
-  /* Tabs: scroll horizontal se não couber */
   .tabs {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -1231,12 +1187,10 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
     grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   }
 
-  /* Tablet: grid inferior do dashboard ainda cabe em 2 colunas */
   .dashboard-bottom-grid {
     grid-template-columns: 1fr 1fr;
   }
 
-  /* Tablet: disparos colapsa pois 360px de prévia fica apertado */
   .campaigns-new-grid {
     grid-template-columns: 1fr;
   }
