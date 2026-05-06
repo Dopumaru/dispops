@@ -441,7 +441,7 @@ export function Scheduled({ toast, registerNew }) {
         </div>
 
         <div className="modal-body" style={{ padding: 0 }}>
-          <div className="sched-modal-grid">
+          <div className="sched-modal-grid" style={{ minHeight: 0 }}>
             <form id="sched-form" onSubmit={create} style={{ padding: '20px 20px' }}>
 
               <div className="sched-row-2">
