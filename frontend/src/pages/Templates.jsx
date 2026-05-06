@@ -1,32 +1,16 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check } from 'lucide-react'
+import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'lucide-react'
 import { MsgEditor, MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
-
-const STORAGE_KEY = 'dispops_templates'
-
-function loadTemplates() {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_KEY)
-    return raw ? JSON.parse(raw) : []
-  } catch { return [] }
-}
-
-function saveTemplates(list) {
-  try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(list)) } catch {}
-}
-
-function uid() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
-}
 
 const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [], bot_id: '' }
 
 function TemplateFormModal({ initial, onSave, onClose, toast }) {
-  const [form, setForm] = useState(initial || EMPTY_FORM)
+  const [form, setForm]       = useState(initial || EMPTY_FORM)
   const [buttons, setButtons] = useState(initial?.buttons || [])
-  const [bots, setBots] = useState([])
+  const [bots, setBots]       = useState([])
+  const [saving, setSaving]   = useState(false)
 
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
@@ -37,10 +21,17 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
   const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
-  function save() {
+  async function save() {
     if (!form.name.trim())    { toast('Informe um nome para o template', 'err'); return }
-    if (!form.message.trim()) { toast('A mensagem não pode estar vazia', 'err'); return }
-    onSave({ ...form, buttons })
+    if (!form.message.trim() && form.fileType === 'text') {
+      toast('A mensagem não pode estar vazia', 'err'); return
+    }
+    setSaving(true)
+    try {
+      await onSave({ ...form, buttons })
+    } finally {
+      setSaving(false)
+    }
   }
 
   return createPortal(
@@ -130,9 +121,12 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
         </div>
 
         <div className="modal-footer">
-          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn btn-primary" onClick={save}>
-            <Check size={13} /> {initial?.id ? 'Salvar alterações' : 'Criar template'}
+          <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancelar</button>
+          <button className="btn btn-primary" onClick={save} disabled={saving}>
+            {saving
+              ? <><Loader2 size={13} className="spin" /> Salvando…</>
+              : <><Check size={13} /> {initial?.id ? 'Salvar alterações' : 'Criar template'}</>
+            }
           </button>
         </div>
       </div>
@@ -155,6 +149,8 @@ function renderTelegramHtml(t) {
 function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
   const validBtns = (tpl.buttons || []).filter(b => b.text)
   const botName = tpl.bot_id ? bots.find(b => b.id === tpl.bot_id)?.name : null
+  const fileType = tpl.fileType || tpl.file_type || 'text'
+  const message  = tpl.message || ''
   return (
     <div className="card" style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
@@ -163,10 +159,10 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
             {tpl.name}
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
+            <span className="badge badge-gray" style={{ fontSize: 10 }}>{fileType}</span>
             {botName && <span className="badge badge-blue" style={{ fontSize: 10 }}>{botName}</span>}
             {validBtns.length > 0 && <span className="badge badge-blue" style={{ fontSize: 10 }}>{validBtns.length} botão{validBtns.length > 1 ? 'ões' : ''}</span>}
-            <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{(tpl.message || '').replace(/<[^>]+>/g, '').slice(0, 60)}{tpl.message?.length > 60 ? '…' : ''}</span>
+            <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{message.replace(/<[^>]+>/g, '').slice(0, 60)}{message.length > 60 ? '…' : ''}</span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
@@ -176,9 +172,9 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
         </div>
       </div>
 
-      {tpl.message && (
+      {message && (
         <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '10px 12px', fontSize: 12, color: 'var(--text)', lineHeight: 1.6, maxHeight: 80, overflow: 'hidden', position: 'relative' }}>
-          <div dangerouslySetInnerHTML={{ __html: renderTelegramHtml(tpl.message) }} />
+          <div dangerouslySetInnerHTML={{ __html: renderTelegramHtml(message) }} />
           <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 24, background: 'linear-gradient(transparent, var(--bg3))' }} />
         </div>
       )}
@@ -186,37 +182,79 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
   )
 }
 
+// Normaliza template vindo da API (snake_case) para o formato interno (camelCase)
+function normalizeTemplate(t) {
+  return {
+    ...t,
+    fileType: t.fileType || t.file_type || 'text',
+    fileUrl:  t.fileUrl  || t.file_url  || '',
+    buttons:  t.buttons  || [],
+    bot_id:   t.bot_id   || '',
+  }
+}
+
 export function Templates({ toast }) {
-  const [templates, setTemplates] = useState(loadTemplates)
+  const [templates, setTemplates] = useState([])
+  const [loading, setLoading]     = useState(true)
   const [modal, setModal]         = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
   const [search, setSearch]       = useState('')
   const [bots, setBots]           = useState([])
 
-  useEffect(() => {
-    api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
-  }, [])
-
-  function persist(list) {
-    setTemplates(list)
-    saveTemplates(list)
-  }
-
-  function handleSave(data) {
-    if (data.id) {
-      persist(templates.map(t => t.id === data.id ? { ...data } : t))
-      toast('Template atualizado', 'ok')
-    } else {
-      persist([...templates, { ...data, id: uid(), createdAt: new Date().toISOString() }])
-      toast('Template criado', 'ok')
+  const fetchTemplates = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await api.listTemplates()
+      setTemplates((data.templates || []).map(normalizeTemplate))
+    } catch (err) {
+      toast(`Erro ao carregar templates: ${err.message}`, 'err')
+    } finally {
+      setLoading(false)
     }
-    setModal(null)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    fetchTemplates()
+    api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
+  }, [fetchTemplates])
+
+  async function handleSave(data) {
+    const payload = {
+      name:      data.name,
+      file_type: data.fileType || 'text',
+      message:   data.message  || '',
+      file_url:  data.fileUrl  || null,
+      buttons:   data.buttons  || [],
+      bot_id:    data.bot_id   || null,
+    }
+
+    try {
+      if (data.id) {
+        // Edição: delete + recria (API só expõe POST e DELETE)
+        await api.deleteTemplate(data.id)
+        await api.saveTemplate(payload)
+        toast('Template atualizado', 'ok')
+      } else {
+        await api.saveTemplate(payload)
+        toast('Template criado', 'ok')
+      }
+      setModal(null)
+      await fetchTemplates()
+    } catch (err) {
+      toast(`Erro ao salvar template: ${err.message}`, 'err')
+      throw err // re-throw para o modal manter o botão de loading correto
+    }
   }
 
-  function handleDelete(id) {
+  async function handleDelete(id) {
     if (!confirm('Excluir este template?')) return
-    persist(templates.filter(t => t.id !== id))
-    toast('Template excluído', 'ok')
+    try {
+      await api.deleteTemplate(id)
+      toast('Template excluído', 'ok')
+      setTemplates(prev => prev.filter(t => t.id !== id))
+    } catch (err) {
+      toast(`Erro ao excluir template: ${err.message}`, 'err')
+    }
   }
 
   const filtered = templates.filter(t =>
@@ -248,7 +286,14 @@ export function Templates({ toast }) {
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {loading ? (
+        <div className="card">
+          <div className="empty">
+            <Loader2 size={28} className="spin" style={{ opacity: 0.5 }} />
+            <div className="empty-title" style={{ marginTop: 12 }}>Carregando templates…</div>
+          </div>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="card">
           <div className="empty">
             <BookTemplate size={32} />
@@ -291,11 +336,11 @@ export function Templates({ toast }) {
       {previewItem && createPortal(
         <MessagePreviewModal
           item={{
-            message: previewItem.message,
-            type: previewItem.fileType,
-            file_url: previewItem.fileUrl,
-            buttons: previewItem.buttons,
-            label: previewItem.name,
+            message:  previewItem.message,
+            type:     previewItem.fileType || previewItem.file_type,
+            file_url: previewItem.fileUrl  || previewItem.file_url,
+            buttons:  previewItem.buttons,
+            label:    previewItem.name,
           }}
           onClose={() => setPreviewItem(null)}
         />,
@@ -307,27 +352,31 @@ export function Templates({ toast }) {
 
 /* ── TemplatePickerModal — usado em Campaigns.jsx e Scheduled.jsx ──────────── */
 export function TemplatePickerModal({ botId, onApply, onClose }) {
-  const allTemplates = loadTemplates()
-  const [search, setSearch] = useState('')
-  const [hovered, setHovered] = useState(null)
+  const [allTemplates, setAllTemplates] = useState([])
+  const [loading, setLoading]           = useState(true)
+  const [search, setSearch]             = useState('')
+  const [hovered, setHovered]           = useState(null)
 
-  const visible = botId
-    ? allTemplates.filter(t => !t.bot_id || t.bot_id === botId)
-    : allTemplates
+  useEffect(() => {
+    api.listTemplates(botId || undefined)
+      .then(d => setAllTemplates((d.templates || []).map(normalizeTemplate)))
+      .catch(() => {})
+      .finally(() => setLoading(false))
+  }, [botId])
 
   const sorted = botId
     ? [
-        ...visible.filter(t => t.bot_id === botId),
-        ...visible.filter(t => !t.bot_id),
+        ...allTemplates.filter(t => t.bot_id === botId),
+        ...allTemplates.filter(t => !t.bot_id),
       ]
-    : visible
+    : allTemplates
 
   const filtered = sorted.filter(t =>
     t.name.toLowerCase().includes(search.toLowerCase()) ||
     (t.message || '').toLowerCase().includes(search.toLowerCase())
   )
 
-  const hasBotTemplates = botId && sorted.some(t => t.bot_id === botId)
+  const hasBotTemplates    = botId && sorted.some(t => t.bot_id === botId)
   const hasGlobalTemplates = sorted.some(t => !t.bot_id)
 
   function renderList(list) {
@@ -348,7 +397,7 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
           <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text)', flex: 1 }}>{tpl.name}</span>
-          <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType}</span>
+          <span className="badge badge-gray" style={{ fontSize: 10 }}>{tpl.fileType || tpl.file_type}</span>
           {tpl.bot_id && <span className="badge badge-blue" style={{ fontSize: 10 }}>Este bot</span>}
         </div>
         {tpl.message && (
@@ -383,7 +432,12 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
         </div>
 
         <div style={{ maxHeight: 380, overflowY: 'auto', padding: '8px 24px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {allTemplates.length === 0 ? (
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: '32px 0', color: 'var(--muted)', fontSize: 13 }}>
+              <Loader2 size={24} className="spin" style={{ margin: '0 auto 8px', opacity: 0.5 }} />
+              <div>Carregando templates…</div>
+            </div>
+          ) : allTemplates.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '32px 0', color: 'var(--muted)', fontSize: 13 }}>
               <BookTemplate size={28} style={{ margin: '0 auto 8px', opacity: 0.4 }} />
               <div>Nenhum template criado ainda.</div>
