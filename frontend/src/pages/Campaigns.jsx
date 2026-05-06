@@ -437,7 +437,7 @@ function SheetsLeadsPicker({ sheets, sheetsId, onSheetsId, sheetsTag, onSheetsTa
 }
 
 /* ── Campaigns ──────────────────────────────────────────────────────────────────────── */
-export function Campaigns({ toast }) {
+export function Campaigns({ toast, registerNew }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
   const [sheets, setSheets]   = useState([])
@@ -463,6 +463,12 @@ export function Campaigns({ toast }) {
   const csvRef = useRef()
 
   const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount : sheetsTotal
+
+  // Registra ação de ir para aba "novo disparo" no atalho N
+  useEffect(() => {
+    registerNew?.(() => setTab('new'))
+    return () => registerNew?.(null)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleFileTypeChange(newType) {
     setF('fileType', newType)
