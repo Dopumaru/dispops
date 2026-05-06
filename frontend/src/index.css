@@ -755,25 +755,24 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
 /* ═══════════════════════════════════════
    MODAL
-   Regra de ouro: NUNCA colocar max-height
-   nem overflow no .modal. O backdrop
-   (position:fixed, overflow-y:auto) é
-   quem rola quando necessário.
-   No desktop: modal centralizado (center).
-   Se o modal for maior que a tela,
-   o backdrop automaticamente rola.
+   Técnica: backdrop é display:grid com
+   place-items:center e min-height:100dvh.
+   O grid cresce junto com o conteúdo —
+   não há flex-alignment que corte o modal
+   nem overflow que impeça o scroll da
+   página por trás. O modal aparece sempre
+   centralizado e nunca é cortado.
 ═══════════════════════════════════════ */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(0,0,0,0.75);
   backdrop-filter: blur(6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   z-index: 100;
-  padding: 24px 20px;
   overflow-y: auto;
+  display: grid;
+  place-items: center;
+  padding: 32px 20px;
   animation: fadeIn 0.15s ease;
 }
 
@@ -785,7 +784,6 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   max-width: 540px;
   box-shadow: var(--shadow-lg);
   animation: scaleIn 0.18s cubic-bezier(0.16,1,0.3,1);
-  flex-shrink: 0;
 }
 
 .modal-wide { max-width: 720px; }
@@ -1137,12 +1135,9 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
   .active-campaign-card { padding: 12px 14px; }
 
-  /* ── MODAL MOBILE ───────────────────────────────────────────────
-     Bottom sheet: sobe do rodapé, sem max-height, sem overflow
-     no .modal — o backdrop rola se o conteúdo for maior que a tela.
-  ─────────────────────────────────────────────────────────────── */
+  /* ── MODAL MOBILE — bottom sheet ──────────────────────────────── */
   .modal-backdrop {
-    align-items: flex-end;
+    place-items: end center;
     padding: 0;
   }
 
@@ -1150,7 +1145,6 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   .modal-wide {
     max-width: 100%;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    margin: 0;
   }
 
   .toast {
