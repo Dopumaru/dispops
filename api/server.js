@@ -2,7 +2,7 @@
 'use strict'
 
 // ── Validação de variáveis de ambiente obrigatórias ─────────────────────────────────────
-const REQUIRED_ENV = ['ADMIN_PASSWORD', 'INTERNAL_KEY']
+const REQUIRED_ENV = ['ADMIN_PASSWORD', 'INTERNAL_KEY', 'REDIS_PASSWORD']
 for (const key of REQUIRED_ENV) {
   if (!process.env[key]) {
     console.error(`❌ Variável de ambiente obrigatória não definida: ${key}`)
@@ -351,7 +351,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     httpOnly: true,
     secure:   IS_PRODUCTION,
     maxAge:   SESSION_TTL_SEC * 1000,
-    sameSite: 'lax',
+    sameSite: 'strict',
   })
   log.ok('API', 'Login realizado', { ip })
   return res.json({ ok: true, token })
@@ -1108,7 +1108,17 @@ app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
 })
 
 // ── Health ──────────────────────────────────────────────────────────────────────────────
-app.get('/health', (req, res) => res.json({ ok: true, service: 'dispops-api' }))
+// Faz PING no Redis para garantir que a dependência crítica está up.
+// Retorna 503 se o Redis estiver inacessível — compatível com load balancers e healthchecks.
+app.get('/health', async (req, res) => {
+  try {
+    await redis.ping()
+    return res.json({ ok: true, service: 'dispops-api', redis: 'up' })
+  } catch (e) {
+    log.error('API', '/health Redis indisponível', { erro: e.message })
+    return res.status(503).json({ ok: false, service: 'dispops-api', redis: 'down', error: e.message })
+  }
+})
 
 // ── Static ─────────────────────────────────────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
