@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'lucide-react'
-import { MsgEditor, MessagePreviewModal } from './Campaigns'
+import { MsgEditor, MessagePreviewModal } from '../components/MessageEditor'
 import { api } from '../lib/api'
 
 const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [], bot_id: '' }
@@ -182,7 +182,6 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
   )
 }
 
-// Normaliza template vindo da API (snake_case) para o formato interno (camelCase)
 function normalizeTemplate(t) {
   return {
     ...t,
@@ -230,7 +229,6 @@ export function Templates({ toast }) {
 
     try {
       if (data.id) {
-        // Edição: delete + recria (API só expõe POST e DELETE)
         await api.deleteTemplate(data.id)
         await api.saveTemplate(payload)
         toast('Template atualizado', 'ok')
@@ -242,7 +240,7 @@ export function Templates({ toast }) {
       await fetchTemplates()
     } catch (err) {
       toast(`Erro ao salvar template: ${err.message}`, 'err')
-      throw err // re-throw para o modal manter o botão de loading correto
+      throw err
     }
   }
 
@@ -350,7 +348,7 @@ export function Templates({ toast }) {
   )
 }
 
-/* ── TemplatePickerModal — usado em Campaigns.jsx e Scheduled.jsx ──────────── */
+/* ── TemplatePickerModal ──────────────────────────────────────────────────── */
 export function TemplatePickerModal({ botId, onApply, onClose }) {
   const [allTemplates, setAllTemplates] = useState([])
   const [loading, setLoading]           = useState(true)
