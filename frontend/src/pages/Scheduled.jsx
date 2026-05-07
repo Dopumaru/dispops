@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil } from 'lucide-react'
-import { TestSender, MessagePreviewModal } from './Campaigns'
+import { TestSender, MessagePreviewModal } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
 function StatusBadge({ status }) {
@@ -197,7 +197,6 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
   )
 }
 
-/* ── EditMessageModal ───────────────────────────────────────────────────────────────────── */
 function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
   const [message, setMessage] = useState(schedule.message || '')
   const [buttons, setButtons] = useState(() => {
@@ -244,7 +243,6 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0 }}>
-          {/* Esquerda: editor */}
           <div style={{ padding: '20px 20px', borderRight: '1px solid var(--border)' }}>
             <div className="form-group">
               <label className="label">{fileType === 'text' ? 'Mensagem' : 'Legenda'}</label>
@@ -281,7 +279,6 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
             </div>
           </div>
 
-          {/* Direita: prévia */}
           <div style={{ padding: '20px 20px', background: 'var(--bg3)' }}>
             <MessagePreview
               type={fileType}
@@ -329,7 +326,6 @@ export function Scheduled({ toast, registerNew }) {
   const [buttons, setButtons]   = useState([])
   const [csvFile, setCsvFile]   = useState(null)
 
-  // Registra openModal no ref global para o atalho N
   useEffect(() => {
     registerNew?.(openModal)
     return () => registerNew?.(null)

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Eye, X, Image, Video, Mic, FileText } from 'lucide-react'
+import { Eye, X, Image, Video, Mic, FileText, Send, Upload } from 'lucide-react'
 
 function renderTelegramHtml(t) {
   if (!t) return ''
@@ -146,6 +146,98 @@ export function MessagePreviewModal({ item, onClose }) {
           <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
         </div>
       </div>
+    </div>
+  )
+}
+
+export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
+  const [telegramId, setTelegramId] = useState('')
+  const [sending, setSending] = useState(false)
+  const fileRef = useRef()
+  const acceptMap = { photo: 'image/*', video: 'video/*', audio: 'audio/*', voice: 'audio/*', document: '*/*', video_note: 'video/*' }
+  useEffect(() => { if (onSelectedFile) onSelectedFile(null) }, [fileType]) // eslint-disable-line react-hooks/exhaustive-deps
+  async function sendTest() {
+    if (!botId)      { toast('Selecione um bot', 'err'); return }
+    if (!telegramId) { toast('Informe seu Telegram ID', 'err'); return }
+    if (fileType !== 'text' && !selectedFile && !fileUrl) { toast('Selecione um arquivo ou informe um file_id', 'err'); return }
+    setSending(true)
+    try {
+      const bot = bots.find(b => b.id === botId)
+      if (!bot) throw new Error('Bot não encontrado')
+      const validBtns = (buttons || []).filter(b => b.text && b.value)
+      const reply_markup = validBtns.length > 0
+        ? JSON.stringify({ inline_keyboard: validBtns.map(b => ([{ text: b.text, url: b.type === 'url' ? b.value : `https://t.me/${b.value}` }])) })
+        : null
+      if (fileType === 'text') {
+        const params = new URLSearchParams({ chat_id: telegramId, text: message || 'Teste', parse_mode: 'HTML' })
+        if (reply_markup) params.append('reply_markup', reply_markup)
+        const res = await fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, { method: 'POST', body: params })
+        const data = await res.json()
+        if (!data.ok) throw new Error(data.description || 'Erro')
+        toast('Teste enviado!', 'ok')
+      } else {
+        const methodMap = { photo: 'sendPhoto', video: 'sendVideo', audio: 'sendAudio', document: 'sendDocument', voice: 'sendVoice', video_note: 'sendVideoNote', animation: 'sendAnimation' }
+        const fieldMap  = { photo: 'photo', video: 'video', audio: 'audio', document: 'document', voice: 'voice', video_note: 'video_note', animation: 'animation' }
+        const method = methodMap[fileType] || 'sendDocument'
+        const field  = fieldMap[fileType]  || 'document'
+        const fd = new FormData()
+        fd.append('chat_id', telegramId)
+        if (selectedFile) fd.append(field, selectedFile); else fd.append(field, fileUrl)
+        if (message && fileType !== 'video_note') fd.append('caption', message)
+        if (reply_markup) fd.append('reply_markup', reply_markup)
+        if (['photo', 'video', 'audio', 'document', 'voice', 'animation'].includes(fileType)) fd.append('parse_mode', 'HTML')
+        const res  = await fetch(`https://api.telegram.org/bot${bot.token}/${method}`, { method: 'POST', body: fd })
+        const data = await res.json()
+        if (!data.ok) throw new Error(data.description || 'Erro')
+        const msg = data.result
+        const cid = msg.photo ? msg.photo[msg.photo.length - 1].file_id
+          : msg.video?.file_id || msg.audio?.file_id || msg.document?.file_id || msg.voice?.file_id || msg.video_note?.file_id || msg.animation?.file_id || null
+        if (cid) { onFileUrl(cid); toast('Teste enviado e file_id capturado!', 'ok') }
+        else toast('Teste enviado!', 'ok')
+      }
+    } catch (e) { toast(e.message, 'err') }
+    finally { setSending(false) }
+  }
+  return (
+    <div className="card">
+      <div className="card-title">Enviar teste</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+        <div style={{ flex: 1 }}>
+          <label className="label">Telegram ID</label>
+          <input className="input" placeholder="123456789" value={telegramId} onChange={e => setTelegramId(e.target.value)} />
+        </div>
+        <button type="button" className="btn btn-primary" disabled={sending} onClick={sendTest} style={{ flexShrink: 0 }}>
+          <Send size={13} /> {sending ? 'Enviando...' : 'Enviar'}
+        </button>
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>Use @userinfobot para descobrir seu ID</div>
+      {fileType !== 'text' && (
+        <div style={{ marginTop: 14 }}>
+          <div className="divider" style={{ margin: '0 0 14px' }} />
+          <input ref={fileRef} type="file" accept={acceptMap[fileType] || '*/*'} style={{ display: 'none' }}
+            onChange={e => { if (e.target.files[0] && onSelectedFile) onSelectedFile(e.target.files[0]) }} />
+          {selectedFile ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8 }}>
+              <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+              <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selectedFile.name}</span>
+              <button type="button" onClick={() => onSelectedFile && onSelectedFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
+            </div>
+          ) : fileUrl ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'rgba(16,185,129,0.06)', borderRadius: 8, border: '1px solid rgba(16,185,129,0.2)', marginBottom: 8 }}>
+              <span style={{ fontSize: 11, color: 'var(--green)', flex: 1, fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>✓ {fileUrl.slice(0, 28)}…</span>
+              <button type="button" onClick={() => onFileUrl('')} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
+            </div>
+          ) : null}
+          <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center', marginBottom: 12 }}
+            onClick={() => fileRef.current.click()}>
+            <Upload size={13} /> {selectedFile ? 'Trocar arquivo' : 'Selecionar arquivo'}
+          </button>
+          <div>
+            <label className="label">Ou cole um file_id</label>
+            <input className="input" placeholder="AgACAgIAAxk..." value={fileUrl} onChange={e => onFileUrl(e.target.value)} />
+          </div>
+        </div>
+      )}
     </div>
   )
 }
