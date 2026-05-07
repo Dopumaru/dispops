@@ -2,7 +2,7 @@
 'use strict'
 
 // ── Validação de variáveis obrigatórias no boot ──────────────────────────────
-const REQUIRED_ENV = ['INTERNAL_KEY', 'API_INTERNAL_URL']
+const REQUIRED_ENV = ['INTERNAL_KEY', 'API_INTERNAL_URL', 'REDIS_PASSWORD']
 for (const key of REQUIRED_ENV) {
   if (!process.env[key]) {
     console.error(`❌ Variável de ambiente obrigatória não definida: ${key}`)
@@ -561,7 +561,7 @@ const worker = new Worker(
         return { ok: false, throttled: true }
       }
 
-      if (err._forceFatal || isFatalTelegramError(err)) {
+      if (err?._forceFatal || isFatalTelegramError(err)) {
         log.info('WORKER', 'Erro fatal — lead ignorado', {
           chatId: data.chatId,
           motivo: msg.slice(0, 80),
