@@ -1,6 +1,15 @@
 // worker/worker.js — worker de disparos para dispops
 'use strict'
 
+// ── Validação de variáveis obrigatórias no boot ──────────────────────────────
+const REQUIRED_ENV = ['INTERNAL_KEY', 'API_INTERNAL_URL']
+for (const key of REQUIRED_ENV) {
+  if (!process.env[key]) {
+    console.error(`❌ Variável de ambiente obrigatória não definida: ${key}`)
+    process.exit(1)
+  }
+}
+
 const { Worker, Queue: BullQueue } = require('bullmq')
 const TelegramBot  = require('node-telegram-bot-api')
 const { makeRedis, redis, releaseBotLock } = require('../shared/redis')
@@ -14,7 +23,8 @@ const WORKER_NAME        = process.env.WORKER_NAME        || `dispops-worker-${p
 const WORKER_CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || '30')
 const DEFAULT_TOKEN      = process.env.TELEGRAM_BOT_TOKEN || ''
 const CRON_INTERVAL_MS   = parseInt(process.env.CRON_INTERVAL_MS   || '15000')
-const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   || 'http://dispops-api:3000'
+const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   // obrigatório — validado no boot
+const INTERNAL_KEY       = process.env.INTERNAL_KEY       // obrigatório — validado no boot
 const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
 const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
@@ -34,7 +44,7 @@ log.boot('WORKER', `${WORKER_NAME} iniciando`, {
 // ── Fila compartilhada (para leitura de contagens) ────────────────────────────
 const sharedQueue = new BullQueue('dispops', { connection: makeRedis() })
 
-// ── AIMD ──────────────────────────────────────────────────────────────────────
+// ── AIMD ────────────────────────────────────────────────────────────────────
 
 const AIMD_MIN            = 1
 const AIMD_MAX            = 28
@@ -163,7 +173,7 @@ async function buildReplyMarkup(bot, tokenKey, buttons) {
   return { inline_keyboard: row.map(btn => [btn]) }
 }
 
-// ── Cancelamento e Pausa ──────────────────────────────────────────────────────
+// ── Cancelamento e Pausa ──────────────────────────────────────────────────────────
 
 async function isCampaignCanceled(campaignId) {
   if (!campaignId) return false
@@ -203,7 +213,7 @@ async function waitWhilePaused(campaignId) {
   }
 }
 
-// ── Contadores ────────────────────────────────────────────────────────────────
+// ── Contadores ────────────────────────────────────────────────────────────────────
 
 async function incCampaign(campaignId, field) {
   if (!campaignId) return
@@ -221,7 +231,7 @@ async function getCounters(campaignId) {
   }
 }
 
-// ── Parse mode ────────────────────────────────────────────────────────────────
+// ── Parse mode ───────────────────────────────────────────────────────────────────
 
 function resolveParseMode(payload, text, caption) {
   if (payload.parseMode) return payload.parseMode
@@ -231,7 +241,7 @@ function resolveParseMode(payload, text, caption) {
   return undefined
 }
 
-// ── Erros fatais do Telegram ──────────────────────────────────────────────────
+// ── Erros fatais do Telegram ──────────────────────────────────────────────────────────
 
 const FATAL_REGEX = new RegExp(
   [
@@ -259,7 +269,7 @@ function isFatalTelegramError(err) {
   return FATAL_REGEX.test(msg) || FATAL_REGEX.test(desc)
 }
 
-// ── Tipos de mídia ────────────────────────────────────────────────────────────
+// ── Tipos de mídia ──────────────────────────────────────────────────────────────────
 
 const MEDIA_CAPS = {
   text:       { caption: false, markup: true,  fileReq: false },
@@ -272,7 +282,7 @@ const MEDIA_CAPS = {
   video_note: { caption: false, markup: false, fileReq: true  },
 }
 
-// ── Envio Telegram ────────────────────────────────────────────────────────────
+// ── Envio Telegram ────────────────────────────────────────────────────────────────
 
 async function sendTelegram(bot, tokenKey, payload) {
   if (await isCampaignCanceled(payload.campaignId)) return { ok: true, canceled: true }
@@ -381,7 +391,7 @@ async function logCampaignProgress(campaignId) {
   } catch { /* não bloqueia o job */ }
 }
 
-// ── Log início de campanha ────────────────────────────────────────────────────
+// ── Log início de campanha ─────────────────────────────────────────────────────────────
 
 async function logCampaignStart(campaignId) {
   if (!campaignId) return
@@ -402,7 +412,7 @@ async function logCampaignStart(campaignId) {
   } catch { /* não bloqueia */ }
 }
 
-// ── Log/finalização fim de campanha ──────────────────────────────────────────
+// ── Log/finalização fim de campanha ───────────────────────────────────────────────
 
 async function logCampaignEndIfDone(campaignId, startedAt) {
   if (!campaignId) return
@@ -441,7 +451,7 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   const successPct = total > 0 ? Math.round((sent / total) * 100) : 0
 
   if (status === 'completed') {
-    log.ok('WORKER', 'Campanha concluída', {
+    log.ok('WORKER', 'Campanha concuída', {
       id:        campaignId.slice(0, 8) + '…',
       enviados:  sent,
       falhas:    failed,
@@ -481,7 +491,7 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
   await redis.del(`dispops:campaign:${campaignId}:counters`)
 }
 
-// ── Worker principal ──────────────────────────────────────────────────────────
+// ── Worker principal ──────────────────────────────────────────────────────────────
 
 const worker = new Worker(
   'dispops',
@@ -604,7 +614,7 @@ worker.on('error', err => {
   log.error('WORKER', 'Erro interno do worker BullMQ', { erro: err.message, worker: WORKER_NAME })
 })
 
-// ── CRON: agendamentos ────────────────────────────────────────────────────────
+// ── CRON: agendamentos ──────────────────────────────────────────────────────────────
 
 const CRON_LOCK_KEY = 'dispops:cron:lock'
 const CRON_LOCK_TTL = Math.ceil(CRON_INTERVAL_MS / 1000) + 5
@@ -651,7 +661,7 @@ async function recoverStuckFetchingLeads() {
   }
 }
 
-// ── CRON: purge de campanhas antigas ─────────────────────────────────────────
+// ── CRON: purge de campanhas antigas ────────────────────────────────────────────
 
 const PURGE_LOCK_KEY = 'dispops:cron:purge_lock'
 const PURGE_LOCK_TTL = 25 * 60 * 60 // 25h em segundos
@@ -707,13 +717,15 @@ async function processSingleScheduled(sc) {
       jitterMs,
     })
 
+    // Timeout de 30s para o dispatch interno — evita que o slot do CRON fique pendurado
     const res = await fetch(`${API_INTERNAL_URL}/internal/schedule-dispatch`, {
       method:  'POST',
       headers: {
         'Content-Type':   'application/json',
-        'x-internal-key': process.env.INTERNAL_KEY || 'dispops-internal',
+        'x-internal-key': INTERNAL_KEY,
       },
       body,
+      signal: AbortSignal.timeout(30_000),
     })
 
     if (!res.ok) {
@@ -738,7 +750,7 @@ async function processSingleScheduled(sc) {
   }
 }
 
-// ── Recovery no boot ──────────────────────────────────────────────────────────
+// ── Recovery no boot ──────────────────────────────────────────────────────────────
 
 async function recoverZombieCampaigns() {
   if (!CRON_ENABLED) return
@@ -747,38 +759,40 @@ async function recoverZombieCampaigns() {
     const running = active.filter(c => c.status === 'running')
     if (!running.length) return
 
+    // Garante fechamento da fila mesmo em caso de erro
     const q = new BullQueue('dispops', { connection: makeRedis() })
+    try {
+      for (const c of running) {
+        try {
+          const jobs = await q.getJobs(['waiting', 'active', 'delayed'])
+          const pendingForCampaign = jobs.filter(j => j?.data?.campaignId === c.id).length
+          const ageMs = Date.now() - new Date(c.updated_at || c.created_at).getTime()
 
-    for (const c of running) {
-      try {
-        const jobs = await q.getJobs(['waiting', 'active', 'delayed'])
-        const pendingForCampaign = jobs.filter(j => j?.data?.campaignId === c.id).length
-        const ageMs = Date.now() - new Date(c.updated_at || c.created_at).getTime()
-
-        if (pendingForCampaign === 0 && ageMs > 5 * 60 * 1000) {
-          const { sent, failed, canceled } = await getCounters(c.id)
-          const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
-          log.warn('WORKER', 'Campanha zumbi detectada no boot — finalizando', {
-            id: c.id.slice(0, 8) + '…', status, sent, failed, canceled,
+          if (pendingForCampaign === 0 && ageMs > 5 * 60 * 1000) {
+            const { sent, failed, canceled } = await getCounters(c.id)
+            const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
+            log.warn('WORKER', 'Campanha zumbi detectada no boot — finalizando', {
+              id: c.id.slice(0, 8) + '…', status, sent, failed, canceled,
+            })
+            await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
+            await db.finalizeScheduled(c.id, status).catch(() => {})
+            if (c.bot_token) await releaseBotLock(c.bot_token, c.id).catch(() => {})
+          }
+        } catch (e) {
+          log.error('WORKER', 'recoverZombieCampaigns: erro ao checar campanha', {
+            id: c.id.slice(0, 8) + '…', erro: e.message,
           })
-          await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
-          await db.finalizeScheduled(c.id, status).catch(() => {})
-          if (c.bot_token) await releaseBotLock(c.bot_token, c.id).catch(() => {})
         }
-      } catch (e) {
-        log.error('WORKER', 'recoverZombieCampaigns: erro ao checar campanha', {
-          id: c.id.slice(0, 8) + '…', erro: e.message,
-        })
       }
+    } finally {
+      await q.close()
     }
-
-    await q.close()
   } catch (e) {
     log.error('WORKER', 'recoverZombieCampaigns falhou', { erro: e.message })
   }
 }
 
-// ── Inicia CRON ───────────────────────────────────────────────────────────────
+// ── Inicia CRON ───────────────────────────────────────────────────────────────────
 
 if (CRON_ENABLED) {
   setTimeout(async () => {
