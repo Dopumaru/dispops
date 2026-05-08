@@ -846,7 +846,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       buttons, parse_mode: parseMode || null,
       leads_source: source,
       tag_filter: tagFilter || null, sheets_url: sheetsUrl || null, sheets_tag: sheetsTag || null,
-      label_id: source === 'list' ? (req.body.listId || null) : null,
+      list_id: source === 'list' ? (req.body.listId || null) : null,
       leads_count: leadsCount, rate_per_sec: ratePerSec, status: 'pending',
       scheduled_at: new Date(scheduledAt).toISOString(), delay_minutes: delayMinutes,
       is_recurring: isRecurring === 'true' || isRecurring === true,
@@ -1158,9 +1158,9 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     await db.updateScheduledStatus(scheduleId, 'running', { campaign_id: campaignId })
 
     let leads = []
-    if (sc.leads_source === 'list' && sc.label_id) {
+    if (sc.leads_source === 'list' && sc.list_id) {
       // Carrega leads da lista persistida
-      const rawLeads = await db.loadListLeads(sc.label_id)
+      const rawLeads = await db.loadListLeads(sc.list_id)
       leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
     } else if (sc.leads_source === 'csv' || sc.leads_source === 'csv_inline') {
       leads = await db.loadLeadsBatches(scheduleId) || []
