@@ -7,17 +7,19 @@ import { Campaigns } from './pages/Campaigns'
 import { Scheduled } from './pages/Scheduled'
 import { Sheets } from './pages/Sheets'
 import { Templates } from './pages/Templates'
+import { Lists } from './pages/Lists'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
-  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X, BookTemplate
+  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X, BookTemplate, Database
 } from 'lucide-react'
 
 const PAGES = [
   { id: 'dashboard', label: 'Dashboard',    icon: LayoutDashboard },
   { id: 'campaigns', label: 'Disparos',     icon: Send },
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
+  { id: 'lists',     label: 'Listas',       icon: Database },
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'sheets',    label: 'Planilhas',    icon: FileSpreadsheet },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
@@ -180,6 +182,7 @@ export default function App() {
           {page === 'dashboard' && <Dashboard />}
           {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+          {page === 'lists'     && <Lists toast={toast} />}
           {page === 'bots'      && <Bots toast={toast} />}
           {page === 'sheets'    && <Sheets toast={toast} />}
           {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
