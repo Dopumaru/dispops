@@ -169,10 +169,11 @@ function parseButtons(raw) {
 
 /**
  * Faz parse do CSV e retorna os leads válidos.
+ * Aceita apenas a coluna `user_id` como identificador do lead.
  * Lança erro se o número de linhas ultrapassar CSV_LEADS_LIMIT para
  * evitar que o parse síncrono bloqueie o event loop com arquivos gigantes.
  */
-function parseLeadsCsv(buffer, chatIdColumn = 'id') {
+function parseLeadsCsv(buffer) {
   const text = buffer.toString('utf-8')
 
   const lineCount = (text.match(/\n/g) || []).length
@@ -185,16 +186,14 @@ function parseLeadsCsv(buffer, chatIdColumn = 'id') {
 
   const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
   return records
-    .map(r => ({ id: r[chatIdColumn] || r['id'] || r['chat_id'], ...r }))
+    .map(r => ({ id: r['user_id'], first_name: r['first_name'] || '', ...r }))
     .filter(r => r.id && /^\d+$/.test(String(r.id).trim()))
     .map(r => ({ ...r, id: String(r.id).trim() }))
 }
 
 /**
  * Faz parse do CSV para listas persistidas.
- * Aceita qualquer estrutura de colunas — extrai apenas user_id e first_name.
- * Colunas aceitas para user_id: user_id, id, chat_id
- * Colunas aceitas para first_name: first_name, name, nome
+ * Aceita apenas `user_id` como identificador e `first_name` como nome.
  */
 function parseListCsv(buffer) {
   const text = buffer.toString('utf-8')
@@ -207,11 +206,10 @@ function parseListCsv(buffer) {
   }
   const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
   const leads = records
-    .map(r => {
-      const userId = r['user_id'] || r['id'] || r['chat_id'] || ''
-      const firstName = r['first_name'] || r['name'] || r['nome'] || ''
-      return { user_id: String(userId).trim(), first_name: String(firstName).trim() }
-    })
+    .map(r => ({
+      user_id:    String(r['user_id'] || '').trim(),
+      first_name: String(r['first_name'] || '').trim(),
+    }))
     .filter(r => r.user_id && /^\d+$/.test(r.user_id))
   return leads
 }
@@ -1079,7 +1077,7 @@ app.post('/api/lists', requireAuth, requestTimeout(TIMEOUT_LIST_UPLOAD_MS), uplo
 
     const leads = parseListCsv(req.file.buffer)
     if (!leads.length)
-      return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado no CSV (esperado: coluna user_id ou id com números)' })
+      return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado no CSV (esperado: coluna user_id com números)' })
 
     const list = await db.createList({ name: name.trim(), botId: botId || null })
     const inserted = await db.insertListLeads(list.id, leads)
