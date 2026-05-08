@@ -60,4 +60,11 @@ export const api = {
   listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
+
+  // Listas (bases de leads persistidas)
+  listLists:    ()                      => req('GET',    '/api/lists'),
+  createList:   (form)                  => req('POST',   '/api/lists', form, true),
+  deleteList:   (id)                    => req('DELETE', `/api/lists/${id}`),
+  getListLeads: (id, page = 0, pageSize = 50) =>
+    req('GET', `/api/lists/${id}/leads?page=${page}&pageSize=${pageSize}`),
 }
