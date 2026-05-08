@@ -296,8 +296,20 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   const [telegramId, setTelegramId] = useState('')
   const [sending, setSending] = useState(false)
   const fileRef = useRef()
+  const onSelectedFileRef = useRef(onSelectedFile)
   const acceptMap = { photo: 'image/*', video: 'video/*', audio: 'audio/*', voice: 'audio/*', document: '*/*', video_note: 'video/*' }
-  useEffect(() => { if (onSelectedFile) onSelectedFile(null) }, [fileType]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Mantém ref atualizada sem re-executar o efeito de reset
+  useEffect(() => { onSelectedFileRef.current = onSelectedFile })
+
+  // Reseta o arquivo selecionado apenas quando o tipo de mensagem mudar
+  const prevFileTypeRef = useRef(fileType)
+  useEffect(() => {
+    if (prevFileTypeRef.current === fileType) return
+    prevFileTypeRef.current = fileType
+    onSelectedFileRef.current?.(null)
+  }, [fileType])
+
   async function sendTest() {
     if (!botId)      { toast('Selecione um bot', 'err'); return }
     if (!telegramId) { toast('Informe seu Telegram ID', 'err'); return }
