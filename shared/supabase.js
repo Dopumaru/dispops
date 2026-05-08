@@ -601,35 +601,45 @@ async function deleteTemplate(id) {
 
 // ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
 
-/** Lista todas as listas de leads. */
+/**
+ * Lista todas as listas de leads.
+ * Retorna: id, name, leads_count, created_at
+ */
 async function listLists() {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_lists")
-    .select("id, name, total_leads, created_at")
+    .select("id, name, leads_count, created_at")
     .order("created_at", { ascending: false });
   if (error) throw error;
   return data || [];
 }
 
-/** Retorna uma lista pelo id. */
+/**
+ * Retorna uma lista pelo id.
+ * Retorna: id, name, leads_count, created_at
+ */
 async function getList(id) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_lists")
-    .select("id, name, total_leads, created_at")
+    .select("id, name, leads_count, created_at")
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
   return data;
 }
 
-/** Cria uma nova lista (sem leads ainda). */
-async function createList({ name }) {
+/**
+ * Cria uma nova lista (sem leads ainda).
+ * @param {string} name - Nome da lista
+ * @param {string|null} botId - UUID do bot associado (opcional)
+ */
+async function createList({ name, botId = null }) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_lists")
-    .insert({ name, total_leads: 0 })
+    .insert({ name, leads_count: 0, bot_id: botId || null })
     .select()
     .single();
   if (error) throw error;
@@ -638,17 +648,19 @@ async function createList({ name }) {
 
 /**
  * Insere leads em lote numa lista.
- * leads = array de chat_ids (números ou strings).
- * Insere em chunks de 1000. Retorna total inserido.
+ * leads = array de objetos { user_id, first_name } vindos do parseListCsv.
+ * Insere em chunks de 1000 e atualiza o contador leads_count ao final.
+ * Retorna total inserido.
  */
-async function insertListLeads(listId, chatIds) {
+async function insertListLeads(listId, leads) {
   if (!enabled()) return 0;
   const CHUNK = 1000;
   let inserted = 0;
-  for (let i = 0; i < chatIds.length; i += CHUNK) {
-    const chunk = chatIds.slice(i, i + CHUNK).map(id => ({
-      list_id: listId,
-      chat_id: typeof id === "object" ? BigInt(id.chat_id || id.id || id) : BigInt(id),
+  for (let i = 0; i < leads.length; i += CHUNK) {
+    const chunk = leads.slice(i, i + CHUNK).map(lead => ({
+      list_id:    listId,
+      user_id:    String(lead.user_id || lead.id || lead),
+      first_name: String(lead.first_name || lead.name || ""),
     }));
     const { error } = await db().from("dops_list_leads").insert(chunk);
     if (error) {
@@ -657,14 +669,14 @@ async function insertListLeads(listId, chatIds) {
     }
     inserted += chunk.length;
   }
-  // Atualiza contador
-  await db().from("dops_lists").update({ total_leads: inserted }).eq("id", listId);
+  // Atualiza o contador na tabela mãe
+  await db().from("dops_lists").update({ leads_count: inserted }).eq("id", listId);
   return inserted;
 }
 
 /**
- * Carrega todos os chat_ids de uma lista (paginado internamente).
- * Retorna array de números.
+ * Carrega todos os leads de uma lista (paginado internamente em blocos de 5000).
+ * Retorna array de objetos { id, first_name } — formato compatível com enqueueCampaign.
  */
 async function loadListLeads(listId) {
   if (!enabled()) return [];
@@ -674,13 +686,13 @@ async function loadListLeads(listId) {
   while (true) {
     const { data, error } = await db()
       .from("dops_list_leads")
-      .select("chat_id")
+      .select("user_id, first_name")
       .eq("list_id", listId)
       .range(page * PAGE, (page + 1) * PAGE - 1)
       .order("id", { ascending: true });
     if (error) { console.error("❌ loadListLeads:", error.message); break; }
     if (!data || data.length === 0) break;
-    all = all.concat(data.map(r => Number(r.chat_id)));
+    all = all.concat(data.map(r => ({ id: r.user_id, first_name: r.first_name || "" })));
     if (data.length < PAGE) break;
     page++;
   }
@@ -688,28 +700,29 @@ async function loadListLeads(listId) {
 }
 
 /**
- * Carrega uma página de leads de uma lista (para uso no worker).
+ * Carrega uma página de leads de uma lista (para preview paginado na UI).
+ * Retorna array de objetos { id, first_name }.
  */
 async function loadListLeadsPage(listId, page = 0, pageSize = 5000) {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_list_leads")
-    .select("chat_id")
+    .select("user_id, first_name")
     .eq("list_id", listId)
     .range(page * pageSize, (page + 1) * pageSize - 1)
     .order("id", { ascending: true });
   if (error) { console.error("❌ loadListLeadsPage:", error.message); return []; }
-  return (data || []).map(r => Number(r.chat_id));
+  return (data || []).map(r => ({ id: r.user_id, first_name: r.first_name || "" }));
 }
 
-/** Remove uma lista e seus leads (CASCADE). */
+/** Remove uma lista e seus leads (CASCADE no banco). */
 async function deleteList(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_lists").delete().eq("id", id);
   if (error) throw error;
 }
 
-/** Conta leads de uma lista. */
+/** Conta leads de uma lista diretamente na tabela de leads. */
 async function countListLeads(listId) {
   if (!enabled()) return 0;
   const { count, error } = await db()
