@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -384,10 +384,9 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker — usa planilhas cadastradas ─────────────────────────────────── */
+/* ── SheetsLeadsPicker ─────────────────────────────────────────────────────────────── */
 function SheetsLeadsPicker({ sheets, sheetsId, onSheetsId, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
   const selected = sheets.find(s => s.id === sheetsId) || null
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
@@ -436,23 +435,75 @@ function SheetsLeadsPicker({ sheets, sheetsId, onSheetsId, sheetsTag, onSheetsTa
   )
 }
 
+/* ── ListLeadsPicker — usa listas cadastradas ──────────────────────────────────────── */
+function ListLeadsPicker({ lists, listId, onListId }) {
+  const selected = lists.find(l => l.id === listId) || null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div>
+        <label className="label">Lista *</label>
+        {lists.length === 0 ? (
+          <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, border: '1px solid var(--border)' }}>
+            Nenhuma lista cadastrada. Adicione em <strong>Listas</strong>.
+          </div>
+        ) : (
+          <select className="select" value={listId} onChange={e => onListId(e.target.value)}>
+            <option value="">Selecionar lista...</option>
+            {lists.map(l => (
+              <option key={l.id} value={l.id}>{l.name}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      {selected && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
+          background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)',
+          borderRadius: 8, fontSize: 12, color: 'var(--green)',
+        }}>
+          <Database size={12} />
+          <span>
+            <strong>{selected.leads_count?.toLocaleString('pt-BR') ?? '?'}</strong> leads disponíveis
+          </span>
+          {selected.created_at && (
+            <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted)' }}>
+              {new Date(selected.created_at).toLocaleDateString('pt-BR')}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /* ── Campaigns ──────────────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast, registerNew }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
   const [sheets, setSheets]   = useState([])
+  const [lists, setLists]     = useState([])
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
   const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
   const [buttons, setButtons] = useState([])
+
+  // leads source: 'csv' | 'sheets' | 'list'
   const [leadsSource, setLeadsSource] = useState('csv')
+
+  // CSV
   const [csvFile, setCsvFile]           = useState(null)
   const [csvLeadsCount, setCsvLeadsCount] = useState(null)
+
+  // Sheets
   const [sheetsId, setSheetsId]         = useState('')
   const [sheetsTag, setSheetsTag]       = useState('')
   const [sheetsTotal, setSheetsTotal]   = useState(null)
   const [sheetsLoading, setSheetsLoading] = useState(false)
+
+  // Lista
+  const [listId, setListId] = useState('')
+
   const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading]     = useState(false)
   const [canceling, setCanceling] = useState(null)
@@ -462,9 +513,11 @@ export function Campaigns({ toast, registerNew }) {
   const [templatePicker, setTemplatePicker] = useState(false)
   const csvRef = useRef()
 
-  const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount : sheetsTotal
+  const selectedList = lists.find(l => l.id === listId) || null
+  const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount
+    : leadsSource === 'sheets' ? sheetsTotal
+    : selectedList?.leads_count ?? null
 
-  // Registra ação de ir para aba "novo disparo" no atalho N
   useEffect(() => {
     registerNew?.(() => setTab('new'))
     return () => registerNew?.(null)
@@ -495,6 +548,7 @@ export function Campaigns({ toast, registerNew }) {
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
     api.listSheets().then(d => setSheets(d.sheets || [])).catch(() => {})
+    api.listLists().then(d => setLists(d.lists || [])).catch(() => {})
     loadActive()
     loadHistory()
     const t = setInterval(async () => {
@@ -519,6 +573,7 @@ export function Campaigns({ toast, registerNew }) {
     setSheetsTotal(null)
     setCsvFile(null)
     setCsvLeadsCount(null)
+    setListId('')
     setLaunchEta(null)
   }
 
@@ -547,15 +602,12 @@ export function Campaigns({ toast, registerNew }) {
       try { return Array.isArray(c.buttons) ? c.buttons : (c.buttons ? JSON.parse(c.buttons) : []) }
       catch { return [] }
     })()
-
     setForm({ botId: c.bot_id || '', message, fileUrl, fileType })
     setButtons(parsedButtons.filter(b => b && b.text))
     setRatePerSecond(getDefaultRate(fileType))
-    setCsvFile(null)
-    setCsvLeadsCount(null)
-    setSheetsTotal(null)
-    setSheetsId('')
-    setSheetsTag('')
+    setCsvFile(null); setCsvLeadsCount(null)
+    setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
+    setListId('')
     setLaunchEta(null)
     setSelectedFile(null)
     setTab('new')
@@ -564,37 +616,51 @@ export function Campaigns({ toast, registerNew }) {
 
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
+
     if (leadsSource === 'csv') {
       if (!csvFile) { toast('Selecione um arquivo CSV', 'err'); return }
-    } else {
+    } else if (leadsSource === 'sheets') {
       if (!sheetsId)           { toast('Selecione uma planilha', 'err'); return }
       if (sheetsTotal === null) { toast('Clique em "Carregar leads" antes de disparar', 'warn'); return }
       if (sheetsTotal === 0)   { toast('Nenhum lead encontrado na planilha', 'err'); return }
+    } else if (leadsSource === 'list') {
+      if (!listId) { toast('Selecione uma lista', 'err'); return }
+      if (!selectedList) { toast('Lista não encontrada', 'err'); return }
+      if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
     }
+
     if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
     setLoading(true)
     setLaunchEta(null)
     try {
       const sheet = sheets.find(s => s.id === sheetsId)
       const fd = new FormData()
+
       if (leadsSource === 'csv') {
         fd.append('csv', csvFile)
         fd.append('leadsSource', 'csv')
-      } else {
+      } else if (leadsSource === 'sheets') {
         fd.append('leadsSource', 'sheets')
         fd.append('sheetsUrl', sheet?.url || '')
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
+      } else {
+        fd.append('leadsSource', 'list')
+        fd.append('listId', listId)
       }
+
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
       fd.append('ratePerSecond', String(ratePerSecond))
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
+
       const d = await api.createCampaign(fd)
       const etaFormatted = d.eta?.formatted
       toast(`Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads${etaFormatted ? ` · ETA ${etaFormatted}` : ''}`, 'ok')
       if (d.eta) setLaunchEta(d.eta)
+
       setCsvFile(null); setCsvLeadsCount(null)
       setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
+      setListId('')
       setTab('active'); loadActive()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
@@ -697,7 +763,6 @@ export function Campaigns({ toast, registerNew }) {
             </div>
 
             <div className="card">
-              {/* Header do card: título + botão Templates */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>{form.fileType === 'text' ? 'Mensagem' : 'Legenda'}</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -735,9 +800,15 @@ export function Campaigns({ toast, registerNew }) {
               }
             </div>
 
+            {/* Card de leads */}
             <div className="card" style={{ padding: '16px 20px' }}>
+              {/* Seletor de fonte */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
-                {[['csv', Upload, 'CSV'], ['sheets', Table2, 'Google Sheets']].map(([v, Icon, l]) => (
+                {[
+                  ['csv',    Upload,   'CSV'],
+                  ['sheets', Table2,   'Planilha'],
+                  ['list',   Database, 'Lista'],
+                ].map(([v, Icon, l]) => (
                   <button key={v} type="button" onClick={() => switchLeadsSource(v)}
                     style={{
                       flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
@@ -752,7 +823,8 @@ export function Campaigns({ toast, registerNew }) {
                 ))}
               </div>
 
-              {leadsSource === 'csv' ? (
+              {/* CSV */}
+              {leadsSource === 'csv' && (
                 <div style={{ marginBottom: 16 }}>
                   <label className="label">Arquivo CSV *</label>
                   <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }}
@@ -775,13 +847,27 @@ export function Campaigns({ toast, registerNew }) {
                   )}
                   <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
                 </div>
-              ) : (
+              )}
+
+              {/* Sheets */}
+              {leadsSource === 'sheets' && (
                 <div style={{ marginBottom: 16 }}>
                   <SheetsLeadsPicker
                     sheets={sheets}
                     sheetsId={sheetsId} onSheetsId={id => { setSheetsId(id); setSheetsTotal(null) }}
                     sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
                     sheetsTotal={sheetsTotal} onLoad={loadSheetsLeads} loading={sheetsLoading}
+                  />
+                </div>
+              )}
+
+              {/* Lista */}
+              {leadsSource === 'list' && (
+                <div style={{ marginBottom: 16 }}>
+                  <ListLeadsPicker
+                    lists={lists}
+                    listId={listId}
+                    onListId={id => { setListId(id); setLaunchEta(null) }}
                   />
                 </div>
               )}
@@ -922,7 +1008,6 @@ export function Campaigns({ toast, registerNew }) {
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
 
-      {/* TemplatePickerModal recebe botId para filtrar templates do bot selecionado + globais */}
       {templatePicker && (
         <TemplatePickerModal
           botId={form.botId || null}
