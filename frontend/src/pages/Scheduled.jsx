@@ -164,32 +164,36 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
   )
 }
 
-// ── Monitor Modal: acompanha campanha de um agendamento em andamento ──────────────────
+// ── Monitor Modal ──────────────────────────────────────────────────────────────
 function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const campaignId = schedule.campaign_id
-  const [stats, setStats]       = useState(null)
-  const [loading, setLoading]   = useState(false)
-  const intervalRef             = useRef(null)
+  const [stats, setStats]     = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [waitingStart, setWaitingStart] = useState(!campaignId)
+  const intervalRef           = useRef(null)
+  const fastPollRef           = useRef(null)
 
   const fetchStats = useCallback(async () => {
     if (!campaignId) return
     try {
       const d = await api.getCampaignStatus(campaignId)
       setStats(d)
-    } catch (e) {
+      setWaitingStart(false)
+    } catch {
       // silencia erros de poll
     }
   }, [campaignId])
 
+  // Poll rápido (3s) enquanto running/paused, mais lento quando aguardando início
   useEffect(() => {
     fetchStats()
     intervalRef.current = setInterval(fetchStats, 3000)
     return () => clearInterval(intervalRef.current)
   }, [fetchStats])
 
-  // Para o poll quando a campanha não está mais rodando
+  // Para o poll quando concluído/cancelado/falhou
   useEffect(() => {
-    if (stats && stats.status !== 'running' && stats.status !== 'paused') {
+    if (stats && !['running', 'paused'].includes(stats.status)) {
       clearInterval(intervalRef.current)
     }
   }, [stats])
@@ -237,10 +241,7 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const progress = stats?.progress ?? (total > 0 ? Math.round(((sent + failed + canceled) / total) * 100) : 0)
   const rate     = stats?.eta?.currentRate ?? 0
   const eta      = stats?.eta?.formatted ?? '—'
-
   const failRate = (sent + failed) > 0 ? ((failed / (sent + failed)) * 100).toFixed(1) : '0.0'
-
-  // Cor da barra de progresso
   const barColor = isPaused ? 'var(--warning, #f59e0b)' : isDone ? 'var(--success, #22c55e)' : 'var(--accent)'
 
   return createPortal(
@@ -260,79 +261,116 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {stats && <StatusBadge status={stats.status} />}
+            {!stats && !waitingStart && <Loader size={13} style={{ animation: 'spin 1s linear infinite', color: 'var(--muted)' }} />}
             <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
           </div>
         </div>
 
         <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 20 }}>
 
+          {/* Aguardando início do worker */}
+          {!campaignId && (
+            <div style={{ padding: '16px 14px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Loader size={14} style={{ animation: 'spin 1s linear infinite', color: '#f59e0b', flexShrink: 0 }} />
+              <span style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5 }}>
+                Aguardando o worker iniciar o disparo…
+              </span>
+            </div>
+          )}
+
+          {/* Aguardando stats chegarem (campaign_id existe mas stats ainda null) */}
+          {campaignId && !stats && (
+            <div style={{ padding: '16px 14px', background: 'var(--bg3)', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Loader size={14} style={{ animation: 'spin 1s linear infinite', color: 'var(--accent)', flexShrink: 0 }} />
+              <span style={{ fontSize: 13, color: 'var(--muted)' }}>Carregando estatísticas…</span>
+            </div>
+          )}
+
           {/* Barra de progresso */}
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Progresso</span>
-              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{progress}%</span>
-            </div>
-            <div style={{ height: 10, background: 'var(--bg3)', borderRadius: 99, overflow: 'hidden' }}>
-              <div style={{
-                height: '100%',
-                width: `${progress}%`,
-                background: barColor,
-                borderRadius: 99,
-                transition: 'width 0.6s ease',
-              }} />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 11, color: 'var(--muted)' }}>
-              <span>{(sent + failed + canceled).toLocaleString('pt-BR')} / {total.toLocaleString('pt-BR')} processados</span>
-              {!isDone && isRunning && (
-                <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Loader size={10} style={{ animation: 'spin 1s linear infinite' }} />
-                  {rate.toFixed(1)} msg/s
-                </span>
-              )}
-              {isPaused && <span style={{ color: 'var(--warning, #f59e0b)' }}>⏸ Pausado</span>}
-            </div>
-          </div>
+          {stats && (
+            <>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Progresso</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{progress}%</span>
+                </div>
+                <div style={{ height: 10, background: 'var(--bg3)', borderRadius: 99, overflow: 'hidden' }}>
+                  <div style={{
+                    height: '100%',
+                    width: `${progress}%`,
+                    background: barColor,
+                    borderRadius: 99,
+                    transition: 'width 0.6s ease',
+                  }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 11, color: 'var(--muted)' }}>
+                  <span>{(sent + failed + canceled).toLocaleString('pt-BR')} / {total.toLocaleString('pt-BR')} processados</span>
+                  {!isDone && isRunning && (
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <Loader size={10} style={{ animation: 'spin 1s linear infinite' }} />
+                      {rate.toFixed(1)} msg/s
+                    </span>
+                  )}
+                  {isPaused && <span style={{ color: 'var(--warning, #f59e0b)' }}>⏸ Pausado</span>}
+                </div>
+              </div>
 
-          {/* Cards de stats */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-            <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <CheckCircle size={13} color="#22c55e" />
-                <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Enviados</span>
+              {/* Cards de stats */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <CheckCircle size={13} color="#22c55e" />
+                    <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Enviados</span>
+                  </div>
+                  <span style={{ fontSize: 22, fontWeight: 700, color: '#22c55e', fontFamily: 'var(--mono)' }}>
+                    {sent.toLocaleString('pt-BR')}
+                  </span>
+                </div>
+                <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <AlertCircle size={13} color="#ef4444" />
+                    <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Falhas</span>
+                  </div>
+                  <span style={{ fontSize: 22, fontWeight: 700, color: '#ef4444', fontFamily: 'var(--mono)' }}>
+                    {failed.toLocaleString('pt-BR')}
+                  </span>
+                  {failed > 0 && (
+                    <span style={{ fontSize: 10, color: 'var(--muted)' }}>{failRate}% da taxa</span>
+                  )}
+                </div>
+                <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Clock size={13} color="var(--muted)" />
+                    <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>ETA</span>
+                  </div>
+                  <span style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', fontFamily: 'var(--mono)' }}>
+                    {isDone ? '—' : eta}
+                  </span>
+                  {!isDone && isRunning && stats?.eta?.estimatedFinishAt && (
+                    <span style={{ fontSize: 10, color: 'var(--muted)' }}>
+                      {new Date(stats.eta.estimatedFinishAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  )}
+                </div>
               </div>
-              <span style={{ fontSize: 22, fontWeight: 700, color: '#22c55e', fontFamily: 'var(--mono)' }}>
-                {sent.toLocaleString('pt-BR')}
-              </span>
-            </div>
-            <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <AlertCircle size={13} color="#ef4444" />
-                <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Falhas</span>
-              </div>
-              <span style={{ fontSize: 22, fontWeight: 700, color: '#ef4444', fontFamily: 'var(--mono)' }}>
-                {failed.toLocaleString('pt-BR')}
-              </span>
-              {failed > 0 && (
-                <span style={{ fontSize: 10, color: 'var(--muted)' }}>{failRate}% da taxa</span>
-              )}
-            </div>
-            <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Clock size={13} color="var(--muted)" />
-                <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>ETA</span>
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 700, color: 'var(--text)', fontFamily: 'var(--mono)' }}>
-                {isDone ? '—' : eta}
-              </span>
-              {!isDone && isRunning && stats?.eta?.estimatedFinishAt && (
-                <span style={{ fontSize: 10, color: 'var(--muted)' }}>
-                  {new Date(stats.eta.estimatedFinishAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
-                </span>
-              )}
-            </div>
-          </div>
 
-          {/* Info do bot/campanha */}
+              {/* Mensagem de conclusão */}
+              {isDone && (
+                <div style={{
+                  padding: '12px 14px',
+                  background: stats.status === 'canceled' ? 'rgba(107,114,128,0.1)' : stats.status === 'completed' ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)',
+                  border: `1px solid ${stats.status === 'canceled' ? 'rgba(107,114,128,0.2)' : stats.status === 'completed' ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'}`,
+                  borderRadius: 8,
+                  fontSize: 13,
+                  color: 'var(--muted)',
+                }}>
+                  {stats.status === 'completed' ? '✅ Disparo concluído com sucesso.' : stats.status === 'canceled' ? '⛔ Disparo cancelado.' : '❌ Disparo finalizado com falha.'}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Info do bot/campanha — sempre visível */}
           <div style={{ background: 'var(--bg3)', borderRadius: 10, padding: '10px 14px', display: 'flex', gap: 20, flexWrap: 'wrap' }}>
             <div>
               <div style={{ fontSize: 10, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>Bot</div>
@@ -355,30 +393,9 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
               </div>
             )}
           </div>
-
-          {/* Aviso quando não tem campaign_id ainda */}
-          {!campaignId && (
-            <div style={{ padding: '12px 14px', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8, fontSize: 13, color: 'var(--muted)' }}>
-              ⏳ O disparo ainda não foi iniciado pelo worker. Aguarde o horário agendado.
-            </div>
-          )}
-
-          {/* Mensagem de conclusão */}
-          {isDone && stats && (
-            <div style={{
-              padding: '12px 14px',
-              background: stats.status === 'canceled' ? 'rgba(107,114,128,0.1)' : stats.status === 'completed' ? 'rgba(34,197,94,0.08)' : 'rgba(239,68,68,0.08)',
-              border: `1px solid ${stats.status === 'canceled' ? 'rgba(107,114,128,0.2)' : stats.status === 'completed' ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'}`,
-              borderRadius: 8,
-              fontSize: 13,
-              color: 'var(--muted)',
-            }}>
-              {stats.status === 'completed' ? '✅ Disparo concluído com sucesso.' : stats.status === 'canceled' ? '⛔ Disparo cancelado.' : '❌ Disparo finalizado com falha.'}
-            </div>
-          )}
         </div>
 
-        {/* Footer com ações */}
+        {/* Footer */}
         <div className="modal-footer">
           <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
           {campaignId && (isRunning || isPaused) && (
@@ -571,7 +588,8 @@ export function Scheduled({ toast, registerNew }) {
   const [previewItem, setPreviewItem]   = useState(null)
   const [editMsgTarget, setEditMsgTarget] = useState(null)
   const [monitorTarget, setMonitorTarget] = useState(null)
-  const fileRef = useRef()
+  const fileRef    = useRef()
+  const pollRef    = useRef()
 
   const initForm = {
     botId: '', label: '', type: 'text', message: '', fileUrl: '',
@@ -590,16 +608,36 @@ export function Scheduled({ toast, registerNew }) {
     return () => registerNew?.(null)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  async function loadList() {
+    try {
+      const d = await api.getScheduled()
+      setList(d.scheduled || [])
+    } catch {}
+  }
+
+  async function loadHistory() {
+    try {
+      const d = await api.getScheduledHistory(50)
+      setHistory(d.history || [])
+    } catch {}
+  }
+
+  // Poll adaptativo: 5s se tem itens ativos (running/paused/fetching_leads), 15s caso contrário
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
     api.listLists().then(d => setSavedLists(d.lists || [])).catch(() => {})
-    loadList(); loadHistory()
-    const t = setInterval(loadList, 15000)
-    return () => clearInterval(t)
+    loadList()
+    loadHistory()
   }, [])
 
-  async function loadList()    { try { const d = await api.getScheduled();           setList(d.scheduled || []) } catch {} }
-  async function loadHistory() { try { const d = await api.getScheduledHistory(50);  setHistory(d.history || []) } catch {} }
+  useEffect(() => {
+    clearInterval(pollRef.current)
+    const hasActive = list.some(s => ['running', 'paused', 'fetching_leads'].includes(s.status))
+    const interval  = hasActive ? 5000 : 15000
+    pollRef.current = setInterval(loadList, interval)
+    return () => clearInterval(pollRef.current)
+  }, [list])
+
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
   function handleTypeChange(newType) {
@@ -956,72 +994,74 @@ export function Scheduled({ toast, registerNew }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {list.map(s => (
-                      <tr key={s.id}>
-                        <td style={{ fontWeight: 600 }}>{s.label || <span style={{ color: 'var(--muted)' }}>—</span>}</td>
-                        <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
-                        <td><span className="badge badge-gray">{s.type}</span></td>
-                        <td>
-                          {/* Clicável quando rodando ou pausado — abre o monitor */}
-                          {(s.status === 'running' || s.status === 'paused') ? (
-                            <button
-                              onClick={() => setMonitorTarget(s)}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                              title="Ver monitor de disparo"
-                            >
-                              <StatusBadge status={s.status} />
-                            </button>
-                          ) : (
-                            <StatusBadge status={s.status} />
-                          )}
-                        </td>
-                        <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
-                        <td>
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setDelayTarget(s)}
-                            title="Configurar delay"
-                            style={{ gap: 4, color: s.delay_minutes > 0 ? 'var(--accent)' : 'var(--muted)' }}
-                          >
-                            <Clock size={11} />
-                            {s.delay_minutes > 0 ? `+${s.delay_minutes}min` : '—'}
-                          </button>
-                        </td>
-                        <td>
-                          {s.is_recurring
-                            ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
-                            : <span style={{ color: 'var(--muted)', fontSize: 12 }}>'Único'</span>}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            {/* Botão de monitor: aparece quando rodando ou pausado */}
-                            {(s.status === 'running' || s.status === 'paused') && (
+                    {list.map(s => {
+                      const isActive = s.status === 'running' || s.status === 'paused' || s.status === 'fetching_leads'
+                      return (
+                        <tr key={s.id}>
+                          <td style={{ fontWeight: 600 }}>{s.label || <span style={{ color: 'var(--muted)' }}>—</span>}</td>
+                          <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
+                          <td><span className="badge badge-gray">{s.type}</span></td>
+                          <td>
+                            {isActive ? (
                               <button
-                                className="btn btn-ghost btn-sm"
-                                title="Monitorar disparo"
                                 onClick={() => setMonitorTarget(s)}
-                                style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                                title="Ver monitor de disparo"
                               >
-                                <BarChart2 size={12} />
+                                <StatusBadge status={s.status} />
                               </button>
+                            ) : (
+                              <StatusBadge status={s.status} />
                             )}
-                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
-                              <Eye size={12} />
+                          </td>
+                          <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
+                          <td>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setDelayTarget(s)}
+                              title="Configurar delay"
+                              style={{ gap: 4, color: s.delay_minutes > 0 ? 'var(--accent)' : 'var(--muted)' }}
+                            >
+                              <Clock size={11} />
+                              {s.delay_minutes > 0 ? `+${s.delay_minutes}min` : '—'}
                             </button>
-                            {s.status === 'pending' && (
-                              <button className="btn btn-ghost btn-sm" title="Editar mensagem" onClick={() => setEditMsgTarget(s)}>
-                                <Pencil size={12} />
+                          </td>
+                          <td>
+                            {s.is_recurring
+                              ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
+                              : <span style={{ color: 'var(--muted)', fontSize: 12 }}>'Único'</span>}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {/* Botão de monitor: aparece para running, paused e fetching_leads */}
+                              {isActive && (
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  title="Monitorar disparo"
+                                  onClick={() => setMonitorTarget(s)}
+                                  style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}
+                                >
+                                  <BarChart2 size={12} />
+                                </button>
+                              )}
+                              <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
+                                <Eye size={12} />
                               </button>
-                            )}
-                            <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
-                              <Copy size={12} />
-                            </button>
-                            {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => cancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Série</button>}
-                            <button className="btn btn-danger btn-sm" onClick={() => cancelOne(s.id)}><Trash2 size={11} /></button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              {s.status === 'pending' && (
+                                <button className="btn btn-ghost btn-sm" title="Editar mensagem" onClick={() => setEditMsgTarget(s)}>
+                                  <Pencil size={12} />
+                                </button>
+                              )}
+                              <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
+                                <Copy size={12} />
+                              </button>
+                              {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => cancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Série</button>}
+                              <button className="btn btn-danger btn-sm" onClick={() => cancelOne(s.id)}><Trash2 size={11} /></button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
