@@ -18,6 +18,15 @@ function db() {
 
 function enabled() { return !!db(); }
 
+// Valida que o valor é um UUID v4 válido antes de interpolar em filtros .or()
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function assertUUID(value, context = "id") {
+  if (!value || !UUID_REGEX.test(String(value))) {
+    throw new Error(`[supabase] ${context} inválido ou não é um UUID: "${value}"`);
+  }
+  return String(value);
+}
+
 // ── Bots ──────────────────────────────────────────────────────────────────────────────
 
 async function listBots() {
@@ -349,9 +358,11 @@ async function cancelScheduled(id) {
 
 async function cancelScheduledSeries(rootId) {
   if (!enabled()) return;
+  // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
+  const safeId = assertUUID(rootId, "cancelScheduledSeries.rootId");
   await db().from("dops_scheduled")
     .update({ status: "canceled", updated_at: new Date().toISOString() })
-    .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
+    .or(`id.eq.${safeId},recurring_parent_id.eq.${safeId}`)
     .in("status", ["pending", "fetching_leads"]);
 }
 
@@ -408,13 +419,15 @@ async function rescheduleIfRecurring(campaignId) {
   }
   if (!nextAt) return null;
 
+  // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
   const rootId = sc.recurring_parent_id || sc.id;
+  const safeRootId = assertUUID(rootId, "rescheduleIfRecurring.rootId");
 
   const { data: existing } = await db()
     .from("dops_scheduled")
     .select("id")
     .eq("scheduled_at", nextAt.toISOString())
-    .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
+    .or(`id.eq.${safeRootId},recurring_parent_id.eq.${safeRootId}`)
     .in("status", ["pending", "fetching_leads", "running"])
     .limit(1);
   if (existing && existing.length > 0) return null;
@@ -455,7 +468,7 @@ async function rescheduleIfRecurring(campaignId) {
       recurrence_time:      sc.recurrence_time,
       recurrence_days:      sc.recurrence_days,
       recurrence_end_date:  sc.recurrence_end_date,
-      recurring_parent_id:  rootId,
+      recurring_parent_id:  safeRootId,
       message_override:     null,
     })
     .select()
@@ -567,7 +580,9 @@ async function listTemplates(botId) {
     .order("created_at", { ascending: false });
 
   if (botId) {
-    query = query.or(`bot_id.eq.${botId},bot_id.is.null`);
+    // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
+    const safeBotId = assertUUID(botId, "listTemplates.botId");
+    query = query.or(`bot_id.eq.${safeBotId},bot_id.is.null`);
   }
 
   const { data, error } = await query;
