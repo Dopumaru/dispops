@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { Eye, X, Image, Video, Mic, FileText, Send, Upload } from 'lucide-react'
 
 function renderTelegramHtml(t) {
@@ -22,10 +23,10 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   }
   const btns = [
     { l: 'B',  title: 'Negrito',    o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
-    { l: 'I',  title: 'Itálico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
+    { l: 'I',  title: 'It\u00e1lico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
     { l: 'U',  title: 'Sublinhado', o: '<u>',    c: '</u>',    s: { textDecoration: 'underline' } },
     { l: 'S',  title: 'Tachado',    o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
-    { l: '<>', title: 'Código',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
+    { l: '<>', title: 'C\u00f3digo',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
   ]
   return (
     <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
@@ -84,7 +85,7 @@ export function MessagePreviewModal({ item, onClose }) {
         {!isUrl && fileUrl && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20 }}>
             {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
-            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}…</span>
+            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}\u2026</span>
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>file_id capturado</span>
           </div>
         )}
@@ -97,13 +98,14 @@ export function MessagePreviewModal({ item, onClose }) {
       </div>
     )
   }
-  return (
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1000 }}>
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Eye size={16} color="var(--accent)" />
-            <span className="modal-title">Prévia da mensagem</span>
+            <span className="modal-title">Pr\u00e9via da mensagem</span>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
@@ -123,7 +125,7 @@ export function MessagePreviewModal({ item, onClose }) {
                   : !fileUrl && <span style={{ fontSize: 12, color: 'var(--muted2)', fontStyle: 'italic' }}>Sem texto</span>
                 }
                 <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
-                  {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
+                  {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} \u2713\u2713
                 </div>
               </div>
               {validBtns.length > 0 && (
@@ -146,7 +148,8 @@ export function MessagePreviewModal({ item, onClose }) {
           <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -163,7 +166,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
     setSending(true)
     try {
       const bot = bots.find(b => b.id === botId)
-      if (!bot) throw new Error('Bot não encontrado')
+      if (!bot) throw new Error('Bot n\u00e3o encontrado')
       const validBtns = (buttons || []).filter(b => b.text && b.value)
       const reply_markup = validBtns.length > 0
         ? JSON.stringify({ inline_keyboard: validBtns.map(b => ([{ text: b.text, url: b.type === 'url' ? b.value : `https://t.me/${b.value}` }])) })
@@ -224,7 +227,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
             </div>
           ) : fileUrl ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'rgba(16,185,129,0.06)', borderRadius: 8, border: '1px solid rgba(16,185,129,0.2)', marginBottom: 8 }}>
-              <span style={{ fontSize: 11, color: 'var(--green)', flex: 1, fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>✓ {fileUrl.slice(0, 28)}…</span>
+              <span style={{ fontSize: 11, color: 'var(--green)', flex: 1, fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>\u2713 {fileUrl.slice(0, 28)}\u2026</span>
               <button type="button" onClick={() => onFileUrl('')} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
             </div>
           ) : null}
