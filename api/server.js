@@ -822,7 +822,10 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     if (activeCount >= SCHEDULE_LIMIT)
       return res.status(400).json({ ok: false, error: `Limite de ${SCHEDULE_LIMIT} agendamentos ativos atingido` })
 
-    const ratePerSec = resolveRps(req.body.ratePerSecond, fileType || type)
+    // FIX: o frontend envia o campo como `type` no FormData (não `fileType`)
+    // então usamos fileType || type para garantir que o valor seja salvo corretamente
+    const resolvedFileType = fileType || type || null
+    const ratePerSec = resolveRps(req.body.ratePerSecond, resolvedFileType)
 
     let leadsJson = null, leadsCount = 0
     const source = leadsSource || (req.file ? 'csv' : 'sheets')
@@ -841,8 +844,8 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     const sc = await db.createScheduled({
       bot_id: bot.id, bot_token: bot.token, bot_username: bot.username,
-      label: label || '', type: type || 'text', message: message || '',
-      caption: caption || null, file_url: fileUrl || null, file_type: fileType || null,
+      label: label || '', type: resolvedFileType || 'text', message: message || '',
+      caption: caption || null, file_url: fileUrl || null, file_type: resolvedFileType || null,
       buttons, parse_mode: parseMode || null,
       leads_source: source,
       tag_filter: tagFilter || null, sheets_url: sheetsUrl || null, sheets_tag: sheetsTag || null,
@@ -872,6 +875,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       leads:       leadsCount || (sheetsUrl ? 'sheets' : '?'),
       horario:     new Date(scheduledAt).toLocaleString('pt-BR', { hour12: false }),
       recorrente:  isRecurring === 'true' || isRecurring === true ? recurrenceType || 'sim' : 'não',
+      tipo:        resolvedFileType || 'text',
     })
 
     return res.json({
