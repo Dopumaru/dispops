@@ -64,13 +64,22 @@ function renderTelegramHtml(t) {
     .replace(/\n/g,'<br/>')
 }
 
-function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
-  const mediaUrl = useMemo(() => {
-    if (selectedFile) return URL.createObjectURL(selectedFile)
-    return fileUrl || null
-  }, [selectedFile, fileUrl])
+function isHttpUrl(url) {
+  return url && (url.startsWith('http://') || url.startsWith('https://'))
+}
 
-  const hasContent = message || mediaUrl || (buttons && buttons.length > 0)
+function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
+  const objectUrl = useMemo(() => {
+    if (selectedFile) return URL.createObjectURL(selectedFile)
+    return null
+  }, [selectedFile])
+
+  // URL usável no <img>/<video>: blob criado do arquivo local ou URL HTTP
+  const mediaHttpUrl = objectUrl || (isHttpUrl(fileUrl) ? fileUrl : null)
+  // file_id capturado (não é URL HTTP)
+  const hasFileId = !objectUrl && fileUrl && !isHttpUrl(fileUrl)
+
+  const hasContent = message || mediaHttpUrl || hasFileId || (buttons && buttons.length > 0)
 
   const mediaIcon = {
     photo: <Image size={32} color="var(--muted)" />,
@@ -94,12 +103,12 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
           </div>
         ) : (
           <div style={{ maxWidth: '92%' }}>
-            <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: message && !mediaUrl ? '8px 12px' : '6px', boxShadow: '0 1px 3px rgba(0,0,0,0.12)', minWidth: 80 }}>
+            <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: message && !mediaHttpUrl && !hasFileId ? '8px 12px' : '6px', boxShadow: '0 1px 3px rgba(0,0,0,0.12)', minWidth: 80 }}>
               {(type !== 'text') && (
                 <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 6 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 90 }}>
-                  {mediaUrl && type === 'photo' && <img src={mediaUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />}
-                  {mediaUrl && (type === 'video' || type === 'video_note') && <video src={mediaUrl} style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} controls={false} muted />}
-                  {mediaUrl && (type === 'audio' || type === 'voice') && (
+                  {mediaHttpUrl && type === 'photo' && <img src={mediaHttpUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: 200, display: 'block', borderRadius: 10 }} />}
+                  {mediaHttpUrl && (type === 'video' || type === 'video_note') && <video src={mediaHttpUrl} style={{ maxWidth: '100%', maxHeight: 200, borderRadius: 10 }} controls={false} muted />}
+                  {mediaHttpUrl && (type === 'audio' || type === 'voice') && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
                       <Mic size={18} color="var(--accent)" />
                       <div style={{ flex: 1, height: 3, background: 'var(--border)', borderRadius: 4 }}>
@@ -108,13 +117,22 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
                       <span style={{ fontSize: 11, color: 'var(--muted)' }}>0:00</span>
                     </div>
                   )}
-                  {mediaUrl && type === 'document' && (
+                  {mediaHttpUrl && type === 'document' && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', width: '100%' }}>
                       <FileText size={20} color="var(--accent)" />
                       <span style={{ fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>{selectedFile ? selectedFile.name : 'documento'}</span>
                     </div>
                   )}
-                  {!mediaUrl && (
+                  {hasFileId && (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 16 }}>
+                      {mediaIcon[type] || <Image size={32} color="var(--muted)" />}
+                      <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 200 }}>
+                        {fileUrl.slice(0, 36)}…
+                      </span>
+                      <span style={{ fontSize: 10, color: 'var(--muted2)' }}>file_id capturado ✓</span>
+                    </div>
+                  )}
+                  {!mediaHttpUrl && !hasFileId && (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 20, opacity: 0.5 }}>
                       {mediaIcon[type] || <Image size={32} color="var(--muted)" />}
                       <span style={{ fontSize: 11, color: 'var(--muted)' }}>Sem arquivo</span>
