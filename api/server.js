@@ -47,6 +47,9 @@ const TIMEOUT_SHEETS_MS   = parseInt(process.env.TIMEOUT_SHEETS_MS   || '90000')
 const TIMEOUT_SCHEDULED_MS = parseInt(process.env.TIMEOUT_SCHEDULED_MS || '30000') // POST /api/scheduled
 const TIMEOUT_ACTION_MS   = parseInt(process.env.TIMEOUT_ACTION_MS   || '10000')  // cancel/pause/resume
 
+// Timeout para upload de listas grandes (200k+ leads). Configura via TIMEOUT_LIST_UPLOAD_MS.
+const TIMEOUT_LIST_UPLOAD_MS = parseInt(process.env.TIMEOUT_LIST_UPLOAD_MS || '300000') // 5 min
+
 // ── Fila BullMQ ───────────────────────────────────────────────────────────────
 const queue = new Queue('dispops', {
   connection: makeRedis(),
@@ -185,6 +188,32 @@ function parseLeadsCsv(buffer, chatIdColumn = 'id') {
     .map(r => ({ id: r[chatIdColumn] || r['id'] || r['chat_id'], ...r }))
     .filter(r => r.id && /^\d+$/.test(String(r.id).trim()))
     .map(r => ({ ...r, id: String(r.id).trim() }))
+}
+
+/**
+ * Faz parse do CSV para listas persistidas.
+ * Aceita qualquer estrutura de colunas — extrai apenas user_id e first_name.
+ * Colunas aceitas para user_id: user_id, id, chat_id
+ * Colunas aceitas para first_name: first_name, name, nome
+ */
+function parseListCsv(buffer) {
+  const text = buffer.toString('utf-8')
+  const lineCount = (text.match(/\n/g) || []).length
+  if (lineCount > CSV_LEADS_LIMIT) {
+    throw Object.assign(
+      new Error(`CSV com ${lineCount.toLocaleString('pt-BR')} linhas ultrapassa o limite de ${CSV_LEADS_LIMIT.toLocaleString('pt-BR')}.`),
+      { statusCode: 413 }
+    )
+  }
+  const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
+  const leads = records
+    .map(r => {
+      const userId = r['user_id'] || r['id'] || r['chat_id'] || ''
+      const firstName = r['first_name'] || r['name'] || r['nome'] || ''
+      return { user_id: String(userId).trim(), first_name: String(firstName).trim() }
+    })
+    .filter(r => r.user_id && /^\d+$/.test(r.user_id))
+  return leads
 }
 
 function getAutoRps(fileType) {
@@ -502,6 +531,14 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
     if (source === 'sheets') {
       if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
       leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
+    } else if (source === 'list') {
+      // Disparo via lista persistida
+      const listId = req.body.listId
+      if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório quando leadsSource=list' })
+      const list = await db.getList(listId)
+      if (!list) return res.status(400).json({ ok: false, error: 'Lista não encontrada' })
+      const rawLeads = await db.loadListLeads(listId)
+      leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
     } else {
       if (req.file)            leads = parseLeadsCsv(req.file.buffer)
       else if (req.body.leads) leads = JSON.parse(req.body.leads)
@@ -788,7 +825,16 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     const ratePerSec = resolveRps(req.body.ratePerSecond, fileType || type)
 
     let leadsJson = null, leadsCount = 0
-    if (req.file) {
+    const source = leadsSource || (req.file ? 'csv' : 'sheets')
+
+    if (source === 'list') {
+      // Agendamento via lista persistida — não salva em dops_scheduled_leads
+      const listId = req.body.listId
+      if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório quando leadsSource=list' })
+      const list = await db.getList(listId)
+      if (!list) return res.status(400).json({ ok: false, error: 'Lista não encontrada' })
+      leadsCount = list.leads_count || 0
+    } else if (req.file) {
       leadsJson  = parseLeadsCsv(req.file.buffer)
       leadsCount = leadsJson.length
     }
@@ -798,8 +844,9 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       label: label || '', type: type || 'text', message: message || '',
       caption: caption || null, file_url: fileUrl || null, file_type: fileType || null,
       buttons, parse_mode: parseMode || null,
-      leads_source: leadsSource || (req.file ? 'csv' : 'sheets'),
+      leads_source: source,
       tag_filter: tagFilter || null, sheets_url: sheetsUrl || null, sheets_tag: sheetsTag || null,
+      label_id: source === 'list' ? (req.body.listId || null) : null,
       leads_count: leadsCount, rate_per_sec: ratePerSec, status: 'pending',
       scheduled_at: new Date(scheduledAt).toISOString(), delay_minutes: delayMinutes,
       is_recurring: isRecurring === 'true' || isRecurring === true,
@@ -955,8 +1002,6 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
 })
 
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
-// GET /api/templates?botId=<uuid>  → retorna templates do bot + globais (bot_id IS NULL)
-// GET /api/templates               → retorna todos os templates
 app.get('/api/templates', requireAuth, async (req, res) => {
   try {
     const botId     = req.query.botId || null
@@ -968,7 +1013,6 @@ app.get('/api/templates', requireAuth, async (req, res) => {
   }
 })
 
-// POST /api/templates  → bot_id no body é opcional; null = template global
 app.post('/api/templates', requireAuth, async (req, res) => {
   try {
     const { name, file_type, message, file_url, buttons, bot_id } = req.body
@@ -1002,6 +1046,78 @@ app.delete('/api/templates/:id', requireAuth, async (req, res) => {
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'DELETE /api/templates/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
+
+// GET /api/lists → lista todas as bases
+app.get('/api/lists', requireAuth, async (req, res) => {
+  try {
+    const lists = await db.listLists()
+    return res.json({ ok: true, lists })
+  } catch (e) {
+    log.error('API', 'GET /api/lists', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// POST /api/lists → cria lista + faz upload do CSV
+// Body (multipart): name (string), botId (uuid, opcional), csv (file)
+app.post('/api/lists', requireAuth, requestTimeout(TIMEOUT_LIST_UPLOAD_MS), upload.single('csv'), async (req, res) => {
+  try {
+    const { name, botId } = req.body
+    if (!name || !name.trim())
+      return res.status(400).json({ ok: false, error: 'name é obrigatório' })
+    if (!req.file)
+      return res.status(400).json({ ok: false, error: 'csv é obrigatório' })
+
+    const leads = parseListCsv(req.file.buffer)
+    if (!leads.length)
+      return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado no CSV (esperado: coluna user_id ou id com números)' })
+
+    const list = await db.createList({ name: name.trim(), botId: botId || null })
+    const inserted = await db.insertListLeads(list.id, leads)
+
+    log.ok('API', 'Lista criada', {
+      id:     list.id.slice(0, 8) + '…',
+      nome:   list.name,
+      leads:  inserted,
+      bot:    botId ? botId.slice(0, 8) + '…' : 'sem vínculo',
+    })
+
+    return res.status(201).json({ ok: true, list: { ...list, leads_count: inserted } })
+  } catch (e) {
+    const status = e.statusCode || 500
+    log.error('API', 'POST /api/lists', { erro: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
+  }
+})
+
+// GET /api/lists/:id/leads?page=0&pageSize=50 → preview paginado dos leads
+app.get('/api/lists/:id/leads', requireAuth, async (req, res) => {
+  try {
+    const page     = Math.max(0, parseInt(req.query.page     || 0))
+    const pageSize = Math.min(200, parseInt(req.query.pageSize || 50))
+    const list     = await db.getList(req.params.id)
+    if (!list) return res.status(404).json({ ok: false, error: 'Lista não encontrada' })
+    const leads = await db.loadListLeadsPage(req.params.id, page, pageSize)
+    return res.json({ ok: true, leads, page, pageSize, total: list.leads_count })
+  } catch (e) {
+    log.error('API', 'GET /api/lists/:id/leads', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// DELETE /api/lists/:id → remove lista e todos os leads (CASCADE)
+app.delete('/api/lists/:id', requireAuth, async (req, res) => {
+  try {
+    await db.deleteList(req.params.id)
+    log.ok('API', 'Lista removida', { id: req.params.id })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/lists/:id', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
@@ -1042,7 +1158,11 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     await db.updateScheduledStatus(scheduleId, 'running', { campaign_id: campaignId })
 
     let leads = []
-    if (sc.leads_source === 'csv' || sc.leads_source === 'csv_inline') {
+    if (sc.leads_source === 'list' && sc.label_id) {
+      // Carrega leads da lista persistida
+      const rawLeads = await db.loadListLeads(sc.label_id)
+      leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
+    } else if (sc.leads_source === 'csv' || sc.leads_source === 'csv_inline') {
       leads = await db.loadLeadsBatches(scheduleId) || []
     } else if (sc.leads_source === 'sheets' && sc.sheets_url) {
       const tag = sc.sheets_tag || sc.tag_filter || ''
@@ -1108,8 +1228,6 @@ app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
 })
 
 // ── Health ──────────────────────────────────────────────────────────────────────────────
-// Faz PING no Redis para garantir que a dependência crítica está up.
-// Retorna 503 se o Redis estiver inacessível — compatível com load balancers e healthchecks.
 app.get('/health', async (req, res) => {
   try {
     await redis.ping()
