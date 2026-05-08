@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 
@@ -306,6 +306,7 @@ export function Scheduled({ toast, registerNew }) {
   const [list, setList]       = useState([])
   const [history, setHistory] = useState([])
   const [bots, setBots]       = useState([])
+  const [savedLists, setSavedLists] = useState([])
   const [modal, setModal]     = useState(false)
   const [loading, setLoading] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
@@ -317,7 +318,7 @@ export function Scheduled({ toast, registerNew }) {
   const initForm = {
     botId: '', label: '', type: 'text', message: '', fileUrl: '',
     scheduledAt: '',
-    leadsSource: 'csv', sheetsUrl: '', sheetsTag: '',
+    leadsSource: 'csv', sheetsUrl: '', sheetsTag: '', listId: '',
     isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
     recurrenceDays: [], recurrenceEndDate: '',
   }
@@ -333,6 +334,7 @@ export function Scheduled({ toast, registerNew }) {
 
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
+    api.listLists().then(d => setSavedLists(d.lists || [])).catch(() => {})
     loadList(); loadHistory()
     const t = setInterval(loadList, 15000)
     return () => clearInterval(t)
@@ -372,6 +374,7 @@ export function Scheduled({ toast, registerNew }) {
       leadsSource:       s.leads_source || 'csv',
       sheetsUrl:         s.sheets_url || '',
       sheetsTag:         s.sheets_tag || s.tag_filter || '',
+      listId:            s.list_id || '',
       isRecurring:       s.is_recurring || false,
       recurrenceType:    s.recurrence_type || 'weekly',
       recurrenceTime:    s.recurrence_time || '',
@@ -392,6 +395,7 @@ export function Scheduled({ toast, registerNew }) {
   async function create(e) {
     e.preventDefault()
     if (form.leadsSource === 'csv' && !csvFile) { toast('Selecione um CSV', 'err'); return }
+    if (form.leadsSource === 'list' && !form.listId) { toast('Selecione uma lista', 'err'); return }
     setLoading(true)
     try {
       const fd = new FormData()
@@ -427,6 +431,9 @@ export function Scheduled({ toast, registerNew }) {
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
   const { min: rMin, max: rMax } = getLimits(form.type)
+
+  // lista selecionada (para exibir info de leads)
+  const selectedList = savedLists.find(l => l.id === form.listId)
 
   const newScheduleModal = modal && createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
@@ -499,10 +506,11 @@ export function Scheduled({ toast, registerNew }) {
 
               <div className="divider" />
 
+              {/* ── Fonte de leads ── */}
               <div className="form-group">
                 <label className="label">Fonte de leads</label>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {[['csv', 'CSV'], ['sheets', 'Google Sheets']].map(([v, l]) => (
+                  {[['csv', 'CSV'], ['sheets', 'Google Sheets'], ['list', 'Lista salva']].map(([v, l]) => (
                     <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
                       onClick={() => setF('leadsSource', v)}>{l}</button>
                   ))}
@@ -535,6 +543,38 @@ export function Scheduled({ toast, registerNew }) {
                     <label className="label">Tag (filtro)</label>
                     <input className="input" placeholder="vip" value={form.sheetsTag} onChange={e => setF('sheetsTag', e.target.value)} />
                   </div>
+                </div>
+              )}
+
+              {form.leadsSource === 'list' && (
+                <div className="form-group">
+                  {savedLists.length === 0 ? (
+                    <div style={{ fontSize: 13, color: 'var(--muted)', padding: '10px 0' }}>
+                      Nenhuma lista cadastrada. Crie uma em <strong>Listas</strong> primeiro.
+                    </div>
+                  ) : (
+                    <>
+                      <select
+                        className="select"
+                        value={form.listId}
+                        onChange={e => setF('listId', e.target.value)}
+                        required={form.leadsSource === 'list'}
+                      >
+                        <option value="">Selecionar lista…</option>
+                        {savedLists.map(l => (
+                          <option key={l.id} value={l.id}>
+                            {l.name} — {Number(l.leads_count || 0).toLocaleString('pt-BR')} leads
+                          </option>
+                        ))}
+                      </select>
+                      {selectedList && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: 'var(--accent)' }}>
+                          <Database size={12} />
+                          <span>{Number(selectedList.leads_count || 0).toLocaleString('pt-BR')} leads selecionados</span>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
 
