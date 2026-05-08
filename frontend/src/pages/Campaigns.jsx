@@ -39,16 +39,36 @@ function fmtEta(sec) {
   return m > 0 ? `${h}h ${m}m` : `${h}h`
 }
 
+/** Parseia uma linha CSV respeitando campos entre aspas (RFC 4180 básico) */
+function parseCsvLine(line) {
+  const cols = []
+  let cur = '', inQuote = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (inQuote) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++ }
+      else if (ch === '"') inQuote = false
+      else cur += ch
+    } else {
+      if (ch === '"') inQuote = true
+      else if (ch === ',') { cols.push(cur); cur = '' }
+      else cur += ch
+    }
+  }
+  cols.push(cur)
+  return cols
+}
+
 function countCsvIds(text) {
   const lines = text.split(/\r?\n/).filter(l => l.trim())
   if (lines.length < 2) return 0
-  const headers = lines[0].split(',').map(h => h.trim().toLowerCase())
+  const headers = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase())
   const idCol   = headers.indexOf('id') !== -1 ? headers.indexOf('id')
                 : headers.indexOf('chat_id') !== -1 ? headers.indexOf('chat_id') : 0
   let count = 0
   for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i].split(',')
-    const val  = (cols[idCol] || '').trim()
+    const cols = parseCsvLine(lines[i])
+    const val  = (cols[idCol] || '').trim().replace(/^"|"$/g, '')
     if (/^\d+$/.test(val)) count++
   }
   return count
