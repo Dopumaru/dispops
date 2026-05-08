@@ -444,7 +444,7 @@ async function rescheduleIfRecurring(campaignId) {
       tag_filter:           sc.tag_filter,
       sheets_url:           sc.sheets_url,
       sheets_tag:           sc.sheets_tag,
-      label_id:             sc.label_id,
+      list_id:              sc.list_id || null,
       leads_count:          sc.leads_count,
       rate_per_sec:         sc.rate_per_sec,
       status:               "pending",
@@ -601,41 +601,35 @@ async function deleteTemplate(id) {
 
 // ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
 
-/**
- * Lista todas as listas, com join no bot para exibir o nome.
- */
+/** Lista todas as listas de leads. */
 async function listLists() {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_lists")
-    .select("id, name, bot_id, leads_count, created_at, dops_bots(name, username)")
+    .select("id, name, total_leads, created_at")
     .order("created_at", { ascending: false });
   if (error) throw error;
   return data || [];
 }
 
-/**
- * Retorna uma lista pelo id.
- */
+/** Retorna uma lista pelo id. */
 async function getList(id) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_lists")
-    .select("id, name, bot_id, leads_count, created_at, dops_bots(name, username)")
+    .select("id, name, total_leads, created_at")
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
   return data;
 }
 
-/**
- * Cria uma nova lista (sem leads ainda).
- */
-async function createList({ name, botId }) {
+/** Cria uma nova lista (sem leads ainda). */
+async function createList({ name }) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_lists")
-    .insert({ name, bot_id: botId || null, leads_count: 0 })
+    .insert({ name, total_leads: 0 })
     .select()
     .single();
   if (error) throw error;
@@ -643,20 +637,18 @@ async function createList({ name, botId }) {
 }
 
 /**
- * Insere leads em lote numa lista existente.
- * leads = array de { user_id, first_name }
- * Insere em chunks de 1000 para evitar timeout.
- * Retorna o total de leads inseridos.
+ * Insere leads em lote numa lista.
+ * leads = array de chat_ids (números ou strings).
+ * Insere em chunks de 1000. Retorna total inserido.
  */
-async function insertListLeads(listId, leads) {
+async function insertListLeads(listId, chatIds) {
   if (!enabled()) return 0;
   const CHUNK = 1000;
   let inserted = 0;
-  for (let i = 0; i < leads.length; i += CHUNK) {
-    const chunk = leads.slice(i, i + CHUNK).map(l => ({
-      list_id:    listId,
-      user_id:    String(l.user_id),
-      first_name: l.first_name || null,
+  for (let i = 0; i < chatIds.length; i += CHUNK) {
+    const chunk = chatIds.slice(i, i + CHUNK).map(id => ({
+      list_id: listId,
+      chat_id: typeof id === "object" ? BigInt(id.chat_id || id.id || id) : BigInt(id),
     }));
     const { error } = await db().from("dops_list_leads").insert(chunk);
     if (error) {
@@ -665,15 +657,14 @@ async function insertListLeads(listId, leads) {
     }
     inserted += chunk.length;
   }
-  // Atualiza contador na lista
-  await db().from("dops_lists").update({ leads_count: leads.length }).eq("id", listId);
+  // Atualiza contador
+  await db().from("dops_lists").update({ total_leads: inserted }).eq("id", listId);
   return inserted;
 }
 
 /**
- * Carrega leads de uma lista em stream paginado.
- * Retorna array de { user_id, first_name }.
- * Para bases grandes, use loadListLeadsPage() diretamente no worker.
+ * Carrega todos os chat_ids de uma lista (paginado internamente).
+ * Retorna array de números.
  */
 async function loadListLeads(listId) {
   if (!enabled()) return [];
@@ -683,13 +674,13 @@ async function loadListLeads(listId) {
   while (true) {
     const { data, error } = await db()
       .from("dops_list_leads")
-      .select("user_id, first_name")
+      .select("chat_id")
       .eq("list_id", listId)
       .range(page * PAGE, (page + 1) * PAGE - 1)
       .order("id", { ascending: true });
     if (error) { console.error("❌ loadListLeads:", error.message); break; }
     if (!data || data.length === 0) break;
-    all = all.concat(data);
+    all = all.concat(data.map(r => Number(r.chat_id)));
     if (data.length < PAGE) break;
     page++;
   }
@@ -697,32 +688,28 @@ async function loadListLeads(listId) {
 }
 
 /**
- * Carrega uma página de leads de uma lista (para o worker usar em streaming).
+ * Carrega uma página de leads de uma lista (para uso no worker).
  */
 async function loadListLeadsPage(listId, page = 0, pageSize = 5000) {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_list_leads")
-    .select("user_id, first_name")
+    .select("chat_id")
     .eq("list_id", listId)
     .range(page * pageSize, (page + 1) * pageSize - 1)
     .order("id", { ascending: true });
   if (error) { console.error("❌ loadListLeadsPage:", error.message); return []; }
-  return data || [];
+  return (data || []).map(r => Number(r.chat_id));
 }
 
-/**
- * Remove uma lista e seus leads (CASCADE cuida dos leads).
- */
+/** Remove uma lista e seus leads (CASCADE). */
 async function deleteList(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_lists").delete().eq("id", id);
   if (error) throw error;
 }
 
-/**
- * Conta leads de uma lista.
- */
+/** Conta leads de uma lista. */
 async function countListLeads(listId) {
   if (!enabled()) return 0;
   const { count, error } = await db()
