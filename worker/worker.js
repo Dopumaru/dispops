@@ -414,7 +414,7 @@ async function logCampaignStart(campaignId) {
 
 // ── Log/finalização fim de campanha ───────────────────────────────────────────────
 
-async function logCampaignEndIfDone(campaignId, startedAt) {
+async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   if (!campaignId) return
   const doneKey = `dispops:campaign:${campaignId}:done`
   const already = await redis.set(doneKey, WORKER_NAME, 'NX', 'EX', 120)
@@ -474,12 +474,13 @@ async function logCampaignEndIfDone(campaignId, startedAt) {
     log.error('WORKER', 'finalizeScheduled falhou', { id: campaignId.slice(0, 8) + '…', erro: e.message })
   )
 
-  // Libera o bot lock ao finalizar
-  try {
-    const c = await db.getCampaign(campaignId)
-    if (c?.bot_token) await releaseBotLock(c.bot_token, campaignId)
-  } catch (e) {
-    log.error('WORKER', 'releaseBotLock falhou na finalização', { erro: e.message })
+  // Libera o bot lock usando o token já disponível no job data —
+  // evita query extra ao Supabase no caminho crítico de finalização
+  const tokenToRelease = jobBotToken || DEFAULT_TOKEN
+  if (tokenToRelease) {
+    await releaseBotLock(tokenToRelease, campaignId).catch(e =>
+      log.error('WORKER', 'releaseBotLock falhou na finalização', { erro: e.message })
+    )
   }
 
   const lockKey = `dispops:reschedule_lock:${campaignId}`
@@ -581,7 +582,8 @@ const worker = new Worker(
       throw err
 
     } finally {
-      await logCampaignEndIfDone(campaignId, data.startedAt)
+      // Passa data.botToken diretamente — evita query ao Supabase no caminho crítico
+      await logCampaignEndIfDone(campaignId, data.startedAt, data.botToken)
     }
   },
   {
@@ -776,6 +778,7 @@ async function recoverZombieCampaigns() {
             })
             await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
             await db.finalizeScheduled(c.id, status).catch(() => {})
+            // Usa bot_token da campanha (vem do Supabase no boot — aceitável neste contexto)
             if (c.bot_token) await releaseBotLock(c.bot_token, c.id).catch(() => {})
           }
         } catch (e) {
