@@ -362,6 +362,9 @@ async function updateScheduledOccurrence(id, body = {}) {
   // recurrence_days (array de inteiros 0–6)
   if (body.recurrence_days !== undefined) updates.recurrence_days = body.recurrence_days;
 
+  // buttons (array já validado pelo sanitizeSchedulePatch)
+  if (body.buttons !== undefined) updates.buttons = body.buttons;
+
   // status (apenas valores seguros: pending | skipped | done — validado pelo sanitizeSchedulePatch)
   if (body.status !== undefined) updates.status = body.status;
 
