@@ -337,11 +337,33 @@ async function updateScheduledOccurrence(id, body = {}) {
   if (!enabled()) return;
   const updates = { updated_at: new Date().toISOString() };
 
+  // Suporte a camelCase (legado) e snake_case (via sanitizeSchedulePatch do server.js)
+
+  // delay_minutes
   const delayVal = body.delayMinutes !== undefined ? body.delayMinutes : body.delay_minutes;
   if (delayVal !== undefined) updates.delay_minutes = parseInt(delayVal) || 0;
 
+  // message_override
   const overrideVal = body.messageOverride !== undefined ? body.messageOverride : body.message_override;
   if (overrideVal !== undefined) updates.message_override = overrideVal || null;
+
+  // label
+  if (body.label !== undefined) updates.label = body.label || null;
+
+  // scheduled_at (já vem como ISO string do sanitizeSchedulePatch)
+  if (body.scheduled_at !== undefined) updates.scheduled_at = body.scheduled_at;
+
+  // recurrence_end_date
+  if (body.recurrence_end_date !== undefined) updates.recurrence_end_date = body.recurrence_end_date || null;
+
+  // recurrence_time (ex: "08:30")
+  if (body.recurrence_time !== undefined) updates.recurrence_time = body.recurrence_time || null;
+
+  // recurrence_days (array de inteiros 0–6)
+  if (body.recurrence_days !== undefined) updates.recurrence_days = body.recurrence_days;
+
+  // status (apenas valores seguros: pending | skipped | done — validado pelo sanitizeSchedulePatch)
+  if (body.status !== undefined) updates.status = body.status;
 
   if (Object.keys(updates).length === 1) return;
 
