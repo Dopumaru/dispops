@@ -646,7 +646,7 @@ async function listLists() {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_lists")
-    .select("id, name, leads_count, created_at")
+    .select("id, name, bot_id, leads_count, created_at")
     .order("created_at", { ascending: false });
   if (error) throw error;
   return data || [];
