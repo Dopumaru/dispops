@@ -172,6 +172,9 @@ function parseButtons(raw) {
  * Aceita apenas a coluna `user_id` como identificador do lead.
  * Lança erro se o número de linhas ultrapassar CSV_LEADS_LIMIT para
  * evitar que o parse síncrono bloqueie o event loop com arquivos gigantes.
+ *
+ * FIX: retorna apenas { id, first_name, tag } — não espalha todos os campos
+ * do CSV no objeto do lead para evitar vazar dados sensíveis no payload dos jobs.
  */
 function parseLeadsCsv(buffer) {
   const text = buffer.toString('utf-8')
@@ -186,9 +189,12 @@ function parseLeadsCsv(buffer) {
 
   const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
   return records
-    .map(r => ({ id: r['user_id'], first_name: r['first_name'] || '', ...r }))
-    .filter(r => r.id && /^\d+$/.test(String(r.id).trim()))
-    .map(r => ({ ...r, id: String(r.id).trim() }))
+    .filter(r => r['user_id'] && /^\d+$/.test(String(r['user_id']).trim()))
+    .map(r => ({
+      id:         String(r['user_id']).trim(),
+      first_name: r['first_name'] || '',
+      tag:        r['tag']        || '',
+    }))
 }
 
 /**
