@@ -664,13 +664,17 @@ async function createList({ name, botId = null }) {
 /**
  * Insere leads em lote numa lista.
  * leads = array de objetos { user_id, first_name } vindos do parseListCsv.
- * Insere em chunks de 1000 e atualiza o contador leads_count ao final.
+ * Insere em chunks de 1000 e atualiza o contador leads_count ao final com o total real.
  * Retorna total inserido.
+ *
+ * FIX: a versão anterior passava `inserted` (tamanho do último chunk) ao invés do
+ * acumulado total para o UPDATE de leads_count, fazendo o contador ficar errado
+ * para qualquer lista com mais de 1000 leads.
  */
 async function insertListLeads(listId, leads) {
   if (!enabled()) return 0;
   const CHUNK = 1000;
-  let inserted = 0;
+  let totalInserted = 0;
   for (let i = 0; i < leads.length; i += CHUNK) {
     const chunk = leads.slice(i, i + CHUNK).map(lead => ({
       list_id:    listId,
@@ -682,11 +686,11 @@ async function insertListLeads(listId, leads) {
       console.error(`❌ insertListLeads chunk ${i}:`, error.message);
       throw error;
     }
-    inserted += chunk.length;
+    totalInserted += chunk.length;
   }
-  // Atualiza o contador na tabela mãe
-  await db().from("dops_lists").update({ leads_count: inserted }).eq("id", listId);
-  return inserted;
+  // FIX: usa totalInserted (acumulado) e não o tamanho do último chunk
+  await db().from("dops_lists").update({ leads_count: totalInserted }).eq("id", listId);
+  return totalInserted;
 }
 
 /**
