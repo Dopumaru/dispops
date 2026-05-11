@@ -753,7 +753,7 @@ async function loadListLeadsPage(listId, page = 0, pageSize = 5000) {
     .range(page * pageSize, (page + 1) * pageSize - 1)
     .order("id", { ascending: true });
   if (error) { console.error("❌ loadListLeadsPage:", error.message); return []; }
-  return (data || []).map(r => ({ id: r.user_id, first_name: r.first_name || "" }));
+  return (data || []).map(r => ({ user_id: r.user_id, first_name: r.first_name || "" }));
 }
 
 /** Remove uma lista e seus leads (CASCADE no banco). */
