@@ -950,6 +950,7 @@ const ALLOWED_SCHEDULE_PATCH_FIELDS = new Set([
   'recurrence_end_date',
   'recurrence_time',
   'recurrence_days',
+  'delay_minutes',
   'status',
 ])
 
@@ -983,6 +984,11 @@ function sanitizeSchedulePatch(body) {
           if (days.length) updates[key] = days
         }
         break
+      case 'delay_minutes': {
+        const mins = parseInt(value)
+        if (!isNaN(mins) && mins >= 0) updates[key] = mins
+        break
+      }
       case 'status': {
         const allowedStatus = new Set(['pending', 'skipped', 'done'])
         if (typeof value === 'string' && allowedStatus.has(value)) updates[key] = value
