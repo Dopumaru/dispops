@@ -59,14 +59,22 @@ function parseCsvLine(line) {
   return cols
 }
 
+// Nomes de coluna aceitos como ID de Telegram (ordem de prioridade)
+const ID_COLUMN_NAMES = ['id', 'chat_id', 'user_id', 'telegram_id', 'userid', 'chatid']
+
 function countCsvIds(text) {
   // Strip BOM (U+FEFF) que aparece em CSVs salvos pelo Excel
   const clean = text.replace(/^\uFEFF/, '')
   const lines = clean.split(/\r?\n/).filter(l => l.trim())
   if (lines.length < 2) return 0
   const headers = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase().replace(/^\uFEFF/, ''))
-  const idCol   = headers.indexOf('id') !== -1 ? headers.indexOf('id')
-                : headers.indexOf('chat_id') !== -1 ? headers.indexOf('chat_id') : 0
+  const idCol = (() => {
+    for (const name of ID_COLUMN_NAMES) {
+      const idx = headers.indexOf(name)
+      if (idx !== -1) return idx
+    }
+    return 0
+  })()
   let count = 0
   for (let i = 1; i < lines.length; i++) {
     const cols = parseCsvLine(lines[i])
@@ -902,7 +910,7 @@ export function Campaigns({ toast, registerNew }) {
                       <Upload size={13} /> Selecionar CSV
                     </button>
                   )}
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span></div>
+                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span>, <span className="mono">chat_id</span> ou <span className="mono">user_id</span></div>
                 </div>
               )}
 
