@@ -480,7 +480,7 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   const successPct = total > 0 ? Math.round((sent / total) * 100) : 0
 
   if (status === 'completed') {
-    log.ok('WORKER', 'Campanha concuída', {
+    log.ok('WORKER', 'Campanha concluída', {
       id:        campaignId.slice(0, 8) + '…',
       enviados:  sent,
       falhas:    failed,
