@@ -28,6 +28,11 @@ const INTERNAL_KEY       = process.env.INTERNAL_KEY       // obrigatório — va
 const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
 const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
+// Timeout máximo de pausa: se a campanha não for retomada/cancelada nesse prazo,
+// o worker sai do loop e o job é relançado como erro — evita slot de concorrência preso.
+// Configurável via PAUSE_MAX_WAIT_MS (padrão: 10 minutos).
+const PAUSE_MAX_WAIT_MS = parseInt(process.env.PAUSE_MAX_WAIT_MS || String(10 * 60 * 1000))
+
 // Retenção de campanhas antigas: padrão 30 dias, configurável via env
 const CAMPAIGN_RETENTION_DAYS = parseInt(process.env.CAMPAIGN_RETENTION_DAYS || '30')
 
@@ -185,6 +190,13 @@ async function isCampaignPaused(campaignId) {
   return (await redis.exists(`dispops:campaign:${campaignId}:paused`)) === 1
 }
 
+/**
+ * Aguarda enquanto a campanha estiver pausada.
+ * Sai imediatamente se: campanha cancelada, retomada, ou PAUSE_MAX_WAIT_MS atingido.
+ * O timeout evita que um slot de concorrência fique preso indefinidamente caso
+ * a chave Redis expire sem um resume/cancel explícito (ex: falha de rede, restart).
+ * Quando o timeout estoura, lança um erro para que o BullMQ reencaminhe o job.
+ */
 async function waitWhilePaused(campaignId) {
   if (!await isCampaignPaused(campaignId)) return
 
@@ -192,7 +204,10 @@ async function waitWhilePaused(campaignId) {
     worker:   WORKER_NAME,
     campaign: campaignId.slice(0, 8) + '…',
     poll:     PAUSE_POLL_MS / 1000 + 's',
+    timeout:  PAUSE_MAX_WAIT_MS / 1000 + 's',
   })
+
+  const deadline = Date.now() + PAUSE_MAX_WAIT_MS
 
   while (true) {
     if (await isCampaignCanceled(campaignId)) {
@@ -202,6 +217,7 @@ async function waitWhilePaused(campaignId) {
       })
       return
     }
+
     if (!await isCampaignPaused(campaignId)) {
       log.info('WORKER', 'Campanha retomada — continuando envio', {
         worker:   WORKER_NAME,
@@ -209,6 +225,19 @@ async function waitWhilePaused(campaignId) {
       })
       return
     }
+
+    if (Date.now() >= deadline) {
+      log.warn('WORKER', 'Timeout de pausa atingido — relançando job', {
+        worker:   WORKER_NAME,
+        campaign: campaignId.slice(0, 8) + '…',
+        timeout:  PAUSE_MAX_WAIT_MS / 1000 + 's',
+      })
+      throw Object.assign(
+        new Error(`Pausa excedeu o limite de ${PAUSE_MAX_WAIT_MS / 1000}s — job relançado`),
+        { _pauseTimeout: true }
+      )
+    }
+
     await new Promise(r => setTimeout(r, PAUSE_POLL_MS))
   }
 }
