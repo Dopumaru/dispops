@@ -60,9 +60,11 @@ function parseCsvLine(line) {
 }
 
 function countCsvIds(text) {
-  const lines = text.split(/\r?\n/).filter(l => l.trim())
+  // Strip BOM (U+FEFF) que aparece em CSVs salvos pelo Excel
+  const clean = text.replace(/^\uFEFF/, '')
+  const lines = clean.split(/\r?\n/).filter(l => l.trim())
   if (lines.length < 2) return 0
-  const headers = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase())
+  const headers = parseCsvLine(lines[0]).map(h => h.trim().toLowerCase().replace(/^\uFEFF/, ''))
   const idCol   = headers.indexOf('id') !== -1 ? headers.indexOf('id')
                 : headers.indexOf('chat_id') !== -1 ? headers.indexOf('chat_id') : 0
   let count = 0
@@ -72,6 +74,31 @@ function countCsvIds(text) {
     if (/^\d+$/.test(val)) count++
   }
   return count
+}
+
+/**
+ * Lê um File como texto tentando UTF-8 primeiro.
+ * Se o resultado contiver replacement chars (U+FFFD), indica falha de decodificação
+ * e relê com Latin-1 (Windows-1252), que cobre a maioria das bases brasileiras.
+ */
+function readCsvText(file) {
+  return new Promise((resolve, reject) => {
+    const tryEncoding = (enc) => {
+      const r = new FileReader()
+      r.onerror = () => reject(r.error)
+      r.onload  = (e) => {
+        const text = e.target.result
+        if (enc === 'utf-8' && text.includes('\uFFFD')) {
+          // Falhou silenciosamente — relê como Latin-1
+          tryEncoding('latin-1')
+        } else {
+          resolve(text)
+        }
+      }
+      r.readAsText(file, enc)
+    }
+    tryEncoding('utf-8')
+  })
 }
 
 function EtaEstimate({ leadsCount, ratePerSecond }) {
@@ -123,11 +150,11 @@ function EtaCell({ campaignId, status }) {
 function renderTelegramHtml(t) {
   if (!t) return ''
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs, '<strong>$1</strong>')
-    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs, '<em>$1</em>')
-    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs, '<u>$1</u>')
-    .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs, '<s>$1</s>')
-    .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
+    .replace(/&lt;b&gt;([\s\S]*?)&lt;\/b&gt;/g, '<strong>$1</strong>')
+    .replace(/&lt;i&gt;([\s\S]*?)&lt;\/i&gt;/g, '<em>$1</em>')
+    .replace(/&lt;u&gt;([\s\S]*?)&lt;\/u&gt;/g, '<u>$1</u>')
+    .replace(/&lt;s&gt;([\s\S]*?)&lt;\/s&gt;/g, '<s>$1</s>')
+    .replace(/&lt;code&gt;([\s\S]*?)&lt;\/code&gt;/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
     .replace(/\n/g, '<br/>')
 }
 
@@ -567,14 +594,12 @@ export function Campaigns({ toast, registerNew }) {
     setCsvLeadsCount(null)
     setLaunchEta(null)
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = e => {
-      try {
-        const count = countCsvIds(e.target.result)
+    readCsvText(file)
+      .then(text => {
+        const count = countCsvIds(text)
         setCsvLeadsCount(count > 0 ? count : null)
-      } catch { setCsvLeadsCount(null) }
-    }
-    reader.readAsText(file, 'utf-8')
+      })
+      .catch(() => setCsvLeadsCount(null))
   }
 
   useEffect(() => {
