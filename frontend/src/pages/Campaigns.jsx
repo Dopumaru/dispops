@@ -618,18 +618,51 @@ export function Campaigns({ toast, registerNew }) {
     loadHistory()
     const t = setInterval(async () => {
       try {
+        // Primeiro atualiza a lista de campanhas ativas (status, novas/concluídas)
         const d = await api.getCampaigns()
+        const next = d.active || []
+
+        // Para cada campanha ativa, busca contadores em tempo real do Redis
+        const withCounters = await Promise.all(
+          next.map(async c => {
+            try {
+              const s = await api.getCampaignStatus(c.id)
+              return {
+                ...c,
+                sent:   s.sent   ?? c.sent,
+                failed: s.failed ?? c.failed,
+              }
+            } catch {
+              return c
+            }
+          })
+        )
+
         setActive(prev => {
-          const next = d.active || []
           if (prev.length > 0 && next.length < prev.length) loadHistory()
-          return next
+          return withCounters
         })
       } catch {}
-    }, 5000)
+    }, 3000)
     return () => clearInterval(t)
   }, [])
 
-  async function loadActive()  { try { const d = await api.getCampaigns(); setActive(d.active || [])   } catch {} }
+  async function loadActive() {
+    try {
+      const d = await api.getCampaigns()
+      const next = d.active || []
+      // Busca contadores Redis já no load inicial também
+      const withCounters = await Promise.all(
+        next.map(async c => {
+          try {
+            const s = await api.getCampaignStatus(c.id)
+            return { ...c, sent: s.sent ?? c.sent, failed: s.failed ?? c.failed }
+          } catch { return c }
+        })
+      )
+      setActive(withCounters)
+    } catch {}
+  }
   async function loadHistory() { try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {} }
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
