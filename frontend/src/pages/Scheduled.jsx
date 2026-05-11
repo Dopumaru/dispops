@@ -70,9 +70,14 @@ function isHttpUrl(url) {
 }
 
 function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
-  const objectUrl = useMemo(() => {
-    if (selectedFile) return URL.createObjectURL(selectedFile)
-    return null
+  const [objectUrl, setObjectUrl] = useState(null)
+
+  // Cria e revoga objectUrl corretamente para evitar memory leak
+  useEffect(() => {
+    if (!selectedFile) { setObjectUrl(null); return }
+    const url = URL.createObjectURL(selectedFile)
+    setObjectUrl(url)
+    return () => URL.revokeObjectURL(url)
   }, [selectedFile])
 
   const mediaHttpUrl = objectUrl || (isHttpUrl(fileUrl) ? fileUrl : null)
@@ -171,7 +176,6 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const [loading, setLoading] = useState(false)
   const [waitingStart, setWaitingStart] = useState(!campaignId)
   const intervalRef           = useRef(null)
-  const fastPollRef           = useRef(null)
 
   const fetchStats = useCallback(async () => {
     if (!campaignId) return
