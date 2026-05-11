@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
@@ -294,8 +295,8 @@ export function MessagePreviewModal({ item, onClose }) {
       </div>
     )
   }
-  return (
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1000 }}>
+  return createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -343,7 +344,8 @@ export function MessagePreviewModal({ item, onClose }) {
           <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 
