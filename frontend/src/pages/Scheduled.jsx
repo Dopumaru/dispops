@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
+import { TemplatePickerModal } from './Templates'
 
 function StatusBadge({ status }) {
   const map = {
@@ -589,6 +590,7 @@ export function Scheduled({ toast, registerNew }) {
   const [loading, setLoading] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
   const [delayTarget, setDelayTarget]   = useState(null)
+  const [templatePicker, setTemplatePicker] = useState(false)
   const [previewItem, setPreviewItem]   = useState(null)
   const [editMsgTarget, setEditMsgTarget] = useState(null)
   const [monitorTarget, setMonitorTarget] = useState(null)
@@ -649,6 +651,17 @@ export function Scheduled({ toast, registerNew }) {
     setF('fileUrl', '')
     setSelectedFile(null)
     setRatePerSecond(getDefaultRate(newType))
+  }
+
+  function applyTemplate(tpl) {
+    if (tpl.message)  setF('message', tpl.message)
+    if (tpl.fileType) {
+      handleTypeChange(tpl.fileType)
+      if (tpl.fileUrl) setF('fileUrl', tpl.fileUrl)
+    }
+    if (tpl.buttons && tpl.buttons.length > 0) setButtons(tpl.buttons)
+    setTemplatePicker(false)
+    toast(`Template "${tpl.name}" aplicado`, 'ok')
   }
 
   function toggleDay(d) {
@@ -779,7 +792,18 @@ export function Scheduled({ toast, registerNew }) {
               </div>
 
               <div className="form-group">
-                <label className="label">Mensagem / Legenda</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <label className="label" style={{ margin: 0 }}>Mensagem / Legenda</label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Usar template de mensagem"
+                    onClick={() => setTemplatePicker(true)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                  >
+                    <BookTemplate size={13} /> Templates
+                  </button>
+                </div>
                 <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
               </div>
 
@@ -1144,6 +1168,14 @@ export function Scheduled({ toast, registerNew }) {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
+
+      {templatePicker && (
+        <TemplatePickerModal
+          botId={form.botId || null}
+          onApply={applyTemplate}
+          onClose={() => setTemplatePicker(false)}
+        />
+      )}
 
       {newScheduleModal}
     </div>
