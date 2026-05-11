@@ -1238,8 +1238,8 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     let leads = []
     if (sc.leads_source === 'list' && sc.list_id) {
       // Carrega leads da lista persistida
-      const rawLeads = await db.loadListLeads(sc.list_id)
-      leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
+      // loadListLeads já retorna { id, first_name } — não remapear com l.user_id (seria undefined)
+      leads = await db.loadListLeads(sc.list_id)
     } else if (sc.leads_source === 'csv' || sc.leads_source === 'csv_inline') {
       leads = await db.loadLeadsBatches(scheduleId) || []
     } else if (sc.leads_source === 'sheets' && sc.sheets_url) {
