@@ -945,7 +945,9 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
 const ALLOWED_SCHEDULE_PATCH_FIELDS = new Set([
   'label',
+  'message',
   'message_override',
+  'buttons',
   'scheduled_at',
   'recurrence_end_date',
   'recurrence_time',
@@ -966,6 +968,22 @@ function sanitizeSchedulePatch(body) {
       case 'message_override':
         if (typeof value === 'string') updates[key] = value
         break
+      // 'message' do frontend é salvo como 'message_override' no banco
+      case 'message':
+        if (typeof value === 'string') updates['message_override'] = value
+        break
+      case 'buttons': {
+        // Aceita string JSON ou array — normaliza para array de objetos válidos
+        try {
+          const arr = typeof value === 'string' ? JSON.parse(value) : value
+          if (Array.isArray(arr)) {
+            updates[key] = arr
+              .filter(b => b && typeof b === 'object' && b.text && b.value)
+              .slice(0, 4)
+          }
+        } catch { /* ignora buttons malformados */ }
+        break
+      }
       case 'scheduled_at':
       case 'recurrence_end_date':
         if (value) {
