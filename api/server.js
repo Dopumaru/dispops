@@ -176,8 +176,49 @@ function parseButtons(raw) {
  * FIX: retorna apenas { id, first_name, tag } — não espalha todos os campos
  * do CSV no objeto do lead para evitar vazar dados sensíveis no payload dos jobs.
  */
+/**
+ * Detecta o delimitador do CSV automaticamente.
+ * Suporta vírgula (padrão internacional) e ponto e vírgula (padrão Excel BR).
+ */
+function detectDelimiter(text) {
+  const firstLine = text.slice(0, text.indexOf('\n') > 0 ? text.indexOf('\n') : 500)
+  const semicolons = (firstLine.match(/;/g) || []).length
+  const commas     = (firstLine.match(/,/g) || []).length
+  return semicolons > commas ? ';' : ','
+}
+
+/**
+ * Normaliza os campos de um registro CSV para os nomes canônicos.
+ * Aliases aceitos para ID:   user_id, id, chat_id, telegram_id, userid, chatid
+ * Aliases aceitos para nome: first_name, name, nome
+ * Aliases aceitos para tag:  tag
+ */
+function normalizeRecord(record) {
+  const ID_ALIASES   = ['user_id', 'id', 'chat_id', 'telegram_id', 'userid', 'chatid']
+  const NAME_ALIASES = ['first_name', 'name', 'nome']
+  const TAG_ALIASES  = ['tag']
+
+  const norm = {}
+  for (const [k, v] of Object.entries(record)) {
+    norm[k.toLowerCase().trim().replace(/^\uFEFF/, '')] = v
+  }
+
+  const findAlias = (aliases) => {
+    for (const a of aliases) {
+      if (norm[a] !== undefined) return norm[a]
+    }
+    return ''
+  }
+
+  return {
+    user_id:    String(findAlias(ID_ALIASES)).trim(),
+    first_name: String(findAlias(NAME_ALIASES)).trim(),
+    tag:        String(findAlias(TAG_ALIASES)).trim(),
+  }
+}
+
 function parseLeadsCsv(buffer) {
-  const text = buffer.toString('utf-8')
+  const text = buffer.toString('utf-8').replace(/^\uFEFF/, '') // strip BOM
 
   const lineCount = (text.match(/\n/g) || []).length
   if (lineCount > CSV_LEADS_LIMIT) {
@@ -187,22 +228,26 @@ function parseLeadsCsv(buffer) {
     )
   }
 
-  const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
+  const delimiter = detectDelimiter(text)
+  const records   = parse(text, { columns: true, skip_empty_lines: true, trim: true, delimiter })
+
   return records
-    .filter(r => r['user_id'] && /^\d+$/.test(String(r['user_id']).trim()))
+    .map(normalizeRecord)
+    .filter(r => r.user_id && /^\d+$/.test(r.user_id))
     .map(r => ({
-      id:         String(r['user_id']).trim(),
-      first_name: r['first_name'] || '',
-      tag:        r['tag']        || '',
+      id:         r.user_id,
+      first_name: r.first_name || '',
+      tag:        r.tag        || '',
     }))
 }
 
 /**
  * Faz parse do CSV para listas persistidas.
- * Aceita apenas `user_id` como identificador e `first_name` como nome.
+ * Aceita user_id (e aliases), first_name (e aliases) como colunas.
+ * Suporta vírgula e ponto e vírgula como delimitador automaticamente.
  */
 function parseListCsv(buffer) {
-  const text = buffer.toString('utf-8')
+  const text = buffer.toString('utf-8').replace(/^\uFEFF/, '') // strip BOM
   const lineCount = (text.match(/\n/g) || []).length
   if (lineCount > CSV_LEADS_LIMIT) {
     throw Object.assign(
@@ -210,14 +255,15 @@ function parseListCsv(buffer) {
       { statusCode: 413 }
     )
   }
-  const records = parse(text, { columns: true, skip_empty_lines: true, trim: true })
-  const leads = records
-    .map(r => ({
-      user_id:    String(r['user_id'] || '').trim(),
-      first_name: String(r['first_name'] || '').trim(),
-    }))
+  const delimiter = detectDelimiter(text)
+  const records   = parse(text, { columns: true, skip_empty_lines: true, trim: true, delimiter })
+  return records
+    .map(normalizeRecord)
     .filter(r => r.user_id && /^\d+$/.test(r.user_id))
-  return leads
+    .map(r => ({
+      user_id:    r.user_id,
+      first_name: r.first_name || '',
+    }))
 }
 
 function getAutoRps(fileType) {
