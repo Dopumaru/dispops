@@ -709,8 +709,12 @@ app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
       : c.status
     // Se derivado como completed, tenta corrigir o banco em background
     if (derivedStatus === 'completed' && c.status === 'running') {
+      // Calcula duração real baseada no created_at da campanha
+      const durationSec = c.created_at
+        ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
+        : 0
       db.finalizeCampaign(req.params.id, {
-        sent, failed, canceled, status: 'completed', durationSec: 0
+        sent, failed, canceled, status: 'completed', durationSec
       }).catch(() => {})
       // Corrige também o dops_scheduled caso o finalizeScheduled tenha falhado
       db.finalizeScheduled(req.params.id, 'completed').catch(() => {})
