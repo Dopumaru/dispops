@@ -5,6 +5,24 @@ import { dirname, resolve } from 'path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
+// Plugin que decodifica escapes unicode \uXXXX de volta para UTF-8 no bundle final
+function preserveUtf8() {
+  return {
+    name: 'preserve-utf8',
+    renderChunk(code) {
+      const decoded = code.replace(/\\u([0-9a-fA-F]{4})/g, (match, hex) => {
+        const cp = parseInt(hex, 16)
+        // Só decodifica caracteres printable acima do ASCII (128+), preserva surrogates e controles
+        if (cp >= 128 && (cp < 0xD800 || cp > 0xDFFF)) {
+          return String.fromCodePoint(cp)
+        }
+        return match
+      })
+      return { code: decoded, map: null }
+    }
+  }
+}
+
 export default defineConfig({
   plugins: [react()],
   root: __dirname,
@@ -13,9 +31,8 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: resolve(__dirname, 'index.html'),
+      plugins: [preserveUtf8()],
     },
-    // Preserva caracteres UTF-8 (acentos, emojis) no bundle em vez de escapar para \uXXXX
-    modulePreload: { polyfill: false },
   },
   esbuild: {
     charset: 'utf8',
