@@ -351,30 +351,55 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
   return leads
 }
 
+// Tamanho de cada chunk do addBulk. 10k jobs por chamada Redis mantém
+// uso de memória estável mesmo em bases de 500k+ leads.
+const ENQUEUE_CHUNK = parseInt(process.env.ENQUEUE_CHUNK || '10000')
+
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
 
   const rps = resolveRps(ratePerSecond, fileType)
   const delayBetween = Math.round(1000 / rps)
 
-  const jobs = leads.map((lead, i) => {
-    const text = message ? message.replace(/\{first_name\}/gi, lead.first_name || '')
-                                   .replace(/\{name\}/gi, lead.name || lead.first_name || '')
-                                   .replace(/\{tag\}/gi, lead.tag || '') : ''
-    return {
-      name: 'send',
-      data: {
-        campaignId, chatId: lead.id, botToken, text,
-        caption: caption || undefined, fileUrl: fileUrl || undefined,
-        fileType: fileType || undefined, buttons: buttons || [],
-        parseMode: parseMode || undefined, startedAt: Date.now(),
-        maxRps: rps,
-      },
-      opts: { delay: jitterMs + i * delayBetween, jobId: `${campaignId}:${lead.id}:${i}` },
-    }
-  })
-
-  await queue.addBulk(jobs)
+  // Monta todos os jobs mantendo o delay global correto por índice absoluto,
+  // depois enfileira em chunks para evitar pressão de memória em bases grandes.
+  let queued = 0
+  for (let offset = 0; offset < leads.length; offset += ENQUEUE_CHUNK) {
+    const chunk = leads.slice(offset, offset + ENQUEUE_CHUNK)
+    const jobs  = chunk.map((lead, j) => {
+      const i    = offset + j
+      const text = message
+        ? message
+            .replace(/\{first_name\}/gi, lead.first_name || '')
+            .replace(/\{name\}/gi,       lead.name || lead.first_name || '')
+            .replace(/\{tag\}/gi,        lead.tag  || '')
+        : ''
+      return {
+        name: 'send',
+        data: {
+          campaignId, chatId: lead.id, botToken, text,
+          caption:   caption   || undefined,
+          fileUrl:   fileUrl   || undefined,
+          fileType:  fileType  || undefined,
+          buttons:   buttons   || [],
+          parseMode: parseMode || undefined,
+          startedAt: Date.now(),
+          maxRps:    rps,
+        },
+        opts: {
+          delay:  jitterMs + i * delayBetween,
+          jobId:  `${campaignId}:${lead.id}:${i}`,
+        },
+      }
+    })
+    await queue.addBulk(jobs)
+    queued += jobs.length
+    log.info('API', 'Lote enfileirado', {
+      campanha:  campaignId.slice(0, 8) + '…',
+      lote:      `${offset + 1}–${offset + chunk.length}`,
+      total:     leads.length,
+    })
+  }
 
   const estimatedSeconds  = Math.ceil(leads.length / rps)
   const estimatedFinishAt = Date.now() + jitterMs + estimatedSeconds * 1000
@@ -385,7 +410,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
     'EX', 86400
   )
 
-  return { queued: jobs.length, estimatedSeconds, estimatedFinishAt, currentRate: rps }
+  return { queued, estimatedSeconds, estimatedFinishAt, currentRate: rps }
 }
 
 function buildPreviewPayload(record) {
