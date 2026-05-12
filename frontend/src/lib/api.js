@@ -22,6 +22,7 @@ export const api = {
   // Bots
   listBots:       ()     => req('GET',    '/api/bots'),
   createBot:      (data) => req('POST',   '/api/bots', data),
+  updateBot:      (id, data) => req('PATCH', `/api/bots/${id}`, data),
   deleteBot:      (id)   => req('DELETE', `/api/bots/${id}`),
   releaseBotLock: (id)   => req('POST',   `/api/bots/${id}/release-lock`),
 
