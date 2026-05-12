@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Bot, Plus, Trash2, X, Unlock, AlertTriangle } from 'lucide-react'
+import { Bot, Plus, Trash2, X, Unlock, AlertTriangle, Pencil } from 'lucide-react'
 
 export function Bots({ toast }) {
-  const [bots, setBots]       = useState([])
-  const [modal, setModal]     = useState(false)
-  const [token, setToken]     = useState('')
-  const [name, setName]       = useState('')
-  const [loading, setLoading] = useState(false)
+  const [bots, setBots]         = useState([])
+  const [modal, setModal]       = useState(false)
+  const [editTarget, setEditTarget] = useState(null) // bot being edited
+  const [token, setToken]       = useState('')
+  const [name, setName]         = useState('')
+  const [workspaceId, setWorkspaceId] = useState('')
+  const [loading, setLoading]   = useState(false)
   const [releasing, setReleasing] = useState(null)
 
   useEffect(() => { load() }, [])
@@ -17,13 +19,36 @@ export function Bots({ toast }) {
     try { const d = await api.listBots(); setBots(d.bots) } catch {}
   }
 
+  function openCreate() {
+    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setModal(true)
+  }
+
+  function openEdit(bot) {
+    setEditTarget(bot)
+    setName(bot.name || '')
+    setWorkspaceId(bot.workspace_id ? String(bot.workspace_id) : '')
+    setModal(true)
+  }
+
   async function create(e) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.createBot({ token, name })
+      await api.createBot({ token, name, workspace_id: workspaceId ? parseInt(workspaceId) : null })
       toast('Bot adicionado', 'ok')
-      setModal(false); setToken(''); setName('')
+      setModal(false); setToken(''); setName(''); setWorkspaceId('')
+      load()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setLoading(false) }
+  }
+
+  async function update(e) {
+    e.preventDefault()
+    setLoading(true)
+    try {
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null })
+      toast('Bot atualizado', 'ok')
+      setModal(false); setEditTarget(null)
       load()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
@@ -53,7 +78,7 @@ export function Bots({ toast }) {
           <div className="page-title">Bots</div>
           <div className="page-sub">Tokens Telegram cadastrados</div>
         </div>
-        <button className="btn btn-primary" onClick={() => setModal(true)}>
+        <button className="btn btn-primary" onClick={openCreate}>
           <Plus size={14} /> Adicionar bot
         </button>
       </div>
@@ -73,6 +98,7 @@ export function Bots({ toast }) {
                   <th>Nome</th>
                   <th>Username</th>
                   <th>Token</th>
+                  <th>Workspace</th>
                   <th>Status</th>
                   <th>Criado em</th>
                   <th></th>
@@ -89,6 +115,12 @@ export function Bots({ toast }) {
                       <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
                         {b.token.slice(0, 10)}…{b.token.slice(-6)}
                       </span>
+                    </td>
+                    <td>
+                      {b.workspace_id
+                        ? <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>{b.workspace_id}</span>
+                        : <span style={{ fontSize: 12, color: 'var(--muted)' }}>—</span>
+                      }
                     </td>
                     <td>
                       {b.locked ? (
@@ -121,6 +153,9 @@ export function Bots({ toast }) {
                           {releasing === b.id ? '…' : 'Lock'}
                         </button>
                       )}
+                      <button className="btn btn-ghost btn-sm" title="Editar bot" onClick={() => openEdit(b)}>
+                        <Pencil size={12} />
+                      </button>
                       <button className="btn btn-danger btn-sm" onClick={() => remove(b.id)}>
                         <Trash2 size={12} />
                       </button>
@@ -134,30 +169,46 @@ export function Bots({ toast }) {
       </div>
 
       {modal && createPortal(
-        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
+        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && !loading && setModal(false)}>
           <div className="modal">
             <div className="modal-header">
-              <span className="modal-title">Adicionar bot</span>
+              <span className="modal-title">{editTarget ? 'Editar bot' : 'Adicionar bot'}</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
             </div>
-            <form onSubmit={create}>
+            <form onSubmit={editTarget ? update : create}>
               <div className="modal-body">
-                <div className="form-group">
-                  <label className="label">Token do bot *</label>
-                  <input className="input" placeholder="123456:ABC-DEF..." value={token} onChange={e => setToken(e.target.value)} required />
-                  <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-                    Obtenha o token com @BotFather no Telegram
+                {!editTarget && (
+                  <div className="form-group">
+                    <label className="label">Token do bot *</label>
+                    <input className="input" placeholder="123456:ABC-DEF..." value={token} onChange={e => setToken(e.target.value)} required />
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                      Obtenha o token com @BotFather no Telegram
+                    </div>
                   </div>
+                )}
+                <div className="form-group">
+                  <label className="label">Nome {editTarget ? '*' : '(opcional)'}</label>
+                  <input className="input" placeholder="Ex: Bot Principal" value={name} onChange={e => setName(e.target.value)} required={!!editTarget} />
                 </div>
                 <div className="form-group">
-                  <label className="label">Nome (opcional)</label>
-                  <input className="input" placeholder="Ex: Bot Principal" value={name} onChange={e => setName(e.target.value)} />
+                  <label className="label">
+                    Workspace ID <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                  </label>
+                  <input
+                    className="input"
+                    placeholder="Ex: 275607"
+                    value={workspaceId}
+                    onChange={e => setWorkspaceId(e.target.value.replace(/\D/g, ''))}
+                  />
+                  <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                    Necessário para disparar usando a fonte "Contatos"
+                  </div>
                 </div>
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-ghost" onClick={() => setModal(false)}>Cancelar</button>
                 <button type="submit" className="btn btn-primary" disabled={loading}>
-                  {loading ? 'Validando...' : 'Adicionar'}
+                  {loading ? (editTarget ? 'Salvando...' : 'Validando...') : (editTarget ? 'Salvar' : 'Adicionar')}
                 </button>
               </div>
             </form>
