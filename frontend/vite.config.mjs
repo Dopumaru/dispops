@@ -13,6 +13,11 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: resolve(__dirname, 'index.html'),
-    }
-  }
+    },
+    // Preserva caracteres UTF-8 (acentos, emojis) no bundle em vez de escapar para \uXXXX
+    modulePreload: { polyfill: false },
+  },
+  esbuild: {
+    charset: 'utf8',
+  },
 })
