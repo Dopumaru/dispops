@@ -1035,13 +1035,8 @@ export function Scheduled({ toast, registerNew }) {
     if (!bot?.workspace_id) { setContactsTotal(null); return }
     setContactsLoading(true)
     try {
-      const params = new URLSearchParams({ workspace_id: bot.workspace_id, limit: 999999 })
-      if (status) params.append('status', status)
-      const d = await fetch(`/api/contacts?${params}`, {
-        credentials: 'include',
-        headers: { 'x-internal-key': 'dispops-internal' }
-      }).then(r => r.json())
-      setContactsTotal(d.ok ? (d.contacts?.length ?? null) : null)
+      const d = await api.countContacts(bot.workspace_id, status || null)
+      setContactsTotal(d.ok ? d.count : null)
     } catch { setContactsTotal(null) }
     finally { setContactsLoading(false) }
   }
