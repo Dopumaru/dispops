@@ -313,6 +313,7 @@ async function finalizeScheduled(campaignId, campaignStatus) {
   if (!enabled()) return;
   const schedStatus = campaignStatus === "canceled" ? "canceled" : "done";
 
+  // Busca pelo campaign_id (fluxo normal após fix)
   const { data: sc } = await db()
     .from("dops_scheduled")
     .select("id")
@@ -320,16 +321,35 @@ async function finalizeScheduled(campaignId, campaignStatus) {
     .in("status", ["running", "fetching_leads"])
     .maybeSingle();
 
-  const { error } = await db()
-    .from("dops_scheduled")
-    .update({ status: schedStatus, updated_at: new Date().toISOString() })
-    .eq("campaign_id", campaignId)
-    .in("status", ["running", "fetching_leads"]);
-  if (error) console.error("❌ finalizeScheduled:", error.message);
-
   if (sc?.id) {
+    // Caminho normal: atualiza por campaign_id
+    const { error } = await db()
+      .from("dops_scheduled")
+      .update({ status: schedStatus, updated_at: new Date().toISOString() })
+      .eq("campaign_id", campaignId)
+      .in("status", ["running", "fetching_leads"]);
+    if (error) console.error("❌ finalizeScheduled (by campaign_id):", error.message);
     await deleteLeadsBatches(sc.id);
     console.log(`🧹 Leads de dops_scheduled_leads removidos para schedule ${sc.id}`);
+  } else {
+    // Fallback: campaign_id pode estar null (agendamentos criados antes do fix)
+    // Usa o campaignId para buscar em dops_campaigns e pegar o scheduleId via campaign_id
+    const { data: running } = await db()
+      .from("dops_scheduled")
+      .select("id")
+      .in("status", ["running", "fetching_leads"])
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    if (running && running.length > 0) {
+      const fallbackId = running[0].id;
+      const { error } = await db()
+        .from("dops_scheduled")
+        .update({ status: schedStatus, campaign_id: campaignId, updated_at: new Date().toISOString() })
+        .eq("id", fallbackId);
+      if (error) console.error("❌ finalizeScheduled (fallback):", error.message);
+      else console.log(`⚠️ finalizeScheduled fallback usado para campanha ${campaignId.slice(0,8)}…`);
+      await deleteLeadsBatches(fallbackId);
+    }
   }
 }
 
@@ -420,13 +440,16 @@ async function rescheduleIfRecurring(campaignId) {
     .eq("campaign_id", campaignId)
     .maybeSingle();
   if (!sc || !sc.is_recurring) return null;
-  if (sc.recurrence_end_date && new Date(sc.scheduled_at) >= new Date(sc.recurrence_end_date)) return null;
-
   const base = new Date(sc.scheduled_at);
   let nextAt = null;
   if (sc.recurrence_type === "daily") {
     nextAt = new Date(base);
     nextAt.setDate(nextAt.getDate() + 1);
+    // Preserva o horário definido em recurrence_time se disponível
+    if (sc.recurrence_time) {
+      const [h, m] = sc.recurrence_time.split(":").map(Number);
+      nextAt.setHours(h, m, 0, 0);
+    }
   } else if (sc.recurrence_type === "weekly") {
     const days = sc.recurrence_days || [];
     const [h, m] = (sc.recurrence_time || "00:00").split(":").map(Number);
@@ -443,6 +466,9 @@ async function rescheduleIfRecurring(campaignId) {
     }
   }
   if (!nextAt) return null;
+
+  // Verifica end_date com nextAt — não com scheduled_at (seria um ciclo antes do esperado)
+  if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) return null;
 
   // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
   const rootId = sc.recurring_parent_id || sc.id;
