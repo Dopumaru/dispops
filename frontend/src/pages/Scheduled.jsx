@@ -173,19 +173,21 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
 // ── Monitor Modal ──────────────────────────────────────────────────────────────
 function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const campaignId = schedule.campaign_id
-  const [stats, setStats]     = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [stats, setStats]         = useState(null)
+  const [loading, setLoading]     = useState(false)
+  const [fetchError, setFetchError] = useState(0) // conta falhas consecutivas
   const [waitingStart, setWaitingStart] = useState(!campaignId)
-  const intervalRef           = useRef(null)
+  const intervalRef               = useRef(null)
 
   const fetchStats = useCallback(async () => {
     if (!campaignId) return
     try {
       const d = await api.getCampaignStatus(campaignId)
       setStats(d)
+      setFetchError(0)
       setWaitingStart(false)
-    } catch {
-      // silencia erros de poll
+    } catch (e) {
+      setFetchError(n => n + 1)
     }
   }, [campaignId])
 
@@ -284,10 +286,19 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
           )}
 
           {/* Aguardando stats chegarem (campaign_id existe mas stats ainda null) */}
-          {campaignId && !stats && (
+          {campaignId && !stats && fetchError < 3 && (
             <div style={{ padding: '16px 14px', background: 'var(--bg3)', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
               <Loader size={14} style={{ animation: 'spin 1s linear infinite', color: 'var(--accent)', flexShrink: 0 }} />
               <span style={{ fontSize: 13, color: 'var(--muted)' }}>Carregando estatísticas…</span>
+            </div>
+          )}
+          {campaignId && !stats && fetchError >= 3 && (
+            <div style={{ padding: '16px 14px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 8 }}>
+              <div style={{ fontSize: 13, color: '#ef4444', fontWeight: 600, marginBottom: 4 }}>Não foi possível carregar as estatísticas</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
+                O disparo pode ter sido concluído ou o campaign_id ainda não está disponível.
+              </div>
+              <button className="btn btn-ghost btn-sm" onClick={fetchStats}>↻ Tentar novamente</button>
             </div>
           )}
 
