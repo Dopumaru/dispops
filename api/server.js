@@ -1419,6 +1419,96 @@ app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
   }
 })
 
+// ── Contatos (CRM externo) ────────────────────────────────────────────────────────────────
+// Autenticação via INTERNAL_KEY — permite chamadas do Digochat, n8n ou qualquer sistema externo
+// sem necessidade de sessão de usuário.
+
+// POST /api/contacts/upsert — insere ou atualiza contatos em lote
+app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
+  try {
+    const { workspace_id, contacts } = req.body
+    if (!workspace_id)
+      return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
+    if (!Array.isArray(contacts) || contacts.length === 0)
+      return res.status(400).json({ ok: false, error: 'contacts deve ser um array não vazio' })
+
+    const VALID_STATUS = new Set(['frio', 'vip', 'bloqueado'])
+    const CHUNK = 1000
+    let upserted = 0
+
+    const rows = contacts
+      .filter(c => c.user_id && /^\d+$/.test(String(c.user_id)))
+      .map(c => ({
+        user_id:      parseInt(c.user_id),
+        first_name:   c.first_name || null,
+        status:       VALID_STATUS.has(c.status) ? c.status : 'frio',
+        workspace_id: parseInt(workspace_id),
+      }))
+
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const chunk = rows.slice(i, i + CHUNK)
+      const { error } = await db().from('dops_contacts')
+        .upsert(chunk, { onConflict: 'user_id,workspace_id', ignoreDuplicates: false })
+      if (error) throw new Error(error.message)
+      upserted += chunk.length
+    }
+
+    log.ok('API', 'Contatos upserted', { workspace_id, total: upserted })
+    return res.json({ ok: true, upserted })
+  } catch (e) {
+    log.error('API', 'POST /api/contacts/upsert', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// PATCH /api/contacts/status — atualiza status de um contato específico
+app.patch('/api/contacts/status', requireInternal, async (req, res) => {
+  try {
+    const { workspace_id, user_id, status } = req.body
+    const VALID_STATUS = new Set(['frio', 'vip', 'bloqueado'])
+    if (!workspace_id || !user_id)
+      return res.status(400).json({ ok: false, error: 'workspace_id e user_id obrigatórios' })
+    if (!VALID_STATUS.has(status))
+      return res.status(400).json({ ok: false, error: 'status inválido — use: frio, vip ou bloqueado' })
+
+    const { error } = await db().from('dops_contacts')
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq('user_id', parseInt(user_id))
+      .eq('workspace_id', parseInt(workspace_id))
+    if (error) throw new Error(error.message)
+
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'PATCH /api/contacts/status', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// GET /api/contacts — lista contatos de um workspace com filtro opcional de status
+app.get('/api/contacts', requireInternal, async (req, res) => {
+  try {
+    const { workspace_id, status, limit = 100, offset = 0 } = req.query
+    if (!workspace_id)
+      return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
+
+    let query = db().from('dops_contacts')
+      .select('id, user_id, first_name, status, created_at, updated_at')
+      .eq('workspace_id', parseInt(workspace_id))
+      .order('created_at', { ascending: false })
+      .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1)
+
+    if (status) query = query.eq('status', status)
+
+    const { data, error } = await query
+    if (error) throw new Error(error.message)
+
+    return res.json({ ok: true, contacts: data || [] })
+  } catch (e) {
+    log.error('API', 'GET /api/contacts', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Health ──────────────────────────────────────────────────────────────────────────────
 app.get('/health', async (req, res) => {
   try {
