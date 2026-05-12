@@ -505,20 +505,23 @@ function SheetsLeadsPicker({ sheets, sheetsId, onSheetsId, sheetsTag, onSheetsTa
 }
 
 /* ── ListLeadsPicker — usa listas cadastradas ──────────────────────────────────────── */
-function ListLeadsPicker({ lists, listId, onListId }) {
-  const selected = lists.find(l => l.id === listId) || null
+function ListLeadsPicker({ lists, listId, onListId, botId }) {
+  // Listas sem vínculo (bot_id null) aparecem para todos.
+  // Listas vinculadas a um bot aparecem apenas quando esse bot está selecionado.
+  const filtered = lists.filter(l => !l.bot_id || !botId || l.bot_id === botId)
+  const selected = filtered.find(l => l.id === listId) || lists.find(l => l.id === listId) || null
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div>
         <label className="label">Lista *</label>
-        {lists.length === 0 ? (
+        {filtered.length === 0 ? (
           <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, border: '1px solid var(--border)' }}>
-            Nenhuma lista cadastrada. Adicione em <strong>Listas</strong>.
+            {lists.length === 0 ? <>Nenhuma lista cadastrada. Adicione em <strong>Listas</strong>.</> : 'Nenhuma lista disponível para o bot selecionado.'}
           </div>
         ) : (
           <select className="select" value={listId} onChange={e => onListId(e.target.value)}>
             <option value="">Selecionar lista...</option>
-            {lists.map(l => (
+            {filtered.map(l => (
               <option key={l.id} value={l.id}>{l.name}</option>
             ))}
           </select>
@@ -968,6 +971,7 @@ export function Campaigns({ toast, registerNew }) {
                     lists={lists}
                     listId={listId}
                     onListId={id => { setListId(id); setLaunchEta(null) }}
+                    botId={form.botId}
                   />
                 </div>
               )}
