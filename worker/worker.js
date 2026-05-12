@@ -592,12 +592,22 @@ const worker = new Worker(
       }
 
       if (err?._forceFatal || isFatalTelegramError(err)) {
-        log.info('WORKER', 'Erro fatal — lead ignorado', {
-          chatId: data.chatId,
-          motivo: msg.slice(0, 80),
-        })
+        // Acumula falhas fatais silenciosamente — loga em batch a cada 500 para não spam
         await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId))
         await incCampaign(campaignId, 'failed')
+        const failCount = await redis.llen(`dispops:campaign:${campaignId}:failures`)
+        const batchKey  = `dispops:campaign:${campaignId}:fatal_batch_log`
+        const nextBatch = Math.floor(failCount / 500) * 500
+        if (nextBatch > 0) {
+          const logged = await redis.set(batchKey + ':' + nextBatch, '1', 'NX', 'EX', 86400)
+          if (logged === 'OK') {
+            log.warn('WORKER', `${nextBatch} leads ignorados (erros fatais)`, {
+              id:     campaignId.slice(0, 8) + '…',
+              motivo: msg.slice(0, 60),
+              worker: WORKER_NAME,
+            })
+          }
+        }
         return { ok: false, fatal: true, error: msg }
       }
 
@@ -630,12 +640,18 @@ const worker = new Worker(
 )
 
 worker.on('failed', (job, err) => {
-  log.error('WORKER', 'Job falhou definitivamente', {
-    job:        job?.id,
-    erro:       err?.message?.slice(0, 100),
-    tentativas: job?.attemptsMade,
-    worker:     WORKER_NAME,
-  })
+  const msg = err?.message || ''
+  // Não loga erros fatais do Telegram (já contabilizados) nem 429 (já tratados)
+  const is429   = /too many requests/i.test(msg) || err?.response?.statusCode === 429
+  const isFatal = isFatalTelegramError(err) || err?._forceFatal
+  if (!is429 && !isFatal) {
+    log.error('WORKER', 'Job falhou definitivamente', {
+      job:        job?.id,
+      erro:       msg.slice(0, 100),
+      tentativas: job?.attemptsMade,
+      worker:     WORKER_NAME,
+    })
+  }
 })
 
 worker.on('error', err => {
