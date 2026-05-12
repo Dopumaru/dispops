@@ -1261,6 +1261,24 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
 
     const effectiveRps = resolveRps(sc.rate_per_sec, sc.file_type)
 
+    // Cria o registro na tabela dops_campaigns para que o monitor e os
+    // contadores Redis funcionem corretamente (getCampaignStatus, MonitorModal)
+    await db.createCampaign({
+      id:          campaignId,
+      botId:       sc.bot_id,
+      botToken:    effectiveToken,
+      type:        sc.file_type || 'text',
+      message:     sc.message_override || message || sc.message || '',
+      caption:     sc.caption    || null,
+      fileUrl:     sc.file_url   || null,
+      fileType:    sc.file_type  || null,
+      buttons:     sc.buttons    || [],
+      parseMode:   sc.parse_mode || null,
+      leadsSource: sc.leads_source || 'csv',
+      leadsCount:  leads.length,
+      ratePerSec:  effectiveRps,
+    })
+
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
         campaignId, leads,
