@@ -1433,9 +1433,6 @@ app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'contacts deve ser um array não vazio' })
 
     const VALID_STATUS = new Set(['frio', 'vip', 'bloqueado'])
-    const CHUNK = 1000
-    let upserted = 0
-
     const rows = contacts
       .filter(c => c.user_id && /^\d+$/.test(String(c.user_id)))
       .map(c => ({
@@ -1445,14 +1442,7 @@ app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
         workspace_id: parseInt(workspace_id),
       }))
 
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      const chunk = rows.slice(i, i + CHUNK)
-      const { error } = await db().from('dops_contacts')
-        .upsert(chunk, { onConflict: 'user_id,workspace_id', ignoreDuplicates: false })
-      if (error) throw new Error(error.message)
-      upserted += chunk.length
-    }
-
+    const upserted = await db.upsertContacts(rows)
     log.ok('API', 'Contatos upserted', { workspace_id, total: upserted })
     return res.json({ ok: true, upserted })
   } catch (e) {
@@ -1471,12 +1461,7 @@ app.patch('/api/contacts/status', requireInternal, async (req, res) => {
     if (!VALID_STATUS.has(status))
       return res.status(400).json({ ok: false, error: 'status inválido — use: frio, vip ou bloqueado' })
 
-    const { error } = await db().from('dops_contacts')
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq('user_id', parseInt(user_id))
-      .eq('workspace_id', parseInt(workspace_id))
-    if (error) throw new Error(error.message)
-
+    await db.updateContactStatus(workspace_id, user_id, status)
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/contacts/status', { erro: e.message })
@@ -1491,18 +1476,8 @@ app.get('/api/contacts', requireInternal, async (req, res) => {
     if (!workspace_id)
       return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
 
-    let query = db().from('dops_contacts')
-      .select('id, user_id, first_name, status, created_at, updated_at')
-      .eq('workspace_id', parseInt(workspace_id))
-      .order('created_at', { ascending: false })
-      .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1)
-
-    if (status) query = query.eq('status', status)
-
-    const { data, error } = await query
-    if (error) throw new Error(error.message)
-
-    return res.json({ ok: true, contacts: data || [] })
+    const contacts = await db.listContacts(workspace_id, { status, limit, offset })
+    return res.json({ ok: true, contacts })
   } catch (e) {
     log.error('API', 'GET /api/contacts', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
