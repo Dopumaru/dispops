@@ -563,6 +563,8 @@ export function Campaigns({ toast, registerNew }) {
   // leads source: 'csv' | 'sheets' | 'list'
   const [leadsSource, setLeadsSource]   = useState('csv')
   const [contactStatus, setContactStatus] = useState('') // '' = todos, 'frio', 'vip'
+  const [contactsTotal, setContactsTotal] = useState(null)
+  const [contactsLoading, setContactsLoading] = useState(false)
 
   // CSV
   const [csvFile, setCsvFile]           = useState(null)
@@ -589,6 +591,7 @@ export function Campaigns({ toast, registerNew }) {
   const selectedList = lists.find(l => l.id === listId) || null
   const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount
     : leadsSource === 'sheets' ? sheetsTotal
+    : leadsSource === 'contacts' ? contactsTotal
     : selectedList?.leads_count ?? null
 
   useEffect(() => {
@@ -670,7 +673,12 @@ export function Campaigns({ toast, registerNew }) {
     } catch {}
   }
   async function loadHistory() { try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {} }
-  function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
+  function setF(k, v) {
+    setForm(f => ({ ...f, [k]: v }))
+    if (k === 'botId' && leadsSource === 'contacts') {
+      fetchContactsTotal(contactStatus, v)
+    }
+  }
 
   function switchLeadsSource(src) {
     setLeadsSource(src)
@@ -996,13 +1004,29 @@ export function Campaigns({ toast, registerNew }) {
                     )
                     return (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                          <Users size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                          Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <Users size={12} />
+                            Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
+                          </div>
+                          <div style={{ fontSize: 12, fontWeight: 600 }}>
+                            {contactsLoading
+                              ? <span style={{ color: 'var(--muted)' }}>Carregando...</span>
+                              : contactsTotal !== null
+                                ? <span style={{ color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    <Users size={12} />{contactsTotal.toLocaleString('pt-BR')} contatos
+                                  </span>
+                                : null
+                            }
+                          </div>
                         </div>
                         <div>
                           <label className="label">Filtrar por status <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span></label>
-                          <select className="input" value={contactStatus} onChange={e => setContactStatus(e.target.value)}>
+                          <select className="input" value={contactStatus} onChange={e => {
+                            setContactStatus(e.target.value)
+                            fetchContactsTotal(e.target.value, form.botId)
+                            setLaunchEta(null)
+                          }}>
                             <option value="">Todos (exceto bloqueados)</option>
                             <option value="frio">Frio</option>
                             <option value="vip">VIP</option>
