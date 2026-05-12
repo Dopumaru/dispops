@@ -62,6 +62,10 @@ export const api = {
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
 
+  // Contatos
+  countContacts: (workspace_id, status) =>
+    req('GET', `/api/contacts/count?workspace_id=${workspace_id}${status ? `&status=${status}` : ''}`),
+
   // Listas (bases de leads persistidas)
   listLists:    ()                      => req('GET',    '/api/lists'),
   createList:   (form)                  => req('POST',   '/api/lists', form, true),
