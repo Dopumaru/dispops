@@ -802,6 +802,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.4px;
+  font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
 }
 
 .modal-close {
