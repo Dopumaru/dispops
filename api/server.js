@@ -712,6 +712,9 @@ app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
       db.finalizeCampaign(req.params.id, {
         sent, failed, canceled, status: 'completed', durationSec: 0
       }).catch(() => {})
+      // Corrige também o dops_scheduled caso o finalizeScheduled tenha falhado
+      db.finalizeScheduled(req.params.id, 'completed').catch(() => {})
+      if (c.bot_token) releaseBotLock(c.bot_token, req.params.id).catch(() => {})
     }
     const eta = derivedStatus === 'running'
       ? await calcEta(tokenKey, total, done, c.rate_per_sec)
@@ -816,7 +819,26 @@ app.post('/api/campaigns/:id/resume', requireAuth, campaignLimiter, requestTimeo
 
 // ── Agendamentos ────────────────────────────────────────────────────────────────────────
 app.get('/api/scheduled', requireAuth, async (req, res) => {
-  try { return res.json({ ok: true, scheduled: await db.getScheduledList() }) }
+  try {
+    const list = await db.getScheduledList()
+
+    // Auto-fix: agendamentos em 'running' cuja campanha já foi concluída
+    // Detecta e finaliza em background sem bloquear a resposta
+    const running = list.filter(s => s.status === 'running' && s.campaign_id)
+    if (running.length > 0) {
+      Promise.all(running.map(async s => {
+        try {
+          const campaign = await db.getCampaign(s.campaign_id)
+          if (campaign && ['completed', 'canceled', 'failed'].includes(campaign.status)) {
+            await db.finalizeScheduled(s.campaign_id, campaign.status)
+            if (campaign.bot_token) await releaseBotLock(campaign.bot_token, s.campaign_id).catch(() => {})
+          }
+        } catch {}
+      })).catch(() => {})
+    }
+
+    return res.json({ ok: true, scheduled: list })
+  }
   catch (e) {
     log.error('API', 'GET /api/scheduled', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
