@@ -647,11 +647,17 @@ export function Scheduled({ toast, registerNew }) {
     loadHistory()
   }, [])
 
+  const prevListLengthRef = useRef(list.length)
   useEffect(() => {
     clearInterval(pollRef.current)
     const hasActive = list.some(s => ['running', 'paused', 'fetching_leads'].includes(s.status))
     const interval  = hasActive ? 5000 : 15000
-    pollRef.current = setInterval(loadList, interval)
+    // Se algum item saiu da lista de ativos, atualiza o histórico também
+    if (list.length < prevListLengthRef.current) loadHistory()
+    prevListLengthRef.current = list.length
+    pollRef.current = setInterval(async () => {
+      await loadList()
+    }, interval)
     return () => clearInterval(pollRef.current)
   }, [list])
 
