@@ -33,7 +33,7 @@ async function listBots() {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_bots")
-    .select("id, name, token, username, created_at")
+    .select("id, name, token, username, workspace_id, created_at")
     .order("created_at", { ascending: true });
   if (error) throw error;
   return data || [];
@@ -60,15 +60,30 @@ async function getBotByToken(token) {
   return data;
 }
 
-async function createBot({ name, token, username }) {
+async function createBot({ name, token, username, workspace_id }) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_bots")
-    .insert({ name, token, username })
+    .insert({ name, token, username, workspace_id: workspace_id || null })
     .select()
     .single();
   if (error) throw error;
   return data;
+}
+
+async function updateBot(id, { name, workspace_id }) {
+  if (!enabled()) return null;
+  const updates = { updated_at: new Date().toISOString() }
+  if (name !== undefined) updates.name = name
+  if (workspace_id !== undefined) updates.workspace_id = workspace_id || null
+  const { data, error } = await db()
+    .from("dops_bots")
+    .update(updates)
+    .eq("id", id)
+    .select()
+    .single()
+  if (error) throw error
+  return data
 }
 
 async function deleteBot(id) {
@@ -847,6 +862,7 @@ async function listContacts(workspaceId, { status, limit = 100, offset = 0 } = {
 
 async function loadContactLeads(workspaceId, status = null) {
   if (!enabled()) return [];
+  if (!workspaceId) throw new Error("workspace_id obrigatório para carregar contatos");
   let query = db()
     .from("dops_contacts")
     .select("user_id, first_name")
@@ -860,7 +876,7 @@ async function loadContactLeads(workspaceId, status = null) {
 
 module.exports = {
   // bots
-  listBots, getBot, getBotByToken, createBot, deleteBot,
+  listBots, getBot, getBotByToken, createBot, updateBot, deleteBot,
   // planilhas
   listSheets, getSheet, createSheet, deleteSheet,
   // campanhas
