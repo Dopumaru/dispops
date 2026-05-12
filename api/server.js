@@ -564,15 +564,26 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
 
     const lockOwner = await getBotLockOwner(bot.token)
     if (lockOwner) {
-      log.warn('API', 'Campanha bloqueada — bot já em uso', {
-        bot:   '@' + (bot.username || bot.name),
-        owner: lockOwner.slice(0, 8) + '…',
-      })
-      return res.status(409).json({
-        ok:    false,
-        error: `Bot @${bot.username || bot.name} já está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde ela terminar ou cancele-a antes de iniciar outra.`,
-        conflictCampaignId: lockOwner,
-      })
+      const ownerCampaign = await db.getCampaign(lockOwner)
+      const ownerFinished = ownerCampaign && ['completed', 'canceled', 'failed'].includes(ownerCampaign.status)
+      if (ownerFinished) {
+        await releaseBotLock(bot.token, lockOwner)
+        log.warn('API', 'Lock órfão liberado automaticamente (campanha)', {
+          bot:    '@' + (bot.username || bot.name),
+          owner:  lockOwner.slice(0, 8) + '…',
+          status: ownerCampaign.status,
+        })
+      } else {
+        log.warn('API', 'Campanha bloqueada — bot já em uso', {
+          bot:   '@' + (bot.username || bot.name),
+          owner: lockOwner.slice(0, 8) + '…',
+        })
+        return res.status(409).json({
+          ok:    false,
+          error: `Bot @${bot.username || bot.name} já está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde ela terminar ou cancele-a antes de iniciar outra.`,
+          conflictCampaignId: lockOwner,
+        })
+      }
     }
 
     let leads = []
@@ -857,15 +868,26 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     const lockOwner = await getBotLockOwner(bot.token)
     if (lockOwner) {
-      log.warn('API', 'Agendamento bloqueado — bot com campanha em andamento', {
-        bot:   '@' + (bot.username || bot.name),
-        owner: lockOwner.slice(0, 8) + '…',
-      })
-      return res.status(409).json({
-        ok:    false,
-        error: `Bot @${bot.username || bot.name} está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde terminar antes de agendar.`,
-        conflictCampaignId: lockOwner,
-      })
+      const ownerCampaign = await db.getCampaign(lockOwner)
+      const ownerFinished = ownerCampaign && ['completed', 'canceled', 'failed'].includes(ownerCampaign.status)
+      if (ownerFinished) {
+        await releaseBotLock(bot.token, lockOwner)
+        log.warn('API', 'Lock órfão liberado automaticamente (agendamento)', {
+          bot:    '@' + (bot.username || bot.name),
+          owner:  lockOwner.slice(0, 8) + '…',
+          status: ownerCampaign.status,
+        })
+      } else {
+        log.warn('API', 'Agendamento bloqueado — bot com campanha em andamento', {
+          bot:   '@' + (bot.username || bot.name),
+          owner: lockOwner.slice(0, 8) + '…',
+        })
+        return res.status(409).json({
+          ok:    false,
+          error: `Bot @${bot.username || bot.name} está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde terminar antes de agendar.`,
+          conflictCampaignId: lockOwner,
+        })
+      }
     }
 
     const activeCount = await db.countActiveSchedules()
@@ -1212,15 +1234,27 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     const effectiveToken = botToken || sc.bot_token
     const lockOwner = await getBotLockOwner(effectiveToken)
     if (lockOwner && lockOwner !== campaignId) {
-      log.warn('API', 'Dispatch bloqueado — bot já em uso', {
-        schedule: scheduleId.slice(0, 8) + '…',
-        owner:    lockOwner.slice(0, 8) + '…',
-      })
-      return res.status(409).json({
-        ok:    false,
-        error: `Bot já está em uso pela campanha ${lockOwner.slice(0, 8)}….`,
-        conflictCampaignId: lockOwner,
-      })
+      // Verifica se a campanha dona do lock já foi finalizada — se sim, libera o lock órfão
+      const ownerCampaign = await db.getCampaign(lockOwner)
+      const ownerFinished = ownerCampaign && ['completed', 'canceled', 'failed'].includes(ownerCampaign.status)
+      if (ownerFinished) {
+        await releaseBotLock(effectiveToken, lockOwner)
+        log.warn('API', 'Lock órfão liberado automaticamente', {
+          schedule: scheduleId.slice(0, 8) + '…',
+          owner:    lockOwner.slice(0, 8) + '…',
+          status:   ownerCampaign.status,
+        })
+      } else {
+        log.warn('API', 'Dispatch bloqueado — bot já em uso', {
+          schedule: scheduleId.slice(0, 8) + '…',
+          owner:    lockOwner.slice(0, 8) + '…',
+        })
+        return res.status(409).json({
+          ok:    false,
+          error: `Bot já está em uso pela campanha ${lockOwner.slice(0, 8)}….`,
+          conflictCampaignId: lockOwner,
+        })
+      }
     }
 
     const acquired = await acquireBotLock(effectiveToken, campaignId)
