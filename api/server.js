@@ -1466,17 +1466,8 @@ app.get('/api/contacts/count', requireAuth, async (req, res) => {
     if (!workspace_id)
       return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
 
-    let query = db().from('dops_contacts')
-      .select('id', { count: 'exact', head: true })
-      .eq('workspace_id', parseInt(workspace_id))
-      .neq('status', 'bloqueado')
-
-    if (status) query = query.eq('status', status)
-
-    const { count, error } = await query
-    if (error) throw new Error(error.message)
-
-    return res.json({ ok: true, count: count || 0 })
+    const count = await db.countContacts(workspace_id, status || null)
+    return res.json({ ok: true, count })
   } catch (e) {
     log.error('API', 'GET /api/contacts/count', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
