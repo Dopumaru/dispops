@@ -748,11 +748,11 @@ export function Campaigns({ toast, registerNew }) {
         fd.append('leadsSource', 'sheets')
         fd.append('sheetsUrl', sheet?.url || '')
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
-      } else {
-        fd.append('leadsSource', 'list')
       } else if (leadsSource === 'contacts') {
         fd.append('leadsSource', 'contacts')
         if (contactStatus) fd.append('contactStatus', contactStatus)
+      } else {
+        fd.append('leadsSource', 'list')
         fd.append('listId', listId)
       }
 
