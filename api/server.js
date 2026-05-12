@@ -504,6 +504,17 @@ app.post('/api/bots', requireAuth, async (req, res) => {
   }
 })
 
+app.patch('/api/bots/:id', requireAuth, async (req, res) => {
+  try {
+    const { name, workspace_id } = req.body
+    const bot = await db.updateBot(req.params.id, { name, workspace_id })
+    return res.json({ ok: true, bot })
+  } catch (e) {
+    log.error('API', 'PATCH /api/bots/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.delete('/api/bots/:id', requireAuth, async (req, res) => {
   try {
     await db.deleteBot(req.params.id)
@@ -618,13 +629,20 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
       leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
     } else if (source === 'list') {
-      // Disparo via lista persistida
       const listId = req.body.listId
       if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório quando leadsSource=list' })
       const list = await db.getList(listId)
       if (!list) return res.status(400).json({ ok: false, error: 'Lista não encontrada' })
       const rawLeads = await db.loadListLeads(listId)
       leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
+    } else if (source === 'contacts') {
+      // Disparo via tabela dops_contacts — filtra pelo workspace_id do bot
+      if (!bot.workspace_id)
+        return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado. Edite o bot e defina o workspace.' })
+      const contactStatus = req.body.contactStatus || null
+      leads = await db.loadContactLeads(bot.workspace_id, contactStatus)
+      if (!leads.length)
+        return res.status(400).json({ ok: false, error: `Nenhum contato${contactStatus ? ` com status "${contactStatus}"` : ''} encontrado para este workspace.` })
     } else {
       if (req.file)            leads = parseLeadsCsv(req.file.buffer)
       else if (req.body.leads) leads = JSON.parse(req.body.leads)
@@ -963,8 +981,15 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     let leadsJson = null, leadsCount = 0
     const source = leadsSource || (req.file ? 'csv' : 'sheets')
+    const contactStatus = req.body.contactStatus || null
 
-    if (source === 'list') {
+    if (source === 'contacts') {
+      // Agendamento via dops_contacts — filtra pelo workspace_id do bot
+      if (!bot.workspace_id)
+        return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado. Edite o bot e defina o workspace.' })
+      const previewLeads = await db.loadContactLeads(bot.workspace_id, contactStatus)
+      leadsCount = previewLeads.length
+    } else if (source === 'list') {
       // Agendamento via lista persistida — não salva em dops_scheduled_leads
       const listId = req.body.listId
       if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório quando leadsSource=list' })
@@ -984,6 +1009,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       leads_source: source,
       tag_filter: tagFilter || null, sheets_url: sheetsUrl || null, sheets_tag: sheetsTag || null,
       list_id: source === 'list' ? (req.body.listId || null) : null,
+      contact_status: source === 'contacts' ? (contactStatus || null) : null,
       leads_count: leadsCount, rate_per_sec: ratePerSec, status: 'pending',
       scheduled_at: new Date(scheduledAt).toISOString(), delay_minutes: delayMinutes,
       is_recurring: isRecurring === 'true' || isRecurring === true,
@@ -1332,7 +1358,17 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     await db.updateScheduledStatus(scheduleId, 'running', { campaign_id: campaignId })
 
     let leads = []
-    if (sc.leads_source === 'list' && sc.list_id) {
+    if (sc.leads_source === 'contacts') {
+      // Carrega contatos da dops_contacts no momento do disparo (dados sempre atualizados)
+      const botRecord = await db.getBot(sc.bot_id)
+      if (!botRecord?.workspace_id) {
+        log.error('API', 'Dispatch contacts: bot sem workspace_id', { schedule: scheduleId.slice(0, 8) + '…' })
+        await db.updateScheduledStatus(scheduleId, 'failed')
+        await releaseBotLock(effectiveToken, campaignId)
+        return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado' })
+      }
+      leads = await db.loadContactLeads(botRecord.workspace_id, sc.contact_status || null)
+    } else if (sc.leads_source === 'list' && sc.list_id) {
       // Carrega leads da lista persistida
       // loadListLeads já retorna { id, first_name } — não remapear com l.user_id (seria undefined)
       leads = await db.loadListLeads(sc.list_id)
