@@ -821,6 +821,19 @@ async function countListLeads(listId) {
 
 // ── Contatos (CRM externo) ─────────────────────────────────────────────────────────────────
 
+async function countContacts(workspaceId, status = null) {
+  if (!enabled()) return 0;
+  let query = db()
+    .from("dops_contacts")
+    .select("id", { count: "exact", head: true })
+    .eq("workspace_id", parseInt(workspaceId))
+    .neq("status", "bloqueado");
+  if (status) query = query.eq("status", status);
+  const { count, error } = await query;
+  if (error) throw new Error(error.message);
+  return count || 0;
+}
+
 async function upsertContacts(rows) {
   if (!enabled()) return 0;
   const CHUNK = 1000;
@@ -902,5 +915,5 @@ module.exports = {
   insertListLeads, loadListLeads, loadListLeadsPage,
   deleteList, countListLeads,
   // contatos
-  upsertContacts, updateContactStatus, listContacts, loadContactLeads,
+  countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads,
 };
