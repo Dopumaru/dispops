@@ -1459,6 +1459,30 @@ app.post('/api/admin/queue/drain', requireAuth, async (req, res) => {
 // Autenticação via INTERNAL_KEY — permite chamadas do Digochat, n8n ou qualquer sistema externo
 // sem necessidade de sessão de usuário.
 
+// GET /api/contacts/count — conta contatos de um workspace (autenticado via sessão)
+app.get('/api/contacts/count', requireAuth, async (req, res) => {
+  try {
+    const { workspace_id, status } = req.query
+    if (!workspace_id)
+      return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
+
+    let query = db().from('dops_contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', parseInt(workspace_id))
+      .neq('status', 'bloqueado')
+
+    if (status) query = query.eq('status', status)
+
+    const { count, error } = await query
+    if (error) throw new Error(error.message)
+
+    return res.json({ ok: true, count: count || 0 })
+  } catch (e) {
+    log.error('API', 'GET /api/contacts/count', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // POST /api/contacts/upsert — insere ou atualiza contatos em lote
 app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
   try {
