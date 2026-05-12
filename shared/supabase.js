@@ -73,7 +73,7 @@ async function createBot({ name, token, username, workspace_id }) {
 
 async function updateBot(id, { name, workspace_id }) {
   if (!enabled()) return null;
-  const updates = { updated_at: new Date().toISOString() }
+  const updates = {}
   if (name !== undefined) updates.name = name
   if (workspace_id !== undefined) updates.workspace_id = workspace_id || null
   const { data, error } = await db()
