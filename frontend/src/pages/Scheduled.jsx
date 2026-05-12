@@ -887,11 +887,15 @@ export function Scheduled({ toast, registerNew }) {
 
               {form.leadsSource === 'list' && (
                 <div className="form-group">
-                  {savedLists.length === 0 ? (
-                    <div style={{ fontSize: 13, color: 'var(--muted)', padding: '10px 0' }}>
-                      Nenhuma lista cadastrada. Crie uma em <strong>Listas</strong> primeiro.
-                    </div>
-                  ) : (
+                  {(() => {
+                    const filteredLists = savedLists.filter(l => !l.bot_id || !form.botId || l.bot_id === form.botId)
+                    return filteredLists.length === 0 ? (
+                      <div style={{ fontSize: 13, color: 'var(--muted)', padding: '10px 0' }}>
+                        {savedLists.length === 0
+                          ? <>Nenhuma lista cadastrada. Crie uma em <strong>Listas</strong> primeiro.</>
+                          : 'Nenhuma lista disponível para o bot selecionado.'}
+                      </div>
+                    ) : (
                     <>
                       <select
                         className="select"
@@ -900,7 +904,7 @@ export function Scheduled({ toast, registerNew }) {
                         required={form.leadsSource === 'list'}
                       >
                         <option value="">Selecionar lista…</option>
-                        {savedLists.map(l => (
+                        {filteredLists.map(l => (
                           <option key={l.id} value={l.id}>
                             {l.name} — {Number(l.leads_count || 0).toLocaleString('pt-BR')} leads
                           </option>
@@ -913,7 +917,7 @@ export function Scheduled({ toast, registerNew }) {
                         </div>
                       )}
                     </>
-                  )}
+                  )})()}
                 </div>
               )}
 
