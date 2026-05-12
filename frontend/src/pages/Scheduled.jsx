@@ -951,7 +951,9 @@ export function Scheduled({ toast, registerNew }) {
   const [list, setList]       = useState([])
   const [history, setHistory] = useState([])
   const [bots, setBots]       = useState([])
-  const [savedLists, setSavedLists] = useState([])
+  const [savedLists, setSavedLists]   = useState([])
+  const [contactsTotal, setContactsTotal]   = useState(null)
+  const [contactsLoading, setContactsLoading] = useState(false)
   const [modal, setModal]     = useState(false)
   const [loading, setLoading] = useState(false)
   const [selectedFile, setSelectedFile] = useState(null)
@@ -1026,6 +1028,22 @@ export function Scheduled({ toast, registerNew }) {
     setF('fileUrl', '')
     setSelectedFile(null)
     setRatePerSecond(getDefaultRate(newType))
+  }
+
+  async function fetchContactsTotal(status, botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) { setContactsTotal(null); return }
+    setContactsLoading(true)
+    try {
+      const params = new URLSearchParams({ workspace_id: bot.workspace_id, limit: 999999 })
+      if (status) params.append('status', status)
+      const d = await fetch(`/api/contacts?${params}`, {
+        credentials: 'include',
+        headers: { 'x-internal-key': 'dispops-internal' }
+      }).then(r => r.json())
+      setContactsTotal(d.ok ? (d.contacts?.length ?? null) : null)
+    } catch { setContactsTotal(null) }
+    finally { setContactsLoading(false) }
   }
 
   function applyTemplate(tpl) {
@@ -1210,7 +1228,7 @@ export function Scheduled({ toast, registerNew }) {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {[['csv', 'CSV'], ['sheets', 'Google Sheets'], ['list', 'Lista salva'], ['contacts', 'Contatos']].map(([v, l]) => (
                     <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                      onClick={() => setF('leadsSource', v)}>{l}</button>
+                      onClick={() => { setF('leadsSource', v); if (v === 'contacts') fetchContactsTotal(form.contactStatus, form.botId) }}>{l}</button>
                   ))}
                 </div>
               </div>
@@ -1298,10 +1316,21 @@ export function Scheduled({ toast, registerNew }) {
                           <Users size={12} />
                           Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
                         </div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 4, fontSize: 12, fontWeight: 600 }}>
+                          {contactsLoading
+                            ? <span style={{ color: 'var(--muted)' }}>Carregando...</span>
+                            : contactsTotal !== null
+                              ? <span style={{ color: 'var(--accent)' }}>{contactsTotal.toLocaleString('pt-BR')} contatos</span>
+                              : null
+                          }
+                        </div>
                         <select
                           className="select"
                           value={form.contactStatus}
-                          onChange={e => setF('contactStatus', e.target.value)}
+                          onChange={e => {
+                            setF('contactStatus', e.target.value)
+                            fetchContactsTotal(e.target.value, form.botId)
+                          }}
                         >
                           <option value="">Todos os contatos (exceto bloqueados)</option>
                           <option value="frio">Somente frios</option>
