@@ -803,6 +803,61 @@ async function countListLeads(listId) {
   return count || 0;
 }
 
+
+// ── Contatos (CRM externo) ─────────────────────────────────────────────────────────────────
+
+async function upsertContacts(rows) {
+  if (!enabled()) return 0;
+  const CHUNK = 1000;
+  let upserted = 0;
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const chunk = rows.slice(i, i + CHUNK);
+    const { error } = await db()
+      .from("dops_contacts")
+      .upsert(chunk, { onConflict: "user_id,workspace_id", ignoreDuplicates: false });
+    if (error) throw new Error(error.message);
+    upserted += chunk.length;
+  }
+  return upserted;
+}
+
+async function updateContactStatus(workspaceId, userId, status) {
+  if (!enabled()) return;
+  const { error } = await db()
+    .from("dops_contacts")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("user_id", parseInt(userId))
+    .eq("workspace_id", parseInt(workspaceId));
+  if (error) throw new Error(error.message);
+}
+
+async function listContacts(workspaceId, { status, limit = 100, offset = 0 } = {}) {
+  if (!enabled()) return [];
+  let query = db()
+    .from("dops_contacts")
+    .select("id, user_id, first_name, status, created_at, updated_at")
+    .eq("workspace_id", parseInt(workspaceId))
+    .order("created_at", { ascending: false })
+    .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1);
+  if (status) query = query.eq("status", status);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return data || [];
+}
+
+async function loadContactLeads(workspaceId, status = null) {
+  if (!enabled()) return [];
+  let query = db()
+    .from("dops_contacts")
+    .select("user_id, first_name")
+    .eq("workspace_id", parseInt(workspaceId))
+    .neq("status", "bloqueado"); // nunca dispara para bloqueados
+  if (status) query = query.eq("status", status);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data || []).map(r => ({ id: String(r.user_id), first_name: r.first_name || "" }));
+}
+
 module.exports = {
   // bots
   listBots, getBot, getBotByToken, createBot, deleteBot,
@@ -830,4 +885,6 @@ module.exports = {
   listLists, getList, createList,
   insertListLeads, loadListLeads, loadListLeadsPage,
   deleteList, countListLeads,
+  // contatos
+  upsertContacts, updateContactStatus, listContacts, loadContactLeads,
 };
