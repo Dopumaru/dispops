@@ -677,11 +677,22 @@ app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
     const done     = sent + failed + canceled
     const total    = c.leads_count || 0
     const tokenKey = c.bot_token || ''
-    const eta = c.status === 'running'
+    // Se todos os leads foram processados mas o banco ainda mostra 'running',
+    // considera como 'completed' (finalizeCampaign pode ter falhado silenciosamente)
+    const derivedStatus = (c.status === 'running' && total > 0 && done >= total)
+      ? 'completed'
+      : c.status
+    // Se derivado como completed, tenta corrigir o banco em background
+    if (derivedStatus === 'completed' && c.status === 'running') {
+      db.finalizeCampaign(req.params.id, {
+        sent, failed, canceled, status: 'completed', durationSec: 0
+      }).catch(() => {})
+    }
+    const eta = derivedStatus === 'running'
       ? await calcEta(tokenKey, total, done, c.rate_per_sec)
       : { estimatedSeconds: 0, estimatedFinishAt: null, currentRate: c.rate_per_sec || 0 }
     return res.json({
-      ok: true, status: c.status, total, sent, failed, canceled,
+      ok: true, status: derivedStatus, total, sent, failed, canceled,
       progress: total > 0 ? Math.round((done / total) * 100) : 0,
       eta: {
         estimatedSeconds:  eta.estimatedSeconds,
