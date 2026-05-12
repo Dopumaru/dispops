@@ -800,7 +800,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
 .modal-title {
   font-size: 16px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.4px;
 }
 
