@@ -120,13 +120,46 @@ async function isThrottled(tokenKey) {
   return (await redis.exists(rlKey(tokenKey, 'throttle'))) === 1
 }
 
+// Token bucket distribuído no Redis.
+// Garante que no máximo `effectiveRps` mensagens sejam enviadas por segundo
+// globalmente, independente de quantos workers/slots estão rodando em paralelo.
+// Cada slot tenta reservar um token na janela de 1s atual.
+// Se a janela estiver cheia, aguarda até a próxima janela com jitter para
+// evitar thundering herd (todos acordando ao mesmo tempo).
 async function waitForSlot(tokenKey, maxRps) {
-  const raw = await redis.get(rlKey(tokenKey, 'delay_ms'))
-  const aimdDelayMs = raw ? parseInt(raw) : 100
-  const minDelayFromCap = maxRps && maxRps > 0 ? Math.ceil(1000 / maxRps) : 0
-  const delayMs = Math.max(aimdDelayMs, minDelayFromCap)
-  if (delayMs <= 0) return
-  await new Promise(r => setTimeout(r, delayMs))
+  const aimdRaw = await redis.get(rlKey(tokenKey, 'rate'))
+  const aimdRps = aimdRaw ? parseFloat(aimdRaw) : 10
+
+  // Taxa efetiva = menor entre AIMD atual e cap configurado pelo usuário
+  const effectiveRps = maxRps && maxRps > 0
+    ? Math.min(aimdRps, maxRps)
+    : aimdRps
+
+  if (effectiveRps <= 0) return
+
+  const MAX_WAIT_MS = 10_000 // 10s limite absoluto por slot
+  const started     = Date.now()
+
+  while (true) {
+    // Janela de 1s baseada no segundo atual UTC
+    const windowKey = rlKey(tokenKey, `bucket:${Math.floor(Date.now() / 1000)}`)
+    const count     = await redis.incr(windowKey)
+    if (count === 1) await redis.expire(windowKey, 2) // TTL 2s para cleanup automático
+
+    if (count <= Math.ceil(effectiveRps)) {
+      // Token reservado — pode enviar
+      return
+    }
+
+    // Janela cheia — aguarda até a próxima com jitter (50-150ms)
+    if (Date.now() - started >= MAX_WAIT_MS) {
+      // Timeout de segurança: envia mesmo assim para não travar a fila
+      return
+    }
+    const msUntilNext = 1000 - (Date.now() % 1000)
+    const jitter      = Math.floor(Math.random() * 100)
+    await new Promise(r => setTimeout(r, msUntilNext + jitter))
+  }
 }
 
 // ── Bot cache ──────────────────────────────────────────────────────────────────
@@ -428,6 +461,8 @@ async function logCampaignStart(campaignId) {
     const key = `dispops:campaign:${campaignId}:started_log`
     const set = await redis.set(key, '1', 'NX', 'EX', 86400)
     if (set === 'OK') {
+      // Salva o timestamp real de início (primeiro job processado) para cálculo de duração
+      await redis.set(`dispops:campaign:${campaignId}:real_start`, Date.now(), 'EX', 86400)
       const metaRaw = await redis.get(`dispops:campaign:${campaignId}:eta_meta`)
       const meta    = metaRaw ? JSON.parse(metaRaw) : {}
       log.campaign('WORKER', 'Campanha iniciada', {
@@ -469,8 +504,12 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   }
 
   const { sent, failed, canceled } = await getCounters(campaignId)
-  const status      = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
-  const durationSec = startedAt ? Math.round((Date.now() - startedAt) / 1000) : 0
+  const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
+  // Usa o timestamp real de início (salvo quando o primeiro job foi processado)
+  // em vez do startedAt do job (que é o momento do enfileiramento)
+  const realStartRaw = await redis.get(`dispops:campaign:${campaignId}:real_start`).catch(() => null)
+  const realStart    = realStartRaw ? parseInt(realStartRaw) : (startedAt || Date.now())
+  const durationSec  = Math.round((Date.now() - realStart) / 1000)
 
   const dur = durationSec < 60
     ? durationSec + 's'
@@ -503,13 +542,20 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
     log.error('WORKER', 'finalizeScheduled falhou', { id: campaignId.slice(0, 8) + '…', erro: e.message })
   )
 
-  // Libera o bot lock usando o token já disponível no job data —
-  // evita query extra ao Supabase no caminho crítico de finalização
-  const tokenToRelease = jobBotToken || DEFAULT_TOKEN
+  // Libera o bot lock — usa token do job se disponível, senão busca do Supabase
+  let tokenToRelease = jobBotToken || DEFAULT_TOKEN
+  if (!tokenToRelease) {
+    try {
+      const camp = await db.getCampaign(campaignId)
+      tokenToRelease = camp?.bot_token || ''
+    } catch {}
+  }
   if (tokenToRelease) {
     await releaseBotLock(tokenToRelease, campaignId).catch(e =>
       log.error('WORKER', 'releaseBotLock falhou na finalização', { erro: e.message })
     )
+  } else {
+    log.warn('WORKER', 'releaseBotLock ignorado — token ausente', { id: campaignId.slice(0, 8) + '…' })
   }
 
   const lockKey = `dispops:reschedule_lock:${campaignId}`
