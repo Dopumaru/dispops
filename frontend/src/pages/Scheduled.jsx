@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight, Users } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
@@ -969,7 +969,7 @@ export function Scheduled({ toast, registerNew }) {
   const initForm = {
     botId: '', label: '', type: 'text', message: '', fileUrl: '',
     scheduledAt: '',
-    leadsSource: 'csv', sheetsUrl: '', sheetsTag: '', listId: '',
+    leadsSource: 'csv', sheetsUrl: '', sheetsTag: '', listId: '', contactStatus: '',
     isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
     recurrenceDays: [], recurrenceEndDate: '',
   }
@@ -1084,6 +1084,7 @@ export function Scheduled({ toast, registerNew }) {
     e.preventDefault()
     if (form.leadsSource === 'csv' && !csvFile) { toast('Selecione um CSV', 'err'); return }
     if (form.leadsSource === 'list' && !form.listId) { toast('Selecione uma lista', 'err'); return }
+    if (form.leadsSource === 'contacts' && !bots.find(b => b.id === form.botId)?.workspace_id) { toast('Bot sem workspace vinculado', 'err'); return }
     setLoading(true)
     try {
       const fd = new FormData()
@@ -1207,7 +1208,7 @@ export function Scheduled({ toast, registerNew }) {
               <div className="form-group">
                 <label className="label">Fonte de leads</label>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {[['csv', 'CSV'], ['sheets', 'Google Sheets'], ['list', 'Lista salva']].map(([v, l]) => (
+                  {[['csv', 'CSV'], ['sheets', 'Google Sheets'], ['list', 'Lista salva'], ['contacts', 'Contatos']].map(([v, l]) => (
                     <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
                       onClick={() => setF('leadsSource', v)}>{l}</button>
                   ))}
@@ -1276,6 +1277,39 @@ export function Scheduled({ toast, registerNew }) {
                       )}
                     </>
                   )})()}
+                </div>
+              )}
+
+              {form.leadsSource === 'contacts' && (
+                <div className="form-group">
+                  {(() => {
+                    const bot = bots.find(b => b.id === form.botId)
+                    if (!form.botId) return (
+                      <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 0' }}>Selecione um bot primeiro.</div>
+                    )
+                    if (!bot?.workspace_id) return (
+                      <div style={{ fontSize: 12, color: 'var(--warning, #f59e0b)', padding: '8px 12px', background: 'rgba(245,158,11,0.08)', borderRadius: 8 }}>
+                        Este bot não tem workspace vinculado. Edite o bot e defina o workspace_id.
+                      </div>
+                    )
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <Users size={12} />
+                          Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
+                        </div>
+                        <select
+                          className="select"
+                          value={form.contactStatus}
+                          onChange={e => setF('contactStatus', e.target.value)}
+                        >
+                          <option value="">Todos os contatos (exceto bloqueados)</option>
+                          <option value="frio">Somente frios</option>
+                          <option value="vip">Somente VIP</option>
+                        </select>
+                      </div>
+                    )
+                  })()}
                 </div>
               )}
 
