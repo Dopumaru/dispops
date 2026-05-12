@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate } from 'lucide-react'
+import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight } from 'lucide-react'
 import { TestSender, MessagePreviewModal } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
@@ -591,6 +591,361 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
   )
 }
 
+
+// ── Helpers de calendário ─────────────────────────────────────────────────────
+const CAL_MONTHS = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
+const CAL_DOWS   = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']
+
+function calSameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+function calEventsForDay(list, day) {
+  return list
+    .filter(s => calSameDay(new Date(s.scheduled_at), day))
+    .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
+}
+
+function calChipStyle(s) {
+  if (s.status === 'running' || s.status === 'fetching_leads')
+    return { background: 'rgba(16,185,129,0.12)', color: 'var(--green, #10b981)' }
+  if (s.status === 'paused')
+    return { background: 'rgba(245,158,11,0.12)', color: 'var(--warning, #f59e0b)' }
+  if (s.is_recurring)
+    return { background: 'rgba(139,92,246,0.12)', color: '#8b5cf6' }
+  return { background: 'rgba(59,130,246,0.10)', color: 'var(--accent)' }
+}
+
+function calStatusIcon(s) {
+  if (s.status === 'running' || s.status === 'fetching_leads') return '▶'
+  if (s.status === 'paused') return '⏸'
+  if (s.is_recurring) return '↺'
+  return '●'
+}
+
+function fmt2(iso) {
+  return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+}
+
+// ── Painel de detalhes de um agendamento ─────────────────────────────────────
+function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries }) {
+  if (!s) return null
+  const isActive = s.status === 'running' || s.status === 'paused' || s.status === 'fetching_leads'
+  return (
+    <div style={{
+      marginTop: 10,
+      background: 'var(--surface, var(--bg2))',
+      border: '1px solid var(--border)',
+      borderRadius: 10,
+      padding: '14px 16px',
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{s.label || '—'}</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <StatusBadge status={s.status} />
+            {s.is_recurring && (
+              <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
+            )}
+          </div>
+        </div>
+        <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={13} /></button>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 20px', fontSize: 12, color: 'var(--muted)', marginBottom: 14 }}>
+        <div><span style={{ marginRight: 6 }}>🤖</span><span style={{ color: 'var(--accent)' }}>{s.bot_username ? `@${s.bot_username}` : '—'}</span></div>
+        <div><span style={{ marginRight: 6 }}>🕐</span>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</div>
+        <div><span style={{ marginRight: 6 }}>📎</span><span className="badge badge-gray" style={{ fontSize: 11 }}>{s.type}</span></div>
+        {s.delay_minutes > 0 && <div><span style={{ marginRight: 6 }}>⏱</span>delay +{s.delay_minutes}min</div>}
+        {s.leads_count > 0 && <div><span style={{ marginRight: 6 }}>👥</span>{Number(s.leads_count).toLocaleString('pt-BR')} leads</div>}
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {isActive && (
+          <button className="btn btn-ghost btn-sm" onClick={() => onMonitor(s)} style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}>
+            <BarChart2 size={12} /> Monitor
+          </button>
+        )}
+        <button className="btn btn-ghost btn-sm" onClick={() => onPreview(s)}><Eye size={12} /> Prévia</button>
+        {s.status === 'pending' && (
+          <button className="btn btn-ghost btn-sm" onClick={() => onEdit(s)}><Pencil size={12} /> Editar</button>
+        )}
+        <button className="btn btn-ghost btn-sm" onClick={() => onDelay(s)}><Clock size={12} /> Delay</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => onDuplicate(s)}><Copy size={12} /> Duplicar</button>
+        {s.is_recurring && (
+          <button className="btn btn-ghost btn-sm" onClick={() => onCancelSeries(s.recurring_parent_id || s.id)}>
+            <RefreshCw size={11} /> Cancelar série
+          </button>
+        )}
+        <button className="btn btn-danger btn-sm" onClick={() => onCancelOne(s.id)}><Trash2 size={11} /> Cancelar</button>
+      </div>
+    </div>
+  )
+}
+
+// ── Calendário principal ──────────────────────────────────────────────────────
+function ScheduleCalendar({
+  list, calView, setCalView, calDate, setCalDate,
+  calSelected, setCalSelected,
+  onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries,
+}) {
+  const today    = new Date()
+  const selected = calSelected ? list.find(s => s.id === calSelected) || null : null
+
+  function navPrev() {
+    const d = new Date(calDate)
+    if (calView === 'month') d.setMonth(d.getMonth() - 1)
+    else d.setDate(d.getDate() - 7)
+    setCalDate(d)
+  }
+  function navNext() {
+    const d = new Date(calDate)
+    if (calView === 'month') d.setMonth(d.getMonth() + 1)
+    else d.setDate(d.getDate() + 7)
+    setCalDate(d)
+  }
+  function goToday() { setCalDate(new Date()) }
+
+  function titleStr() {
+    if (calView === 'month') return `${CAL_MONTHS[calDate.getMonth()]} ${calDate.getFullYear()}`
+    const dow = calDate.getDay()
+    const ws  = new Date(calDate); ws.setDate(calDate.getDate() - dow)
+    const we  = new Date(ws);      we.setDate(ws.getDate() + 6)
+    const fmt = d => `${d.getDate()} ${CAL_MONTHS[d.getMonth()].slice(0,3)}`
+    return `${fmt(ws)} – ${fmt(we)} ${calDate.getFullYear()}`
+  }
+
+  // ── Vista mensal ─────────────────────────────────────────────────────────
+  function MonthView() {
+    const year  = calDate.getFullYear()
+    const month = calDate.getMonth()
+    const firstDow = new Date(year, month, 1).getDay()
+    const days = []
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(year, month, 1 - firstDow + i)
+      days.push(d)
+    }
+
+    return (
+      <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+        {/* Header dias da semana */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', background: 'var(--bg3)' }}>
+          {CAL_DOWS.map(d => (
+            <div key={d} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: 500, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em', borderBottom: '1px solid var(--border)' }}>{d}</div>
+          ))}
+        </div>
+        {/* Células */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1, background: 'var(--border)' }}>
+          {days.map((day, i) => {
+            const isOther   = day.getMonth() !== month
+            const isToday   = calSameDay(day, today)
+            const events    = calEventsForDay(list, day)
+            const showMax   = 3
+            return (
+              <div
+                key={i}
+                style={{
+                  background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)',
+                  minHeight: 88,
+                  padding: 6,
+                }}
+              >
+                <div style={{
+                  fontSize: 12,
+                  fontWeight: isToday ? 600 : 400,
+                  color: isToday ? 'var(--accent)' : isOther ? 'var(--muted2)' : 'var(--muted)',
+                  marginBottom: 4,
+                  width: 20, height: 20,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  borderRadius: '50%',
+                  background: isToday ? 'var(--accent)' : 'transparent',
+                  color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)',
+                }}>{day.getDate()}</div>
+                {events.slice(0, showMax).map(s => (
+                  <div
+                    key={s.id}
+                    onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
+                    style={{
+                      ...calChipStyle(s),
+                      borderRadius: 4,
+                      padding: '2px 5px',
+                      fontSize: 11,
+                      marginBottom: 2,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      outline: calSelected === s.id ? '2px solid var(--accent)' : 'none',
+                      outlineOffset: 1,
+                    }}
+                    title={s.label}
+                  >
+                    <span>{calStatusIcon(s)}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmt2(s.scheduled_at)} {s.label}</span>
+                  </div>
+                ))}
+                {events.length > showMax && (
+                  <div style={{ fontSize: 11, color: 'var(--muted)', padding: '1px 4px' }}>+{events.length - showMax} mais</div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  // ── Vista semanal ─────────────────────────────────────────────────────────
+  function WeekView() {
+    const dow   = calDate.getDay()
+    const days  = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(calDate); d.setDate(calDate.getDate() - dow + i); return d
+    })
+    const hours = Array.from({ length: 17 }, (_, i) => i + 6) // 6h–22h
+
+    return (
+      <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+        {/* Header */}
+        <div style={{ display: 'grid', gridTemplateColumns: '44px repeat(7, 1fr)', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
+          <div />
+          {days.map((d, i) => {
+            const isT = calSameDay(d, today)
+            return (
+              <div key={i} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: isT ? 600 : 400, color: isT ? 'var(--accent)' : 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
+                {CAL_DOWS[d.getDay()]} {d.getDate()}
+              </div>
+            )
+          })}
+        </div>
+        {/* Body */}
+        <div style={{ display: 'grid', gridTemplateColumns: '44px repeat(7, 1fr)' }}>
+          {/* Coluna de horas */}
+          <div style={{ borderRight: '1px solid var(--border)' }}>
+            {hours.map(h => (
+              <div key={h} style={{ height: 48, padding: '3px 6px', fontSize: 10, color: 'var(--muted2)', borderBottom: '1px solid var(--border)' }}>
+                {String(h).padStart(2,'0')}h
+              </div>
+            ))}
+          </div>
+          {/* Colunas dos dias */}
+          {days.map((day, di) => {
+            const isT  = calSameDay(day, today)
+            const evs  = calEventsForDay(list, day)
+            return (
+              <div key={di} style={{ position: 'relative', borderRight: di < 6 ? '1px solid var(--border)' : 'none', background: isT ? 'rgba(59,130,246,0.04)' : 'transparent' }}>
+                {hours.map(h => (
+                  <div key={h} style={{ height: 48, borderBottom: '1px solid var(--border)' }} />
+                ))}
+                {evs.map(s => {
+                  const sd = new Date(s.scheduled_at)
+                  const h  = sd.getHours(); const m = sd.getMinutes()
+                  if (h < 6 || h >= 23) return null
+                  const top = (h - 6) * 48 + (m / 60) * 48
+                  return (
+                    <div
+                      key={s.id}
+                      onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
+                      style={{
+                        position: 'absolute',
+                        top, left: 2, right: 2,
+                        height: 42,
+                        borderRadius: 5,
+                        padding: '3px 6px',
+                        fontSize: 11,
+                        cursor: 'pointer',
+                        overflow: 'hidden',
+                        zIndex: 1,
+                        outline: calSelected === s.id ? '2px solid var(--accent)' : 'none',
+                        outlineOffset: 1,
+                        ...calChipStyle(s),
+                      }}
+                      title={s.label}
+                    >
+                      <div style={{ fontWeight: 500 }}>{fmt2(s.scheduled_at)}</div>
+                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      {/* Legenda + controles */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          {[
+            { label: 'Pendente', color: 'rgba(59,130,246,0.7)' },
+            { label: 'Rodando',  color: 'rgba(16,185,129,0.7)' },
+            { label: 'Pausado',  color: 'rgba(245,158,11,0.7)' },
+            { label: 'Recorrente', color: 'rgba(139,92,246,0.7)' },
+          ].map(({ label, color }) => (
+            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
+              <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
+              {label}
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button className="btn btn-ghost btn-sm" onClick={navPrev}><ChevronLeft size={13} /></button>
+          <span style={{ fontSize: 13, fontWeight: 500, minWidth: 160, textAlign: 'center', color: 'var(--text)' }}>{titleStr()}</span>
+          <button className="btn btn-ghost btn-sm" onClick={navNext}><ChevronRight size={13} /></button>
+          <button className="btn btn-ghost btn-sm" onClick={goToday} style={{ fontSize: 11 }}>Hoje</button>
+          <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden', marginLeft: 4 }}>
+            {['month','week'].map(v => (
+              <button
+                key={v}
+                onClick={() => setCalView(v)}
+                style={{
+                  background: calView === v ? 'var(--bg3)' : 'transparent',
+                  border: 'none',
+                  padding: '4px 12px',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  color: calView === v ? 'var(--text)' : 'var(--muted)',
+                  fontWeight: calView === v ? 500 : 400,
+                }}
+              >{v === 'month' ? 'Mês' : 'Semana'}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Calendário vazio */}
+      {list.length === 0 ? (
+        <div className="card">
+          <div className="empty"><Calendar size={32} /><div className="empty-title">Nenhum agendamento ativo</div></div>
+        </div>
+      ) : (
+        <>
+          {calView === 'month' ? <MonthView /> : <WeekView />}
+          {selected && (
+            <CalDetailPanel
+              s={selected}
+              onClose={() => setCalSelected(null)}
+              onMonitor={onMonitor}
+              onPreview={onPreview}
+              onEdit={onEdit}
+              onDelay={onDelay}
+              onDuplicate={onDuplicate}
+              onCancelOne={onCancelOne}
+              onCancelSeries={onCancelSeries}
+            />
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export function Scheduled({ toast, registerNew }) {
   const [tab, setTab]         = useState('active')
   const [list, setList]       = useState([])
@@ -605,6 +960,9 @@ export function Scheduled({ toast, registerNew }) {
   const [previewItem, setPreviewItem]   = useState(null)
   const [editMsgTarget, setEditMsgTarget] = useState(null)
   const [monitorTarget, setMonitorTarget] = useState(null)
+  const [calView, setCalView]   = useState('month') // 'month' | 'week'
+  const [calDate, setCalDate]   = useState(new Date())
+  const [calSelected, setCalSelected] = useState(null)
   const fileRef    = useRef()
   const pollRef    = useRef()
 
@@ -1030,93 +1388,22 @@ export function Scheduled({ toast, registerNew }) {
       </div>
 
       {tab === 'active' && (
-        <div className="card">
-          {list.length === 0
-            ? <div className="empty"><Calendar size={32} /><div className="empty-title">Nenhum agendamento ativo</div></div>
-            : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Label</th><th>Bot</th><th>Tipo</th><th>Status</th>
-                      <th>Agendado para</th><th>Delay</th><th>Recorrência</th><th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.map(s => {
-                      const isActive = s.status === 'running' || s.status === 'paused' || s.status === 'fetching_leads'
-                      return (
-                        <tr key={s.id}>
-                          <td style={{ fontWeight: 600 }}>{s.label || <span style={{ color: 'var(--muted)' }}>—</span>}</td>
-                          <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
-                          <td><span className="badge badge-gray">{s.type}</span></td>
-                          <td>
-                            {isActive ? (
-                              <button
-                                onClick={() => setMonitorTarget(s)}
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                                title="Ver monitor de disparo"
-                              >
-                                <StatusBadge status={s.status} />
-                              </button>
-                            ) : (
-                              <StatusBadge status={s.status} />
-                            )}
-                          </td>
-                          <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
-                          <td>
-                            <button
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => setDelayTarget(s)}
-                              title="Configurar delay"
-                              style={{ gap: 4, color: s.delay_minutes > 0 ? 'var(--accent)' : 'var(--muted)' }}
-                            >
-                              <Clock size={11} />
-                              {s.delay_minutes > 0 ? `+${s.delay_minutes}min` : '—'}
-                            </button>
-                          </td>
-                          <td>
-                            {s.is_recurring
-                              ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
-                              : <span style={{ color: 'var(--muted)', fontSize: 12 }}>'Único'</span>}
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                              {/* Botão de monitor: aparece para running, paused e fetching_leads */}
-                              {isActive && (
-                                <button
-                                  className="btn btn-ghost btn-sm"
-                                  title="Monitorar disparo"
-                                  onClick={() => setMonitorTarget(s)}
-                                  style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}
-                                >
-                                  <BarChart2 size={12} />
-                                </button>
-                              )}
-                              <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
-                                <Eye size={12} />
-                              </button>
-                              {s.status === 'pending' && (
-                                <button className="btn btn-ghost btn-sm" title="Editar mensagem" onClick={() => setEditMsgTarget(s)}>
-                                  <Pencil size={12} />
-                                </button>
-                              )}
-                              <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
-                                <Copy size={12} />
-                              </button>
-                              {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => cancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Série</button>}
-                              <button className="btn btn-danger btn-sm" onClick={() => cancelOne(s.id)}><Trash2 size={11} /></button>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )
-          }
-        </div>
+        <ScheduleCalendar
+          list={list}
+          calView={calView}
+          setCalView={setCalView}
+          calDate={calDate}
+          setCalDate={setCalDate}
+          calSelected={calSelected}
+          setCalSelected={setCalSelected}
+          onMonitor={setMonitorTarget}
+          onPreview={setPreviewItem}
+          onEdit={setEditMsgTarget}
+          onDelay={setDelayTarget}
+          onDuplicate={duplicateSchedule}
+          onCancelOne={cancelOne}
+          onCancelSeries={cancelSeries}
+        />
       )}
 
       {tab === 'history' && (
