@@ -682,12 +682,24 @@ export function Campaigns({ toast, registerNew }) {
 
   function switchLeadsSource(src) {
     setLeadsSource(src)
-    if (src !== 'contacts') setContactStatus('')
+    if (src !== 'contacts') { setContactStatus(''); setContactsTotal(null) }
+    else fetchContactsTotal('', form.botId)
     setSheetsTotal(null)
     setCsvFile(null)
     setCsvLeadsCount(null)
     setListId('')
     setLaunchEta(null)
+  }
+
+  async function fetchContactsTotal(status, botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) { setContactsTotal(null); return }
+    setContactsLoading(true)
+    try {
+      const d = await api.countContacts(bot.workspace_id, status || null)
+      setContactsTotal(d.ok ? d.count : null)
+    } catch { setContactsTotal(null) }
+    finally { setContactsLoading(false) }
   }
 
   async function loadSheetsLeads() {
