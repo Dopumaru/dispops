@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users } from 'lucide-react'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -561,7 +561,8 @@ export function Campaigns({ toast, registerNew }) {
   const [buttons, setButtons] = useState([])
 
   // leads source: 'csv' | 'sheets' | 'list'
-  const [leadsSource, setLeadsSource] = useState('csv')
+  const [leadsSource, setLeadsSource]   = useState('csv')
+  const [contactStatus, setContactStatus] = useState('') // '' = todos, 'frio', 'vip'
 
   // CSV
   const [csvFile, setCsvFile]           = useState(null)
@@ -673,6 +674,7 @@ export function Campaigns({ toast, registerNew }) {
 
   function switchLeadsSource(src) {
     setLeadsSource(src)
+    if (src !== 'contacts') setContactStatus('')
     setSheetsTotal(null)
     setCsvFile(null)
     setCsvLeadsCount(null)
@@ -748,6 +750,9 @@ export function Campaigns({ toast, registerNew }) {
         if (sheetsTag) fd.append('sheetsTag', sheetsTag)
       } else {
         fd.append('leadsSource', 'list')
+      } else if (leadsSource === 'contacts') {
+        fd.append('leadsSource', 'contacts')
+        if (contactStatus) fd.append('contactStatus', contactStatus)
         fd.append('listId', listId)
       }
 
@@ -908,9 +913,10 @@ export function Campaigns({ toast, registerNew }) {
               {/* Seletor de fonte */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
                 {[
-                  ['csv',    Upload,   'CSV'],
-                  ['sheets', Table2,   'Planilha'],
-                  ['list',   Database, 'Lista'],
+                  ['csv',      Upload,   'CSV'],
+                  ['sheets',   Table2,   'Planilha'],
+                  ['list',     Database, 'Lista'],
+                  ['contacts', Users,    'Contatos'],
                 ].map(([v, Icon, l]) => (
                   <button key={v} type="button" onClick={() => switchLeadsSource(v)}
                     style={{
@@ -973,6 +979,38 @@ export function Campaigns({ toast, registerNew }) {
                     onListId={id => { setListId(id); setLaunchEta(null) }}
                     botId={form.botId}
                   />
+                </div>
+              )}
+
+              {/* Contatos */}
+              {leadsSource === 'contacts' && (
+                <div style={{ marginBottom: 16 }}>
+                  {!form.botId ? (
+                    <div style={{ fontSize: 12, color: 'var(--muted)', padding: '10px 0' }}>Selecione um bot primeiro.</div>
+                  ) : (() => {
+                    const bot = bots.find(b => b.id === form.botId)
+                    if (!bot?.workspace_id) return (
+                      <div style={{ fontSize: 12, color: 'var(--warning, #f59e0b)', padding: '8px 12px', background: 'rgba(245,158,11,0.08)', borderRadius: 8 }}>
+                        Este bot não tem workspace vinculado. Edite o bot e defina o workspace_id.
+                      </div>
+                    )
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          <Users size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                          Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
+                        </div>
+                        <div>
+                          <label className="label">Filtrar por status <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span></label>
+                          <select className="input" value={contactStatus} onChange={e => setContactStatus(e.target.value)}>
+                            <option value="">Todos (exceto bloqueados)</option>
+                            <option value="frio">Frio</option>
+                            <option value="vip">VIP</option>
+                          </select>
+                        </div>
+                      </div>
+                    )
+                  })()}
                 </div>
               )}
 
