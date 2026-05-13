@@ -873,18 +873,41 @@ async function listContacts(workspaceId, { status, limit = 100, offset = 0 } = {
   return data || [];
 }
 
+/**
+ * Carrega todos os contatos de um workspace para disparo (paginado em blocos de 1000).
+ * FIX: a versão anterior fazia uma única query sem .range(), sendo truncada pelo
+ * limite padrão do Supabase de 1000 linhas — causando disparos para no máximo 1000 leads.
+ * Agora pagina corretamente até carregar todos os contatos disponíveis.
+ */
 async function loadContactLeads(workspaceId, status = null) {
   if (!enabled()) return [];
   if (!workspaceId) throw new Error("workspace_id obrigatório para carregar contatos");
-  let query = db()
-    .from("dops_contacts")
-    .select("user_id, first_name")
-    .eq("workspace_id", parseInt(workspaceId))
-    .neq("status", "bloqueado"); // nunca dispara para bloqueados
-  if (status) query = query.eq("status", status);
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return (data || []).map(r => ({ id: String(r.user_id), first_name: r.first_name || "" }));
+
+  const PAGE = 1000;
+  let page = 0;
+  let all = [];
+
+  while (true) {
+    let query = db()
+      .from("dops_contacts")
+      .select("user_id, first_name")
+      .eq("workspace_id", parseInt(workspaceId))
+      .neq("status", "bloqueado")
+      .range(page * PAGE, (page + 1) * PAGE - 1)
+      .order("id", { ascending: true });
+
+    if (status) query = query.eq("status", status);
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) break;
+
+    all = all.concat(data.map(r => ({ id: String(r.user_id), first_name: r.first_name || "" })));
+    if (data.length < PAGE) break;
+    page++;
+  }
+
+  return all;
 }
 
 module.exports = {
