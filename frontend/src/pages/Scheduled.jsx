@@ -1036,7 +1036,6 @@ function ScheduleCalendar({
                   </div>
                 </>
               )}
-            </form>
 
             <div className="sched-preview-panel">
               <MessagePreview
