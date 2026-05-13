@@ -158,13 +158,23 @@ function EtaCell({ campaignId, status }) {
 
 function renderTelegramHtml(t) {
   if (!t) return ''
-  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/&lt;b&gt;([\s\S]*?)&lt;\/b&gt;/g, '<strong>$1</strong>')
-    .replace(/&lt;i&gt;([\s\S]*?)&lt;\/i&gt;/g, '<em>$1</em>')
-    .replace(/&lt;u&gt;([\s\S]*?)&lt;\/u&gt;/g, '<u>$1</u>')
-    .replace(/&lt;s&gt;([\s\S]*?)&lt;\/s&gt;/g, '<s>$1</s>')
-    .replace(/&lt;code&gt;([\s\S]*?)&lt;\/code&gt;/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
-    .replace(/\n/g, '<br/>')
+  // Normaliza: se veio pré-escapado do banco (&lt;b&gt;), desfaz antes de processar
+  const norm = t.includes('&lt;')
+    ? t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    : t
+  // Escapa caracteres especiais que NÃO são tags Telegram conhecidas
+  const TAGS = /^\/?(b|i|u|s|code)$/
+  const escaped = norm.replace(/&/g, '&amp;').replace(/<([^>]*)>/g, (match, inner) => {
+    return TAGS.test(inner.trim()) ? match : '&lt;' + inner + '&gt;'
+  })
+  return escaped
+    .replace(/<b>([\s\S]*?)<\/b>/g, '<strong>$1</strong>')
+    .replace(/<i>([\s\S]*?)<\/i>/g, '<em>$1</em>')
+    .replace(/<u>([\s\S]*?)<\/u>/g, '<u>$1</u>')
+    .replace(/<s>([\s\S]*?)<\/s>/g, '<s>$1</s>')
+    .replace(/<code>([\s\S]*?)<\/code>/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
+    .replace(/
+/g, '<br/>')
 }
 
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
@@ -453,58 +463,6 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
   )
 }
 
-/* ── SheetsLeadsPicker ─────────────────────────────────────────────────────────────── */
-function SheetsLeadsPicker({ sheets, sheetsId, onSheetsId, sheetsTag, onSheetsTag, sheetsTotal, onLoad, loading }) {
-  const selected = sheets.find(s => s.id === sheetsId) || null
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div>
-        <label className="label">Planilha *</label>
-        {sheets.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 12px', background: 'var(--bg3)', borderRadius: 8, border: '1px solid var(--border)' }}>
-            Nenhuma planilha cadastrada. Adicione em <strong>Planilhas</strong>.
-          </div>
-        ) : (
-          <select className="select" value={sheetsId} onChange={e => onSheetsId(e.target.value)}>
-            <option value="">Selecionar planilha...</option>
-            {sheets.map(s => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        )}
-        {selected && (
-          <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {selected.url}
-          </div>
-        )}
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'flex-end' }}>
-        <div>
-          <label className="label">Filtrar por tag <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(opcional)</span></label>
-          <input className="input" placeholder="ex: vip, grupo_a" value={sheetsTag} onChange={e => onSheetsTag(e.target.value)} />
-        </div>
-        <button type="button" className="btn btn-ghost" disabled={!sheetsId || loading} onClick={onLoad} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
-          <Table2 size={13} /> {loading ? 'Carregando...' : 'Carregar leads'}
-        </button>
-      </div>
-      {sheetsTotal !== null && (
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px',
-          background: sheetsTotal > 0 ? 'rgba(16,185,129,0.06)' : 'rgba(239,68,68,0.06)',
-          border: `1px solid ${sheetsTotal > 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'}`,
-          borderRadius: 8, fontSize: 12,
-          color: sheetsTotal > 0 ? 'var(--green)' : 'var(--red)',
-        }}>
-          {sheetsTotal > 0
-            ? <><Table2 size={12} /> {sheetsTotal.toLocaleString('pt-BR')} leads encontrados</>
-            : <>Nenhum lead encontrado com esses critérios</>}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/* ── ListLeadsPicker — usa listas cadastradas ──────────────────────────────────────── */
 function ListLeadsPicker({ lists, listId, onListId, botId }) {
   // Listas sem vínculo (bot_id null) aparecem para todos.
   // Listas vinculadas a um bot aparecem apenas quando esse bot está selecionado.
@@ -561,20 +519,13 @@ export function Campaigns({ toast, registerNew }) {
   const [buttons, setButtons] = useState([])
 
   // leads source: 'csv' | 'sheets' | 'list'
-  const [leadsSource, setLeadsSource]   = useState('csv')
+  const [leadsSource, setLeadsSource]   = useState('list')
   const [contactStatus, setContactStatus] = useState('') // '' = todos, 'frio', 'vip'
   const [contactsTotal, setContactsTotal] = useState(null)
   const [contactsLoading, setContactsLoading] = useState(false)
 
   // CSV
-  const [csvFile, setCsvFile]           = useState(null)
-  const [csvLeadsCount, setCsvLeadsCount] = useState(null)
-
-  // Sheets
   const [sheetsId, setSheetsId]         = useState('')
-  const [sheetsTag, setSheetsTag]       = useState('')
-  const [sheetsTotal, setSheetsTotal]   = useState(null)
-  const [sheetsLoading, setSheetsLoading] = useState(false)
 
   // Lista
   const [listId, setListId] = useState('')
@@ -589,9 +540,7 @@ export function Campaigns({ toast, registerNew }) {
   const csvRef = useRef()
 
   const selectedList = lists.find(l => l.id === listId) || null
-  const leadsCountForEta = leadsSource === 'csv' ? csvLeadsCount
-    : leadsSource === 'sheets' ? sheetsTotal
-    : leadsSource === 'contacts' ? contactsTotal
+  const leadsCountForEta = leadsSource === 'contacts' ? contactsTotal
     : selectedList?.leads_count ?? null
 
   useEffect(() => {
@@ -684,9 +633,25 @@ export function Campaigns({ toast, registerNew }) {
     setLeadsSource(src)
     if (src !== 'contacts') { setContactStatus(''); setContactsTotal(null) }
     else fetchContactsTotal('', form.botId)
-    setSheetsTotal(null)
-    setCsvFile(null)
-    setCsvLeadsCount(null)
+    setListId('')
+    setLaunchEta(null)
+  }
+
+  async function fetchContactsTotal(status, botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) { setContactsTotal(null); return }
+    setContactsLoading(true)
+    try {
+      const d = await api.countContacts(bot.workspace_id, status || null)
+      setContactsTotal(d.ok ? d.count : null)
+    } catch { setContactsTotal(null) }
+    finally { setContactsLoading(false) }
+  }
+
+  function switchLeadsSource(src) {
+    setLeadsSource(src)
+    if (src !== 'contacts') { setContactStatus(''); setContactsTotal(null) }
+    else fetchContactsTotal('', form.botId)
     setListId('')
     setLaunchEta(null)
   }
@@ -742,13 +707,7 @@ export function Campaigns({ toast, registerNew }) {
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
 
-    if (leadsSource === 'csv') {
-      if (!csvFile) { toast('Selecione um arquivo CSV', 'err'); return }
-    } else if (leadsSource === 'sheets') {
-      if (!sheetsId)           { toast('Selecione uma planilha', 'err'); return }
-      if (sheetsTotal === null) { toast('Clique em "Carregar leads" antes de disparar', 'warn'); return }
-      if (sheetsTotal === 0)   { toast('Nenhum lead encontrado na planilha', 'err'); return }
-    } else if (leadsSource === 'list') {
+    if (leadsSource === 'list') {
       if (!listId) { toast('Selecione uma lista', 'err'); return }
       if (!selectedList) { toast('Lista não encontrada', 'err'); return }
       if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
@@ -761,14 +720,7 @@ export function Campaigns({ toast, registerNew }) {
       const sheet = sheets.find(s => s.id === sheetsId)
       const fd = new FormData()
 
-      if (leadsSource === 'csv') {
-        fd.append('csv', csvFile)
-        fd.append('leadsSource', 'csv')
-      } else if (leadsSource === 'sheets') {
-        fd.append('leadsSource', 'sheets')
-        fd.append('sheetsUrl', sheet?.url || '')
-        if (sheetsTag) fd.append('sheetsTag', sheetsTag)
-      } else if (leadsSource === 'contacts') {
+      if (leadsSource === 'contacts') {
         fd.append('leadsSource', 'contacts')
         if (contactStatus) fd.append('contactStatus', contactStatus)
       } else {
@@ -933,8 +885,6 @@ export function Campaigns({ toast, registerNew }) {
               {/* Seletor de fonte */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
                 {[
-                  ['csv',      Upload,   'CSV'],
-                  ['sheets',   Table2,   'Planilha'],
                   ['list',     Database, 'Lista'],
                   ['contacts', Users,    'Contatos'],
                 ].map(([v, Icon, l]) => (
@@ -951,44 +901,6 @@ export function Campaigns({ toast, registerNew }) {
                   </button>
                 ))}
               </div>
-
-              {/* CSV */}
-              {leadsSource === 'csv' && (
-                <div style={{ marginBottom: 16 }}>
-                  <label className="label">Arquivo CSV *</label>
-                  <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }}
-                    onChange={e => handleCsvSelect(e.target.files[0] || null)} />
-                  {csvFile ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, height: 38 }}>
-                      <Upload size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
-                      <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{csvFile.name}</span>
-                      {csvLeadsCount !== null && (
-                        <span style={{ fontSize: 11, color: 'var(--green)', fontFamily: 'var(--mono)', whiteSpace: 'nowrap', marginRight: 4 }}>
-                          {csvLeadsCount.toLocaleString('pt-BR')} ids
-                        </span>
-                      )}
-                      <button type="button" onClick={() => { setCsvFile(null); setCsvLeadsCount(null); setLaunchEta(null) }} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={12} /></button>
-                    </div>
-                  ) : (
-                    <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => csvRef.current.click()}>
-                      <Upload size={13} /> Selecionar CSV
-                    </button>
-                  )}
-                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>Coluna obrigatória: <span className="mono">id</span>, <span className="mono">chat_id</span> ou <span className="mono">user_id</span></div>
-                </div>
-              )}
-
-              {/* Sheets */}
-              {leadsSource === 'sheets' && (
-                <div style={{ marginBottom: 16 }}>
-                  <SheetsLeadsPicker
-                    sheets={sheets}
-                    sheetsId={sheetsId} onSheetsId={id => { setSheetsId(id); setSheetsTotal(null) }}
-                    sheetsTag={sheetsTag} onSheetsTag={setSheetsTag}
-                    sheetsTotal={sheetsTotal} onLoad={loadSheetsLeads} loading={sheetsLoading}
-                  />
-                </div>
-              )}
 
               {/* Lista */}
               {leadsSource === 'list' && (
