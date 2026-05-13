@@ -62,6 +62,7 @@ const queue = new Queue('dispops', {
 })
 
 // ── Middlewares ───────────────────────────────────────────────────────────────────
+app.set('trust proxy', 1) // EasyPanel usa proxy reverso que passa X-Forwarded-For
 app.use(express.json({ limit: '50mb' }))
 app.use(express.urlencoded({ extended: true, limit: '50mb' }))
 app.use(cookieParser())
