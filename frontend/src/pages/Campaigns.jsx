@@ -173,8 +173,7 @@ function renderTelegramHtml(t) {
     .replace(/<u>([\s\S]*?)<\/u>/g, '<u>$1</u>')
     .replace(/<s>([\s\S]*?)<\/s>/g, '<s>$1</s>')
     .replace(/<code>([\s\S]*?)<\/code>/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
-    .replace(/
-/g, '<br/>')
+    .replace(/\n/g, '<br/>')
 }
 
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
