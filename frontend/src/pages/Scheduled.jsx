@@ -173,21 +173,19 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
 // ── Monitor Modal ──────────────────────────────────────────────────────────────
 function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const campaignId = schedule.campaign_id
-  const [stats, setStats]         = useState(null)
-  const [loading, setLoading]     = useState(false)
-  const [fetchError, setFetchError] = useState(0) // conta falhas consecutivas
+  const [stats, setStats]     = useState(null)
+  const [loading, setLoading] = useState(false)
   const [waitingStart, setWaitingStart] = useState(!campaignId)
-  const intervalRef               = useRef(null)
+  const intervalRef           = useRef(null)
 
   const fetchStats = useCallback(async () => {
     if (!campaignId) return
     try {
       const d = await api.getCampaignStatus(campaignId)
       setStats(d)
-      setFetchError(0)
       setWaitingStart(false)
-    } catch (e) {
-      setFetchError(n => n + 1)
+    } catch {
+      // silencia erros de poll
     }
   }, [campaignId])
 
@@ -286,19 +284,10 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
           )}
 
           {/* Aguardando stats chegarem (campaign_id existe mas stats ainda null) */}
-          {campaignId && !stats && fetchError < 3 && (
+          {campaignId && !stats && (
             <div style={{ padding: '16px 14px', background: 'var(--bg3)', borderRadius: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
               <Loader size={14} style={{ animation: 'spin 1s linear infinite', color: 'var(--accent)', flexShrink: 0 }} />
               <span style={{ fontSize: 13, color: 'var(--muted)' }}>Carregando estatísticas…</span>
-            </div>
-          )}
-          {campaignId && !stats && fetchError >= 3 && (
-            <div style={{ padding: '16px 14px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 8 }}>
-              <div style={{ fontSize: 13, color: '#ef4444', fontWeight: 600, marginBottom: 4 }}>Não foi possível carregar as estatísticas</div>
-              <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>
-                O disparo pode ter sido concluído ou o campaign_id ainda não está disponível.
-              </div>
-              <button className="btn btn-ghost btn-sm" onClick={fetchStats}>↻ Tentar novamente</button>
             </div>
           )}
 
@@ -627,31 +616,21 @@ function fmt2(iso) {
   return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 }
 
-// ── Painel de detalhes de um agendamento ─────────────────────────────────────
 function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries }) {
   if (!s) return null
   const isActive = s.status === 'running' || s.status === 'paused' || s.status === 'fetching_leads'
   return (
-    <div style={{
-      marginTop: 10,
-      background: 'var(--surface, var(--bg2))',
-      border: '1px solid var(--border)',
-      borderRadius: 10,
-      padding: '14px 16px',
-    }}>
+    <div style={{ marginTop: 10, background: 'var(--surface, var(--bg2))', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{s.label || '—'}</span>
           <div style={{ display: 'flex', gap: 6 }}>
             <StatusBadge status={s.status} />
-            {s.is_recurring && (
-              <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
-            )}
+            {s.is_recurring && <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>}
           </div>
         </div>
         <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={13} /></button>
       </div>
-
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 20px', fontSize: 12, color: 'var(--muted)', marginBottom: 14 }}>
         <div><span style={{ marginRight: 6 }}>🤖</span><span style={{ color: 'var(--accent)' }}>{s.bot_username ? `@${s.bot_username}` : '—'}</span></div>
         <div><span style={{ marginRight: 6 }}>🕐</span>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</div>
@@ -659,36 +638,20 @@ function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onD
         {s.delay_minutes > 0 && <div><span style={{ marginRight: 6 }}>⏱</span>delay +{s.delay_minutes}min</div>}
         {s.leads_count > 0 && <div><span style={{ marginRight: 6 }}>👥</span>{Number(s.leads_count).toLocaleString('pt-BR')} leads</div>}
       </div>
-
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {isActive && (
-          <button className="btn btn-ghost btn-sm" onClick={() => onMonitor(s)} style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}>
-            <BarChart2 size={12} /> Monitor
-          </button>
-        )}
+        {isActive && <button className="btn btn-ghost btn-sm" onClick={() => onMonitor(s)} style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}><BarChart2 size={12} /> Monitor</button>}
         <button className="btn btn-ghost btn-sm" onClick={() => onPreview(s)}><Eye size={12} /> Prévia</button>
-        {s.status === 'pending' && (
-          <button className="btn btn-ghost btn-sm" onClick={() => onEdit(s)}><Pencil size={12} /> Editar</button>
-        )}
+        {s.status === 'pending' && <button className="btn btn-ghost btn-sm" onClick={() => onEdit(s)}><Pencil size={12} /> Editar</button>}
         <button className="btn btn-ghost btn-sm" onClick={() => onDelay(s)}><Clock size={12} /> Delay</button>
         <button className="btn btn-ghost btn-sm" onClick={() => onDuplicate(s)}><Copy size={12} /> Duplicar</button>
-        {s.is_recurring && (
-          <button className="btn btn-ghost btn-sm" onClick={() => onCancelSeries(s.recurring_parent_id || s.id)}>
-            <RefreshCw size={11} /> Cancelar série
-          </button>
-        )}
+        {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => onCancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Cancelar série</button>}
         <button className="btn btn-danger btn-sm" onClick={() => onCancelOne(s.id)}><Trash2 size={11} /> Cancelar</button>
       </div>
     </div>
   )
 }
 
-// ── Calendário principal ──────────────────────────────────────────────────────
-function ScheduleCalendar({
-  list, calView, setCalView, calDate, setCalDate,
-  calSelected, setCalSelected,
-  onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries,
-}) {
+function ScheduleCalendar({ list, calView, setCalView, calDate, setCalDate, calSelected, setCalSelected, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries }) {
   const today    = new Date()
   const selected = calSelected ? list.find(s => s.id === calSelected) || null : null
 
@@ -715,7 +678,6 @@ function ScheduleCalendar({
     return `${fmt(ws)} – ${fmt(we)} ${calDate.getFullYear()}`
   }
 
-  // ── Vista mensal ─────────────────────────────────────────────────────────
   function MonthView() {
     const year  = calDate.getFullYear()
     const month = calDate.getMonth()
@@ -725,71 +687,28 @@ function ScheduleCalendar({
       const d = new Date(year, month, 1 - firstDow + i)
       days.push(d)
     }
-
     return (
       <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-        {/* Header dias da semana */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', background: 'var(--bg3)' }}>
           {CAL_DOWS.map(d => (
             <div key={d} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: 500, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em', borderBottom: '1px solid var(--border)' }}>{d}</div>
           ))}
         </div>
-        {/* Células */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1, background: 'var(--border)' }}>
           {days.map((day, i) => {
-            const isOther   = day.getMonth() !== month
-            const isToday   = calSameDay(day, today)
-            const events    = calEventsForDay(list, day)
-            const showMax   = 3
+            const isOther = day.getMonth() !== month
+            const isToday = calSameDay(day, today)
+            const events  = calEventsForDay(list, day)
             return (
-              <div
-                key={i}
-                style={{
-                  background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)',
-                  minHeight: 88,
-                  padding: 6,
-                }}
-              >
-                <div style={{
-                  fontSize: 12,
-                  fontWeight: isToday ? 600 : 400,
-                  color: isToday ? 'var(--accent)' : isOther ? 'var(--muted2)' : 'var(--muted)',
-                  marginBottom: 4,
-                  width: 20, height: 20,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  borderRadius: '50%',
-                  background: isToday ? 'var(--accent)' : 'transparent',
-                  color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)',
-                }}>{day.getDate()}</div>
-                {events.slice(0, showMax).map(s => (
-                  <div
-                    key={s.id}
-                    onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
-                    style={{
-                      ...calChipStyle(s),
-                      borderRadius: 4,
-                      padding: '2px 5px',
-                      fontSize: 11,
-                      marginBottom: 2,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      outline: calSelected === s.id ? '2px solid var(--accent)' : 'none',
-                      outlineOffset: 1,
-                    }}
-                    title={s.label}
-                  >
+              <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 88, padding: 6 }}>
+                <div style={{ fontSize: 12, marginBottom: 4, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: isToday ? 'var(--accent)' : 'transparent', color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)' }}>{day.getDate()}</div>
+                {events.slice(0, 3).map(s => (
+                  <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)} style={{ ...calChipStyle(s), borderRadius: 4, padding: '2px 5px', fontSize: 11, marginBottom: 2, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', outline: calSelected === s.id ? '2px solid var(--accent)' : 'none', outlineOffset: 1 }} title={s.label}>
                     <span>{calStatusIcon(s)}</span>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmt2(s.scheduled_at)} {s.label}</span>
                   </div>
                 ))}
-                {events.length > showMax && (
-                  <div style={{ fontSize: 11, color: 'var(--muted)', padding: '1px 4px' }}>+{events.length - showMax} mais</div>
-                )}
+                {events.length > 3 && <div style={{ fontSize: 11, color: 'var(--muted)', padding: '1px 4px' }}>+{events.length - 3} mais</div>}
               </div>
             )
           })}
@@ -798,72 +717,36 @@ function ScheduleCalendar({
     )
   }
 
-  // ── Vista semanal ─────────────────────────────────────────────────────────
   function WeekView() {
-    const dow   = calDate.getDay()
-    const days  = Array.from({ length: 7 }, (_, i) => {
-      const d = new Date(calDate); d.setDate(calDate.getDate() - dow + i); return d
-    })
-    const hours = Array.from({ length: 17 }, (_, i) => i + 6) // 6h–22h
-
+    const dow  = calDate.getDay()
+    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(calDate); d.setDate(calDate.getDate() - dow + i); return d })
+    const hours = Array.from({ length: 17 }, (_, i) => i + 6)
     return (
       <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-        {/* Header */}
         <div style={{ display: 'grid', gridTemplateColumns: '44px repeat(7, 1fr)', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
           <div />
           {days.map((d, i) => {
             const isT = calSameDay(d, today)
-            return (
-              <div key={i} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: isT ? 600 : 400, color: isT ? 'var(--accent)' : 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
-                {CAL_DOWS[d.getDay()]} {d.getDate()}
-              </div>
-            )
+            return <div key={i} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: isT ? 600 : 400, color: isT ? 'var(--accent)' : 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>{CAL_DOWS[d.getDay()]} {d.getDate()}</div>
           })}
         </div>
-        {/* Body */}
         <div style={{ display: 'grid', gridTemplateColumns: '44px repeat(7, 1fr)' }}>
-          {/* Coluna de horas */}
           <div style={{ borderRight: '1px solid var(--border)' }}>
-            {hours.map(h => (
-              <div key={h} style={{ height: 48, padding: '3px 6px', fontSize: 10, color: 'var(--muted2)', borderBottom: '1px solid var(--border)' }}>
-                {String(h).padStart(2,'0')}h
-              </div>
-            ))}
+            {hours.map(h => <div key={h} style={{ height: 48, padding: '3px 6px', fontSize: 10, color: 'var(--muted2)', borderBottom: '1px solid var(--border)' }}>{String(h).padStart(2,'0')}h</div>)}
           </div>
-          {/* Colunas dos dias */}
           {days.map((day, di) => {
-            const isT  = calSameDay(day, today)
-            const evs  = calEventsForDay(list, day)
+            const isT = calSameDay(day, today)
+            const evs = calEventsForDay(list, day)
             return (
               <div key={di} style={{ position: 'relative', borderRight: di < 6 ? '1px solid var(--border)' : 'none', background: isT ? 'rgba(59,130,246,0.04)' : 'transparent' }}>
-                {hours.map(h => (
-                  <div key={h} style={{ height: 48, borderBottom: '1px solid var(--border)' }} />
-                ))}
+                {hours.map(h => <div key={h} style={{ height: 48, borderBottom: '1px solid var(--border)' }} />)}
                 {evs.map(s => {
                   const sd = new Date(s.scheduled_at)
-                  const h  = sd.getHours(); const m = sd.getMinutes()
+                  const h = sd.getHours(); const m = sd.getMinutes()
                   if (h < 6 || h >= 23) return null
                   const top = (h - 6) * 48 + (m / 60) * 48
                   return (
-                    <div
-                      key={s.id}
-                      onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
-                      style={{
-                        position: 'absolute',
-                        top, left: 2, right: 2,
-                        height: 42,
-                        borderRadius: 5,
-                        padding: '3px 6px',
-                        fontSize: 11,
-                        cursor: 'pointer',
-                        overflow: 'hidden',
-                        zIndex: 1,
-                        outline: calSelected === s.id ? '2px solid var(--accent)' : 'none',
-                        outlineOffset: 1,
-                        ...calChipStyle(s),
-                      }}
-                      title={s.label}
-                    >
+                    <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)} style={{ position: 'absolute', top, left: 2, right: 2, height: 42, borderRadius: 5, padding: '3px 6px', fontSize: 11, cursor: 'pointer', overflow: 'hidden', zIndex: 1, outline: calSelected === s.id ? '2px solid var(--accent)' : 'none', outlineOffset: 1, ...calChipStyle(s) }} title={s.label}>
                       <div style={{ fontWeight: 500 }}>{fmt2(s.scheduled_at)}</div>
                       <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
                     </div>
@@ -879,17 +762,309 @@ function ScheduleCalendar({
 
   return (
     <div>
-      {/* Legenda + controles */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          {[
-            { label: 'Pendente', color: 'rgba(59,130,246,0.7)' },
-            { label: 'Rodando',  color: 'rgba(16,185,129,0.7)' },
-            { label: 'Pausado',  color: 'rgba(245,158,11,0.7)' },
-            { label: 'Recorrente', color: 'rgba(139,92,246,0.7)' },
-          ].map(({ label, color }) => (
+          {[{ label: 'Pendente', color: 'rgba(59,130,246,0.7)' }, { label: 'Rodando', color: 'rgba(16,185,129,0.7)' }, { label: 'Pausado', color: 'rgba(245,158,11,0.7)' }, { label: 'Recorrente', color: 'rgba(139,92,246,0.7)' }].map(({ label, color }) => (
             <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
               <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
+              {label}
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button className="btn btn-ghost btn-sm" onClick={navPrev}><ChevronLeft size={13} /></button>
+          <span style={{ fontSize: 13, fontWeight: 500, minWidth: 160, textAlign: 'center', color: 'var(--text)' }}>{titleStr()}</span>
+          <button className="btn btn-ghost btn-sm" onClick={navNext}><ChevronRight size={13} /></button>
+          <button className="btn btn-ghost btn-sm" onClick={goToday} style={{ fontSize: 11 }}>Hoje</button>
+          <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden', marginLeft: 4 }}>
+            {['month','week'].map(v => (
+              <button key={v} onClick={() => setCalView(v)} style={{ background: calView === v ? 'var(--bg3)' : 'transparent', border: 'none', padding: '4px 12px', fontSize: 12, cursor: 'pointer', color: calView === v ? 'var(--text)' : 'var(--muted)', fontWeight: calView === v ? 500 : 400 }}>{v === 'month' ? 'Mês' : 'Semana'}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {list.length === 0 ? (
+        <div className="card"><div className="empty"><Calendar size={32} /><div className="empty-title">Nenhum agendamento ativo</div></div></div>
+      ) : (
+        <>
+          {calView === 'month' ? <MonthView /> : <WeekView />}
+          {selected && (
+            <CalDetailPanel s={selected} onClose={() => setCalSelected(null)} onMonitor={onMonitor} onPreview={onPreview} onEdit={onEdit} onDelay={onDelay} onDuplicate={onDuplicate} onCancelOne={onCancelOne} onCancelSeries={onCancelSeries} />
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+export function Scheduled({ toast, registerNew }) {
+  const [tab, setTab]         = useState('active')
+  const [list, setList]       = useState([])
+  const [history, setHistory] = useState([])
+  const [bots, setBots]       = useState([])
+  const [savedLists, setSavedLists] = useState([])
+  const [modal, setModal]     = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [selectedFile, setSelectedFile] = useState(null)
+  const [delayTarget, setDelayTarget]   = useState(null)
+  const [templatePicker, setTemplatePicker] = useState(false)
+  const [previewItem, setPreviewItem]   = useState(null)
+  const [editMsgTarget, setEditMsgTarget] = useState(null)
+  const [monitorTarget, setMonitorTarget] = useState(null)
+  const [calView, setCalView]   = useState('month')
+  const [calDate, setCalDate]   = useState(new Date())
+  const [calSelected, setCalSelected] = useState(null)
+  const [contactsTotal, setContactsTotal]   = useState(null)
+  const [contactsLoading, setContactsLoading] = useState(false)
+  const fileRef    = useRef()
+  const pollRef    = useRef()
+
+  const initForm = {
+    botId: '', label: '', type: 'text', message: '', fileUrl: '',
+    scheduledAt: '',
+    leadsSource: 'list', listId: '', contactStatus: '',
+    isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
+    recurrenceDays: [], recurrenceEndDate: '',
+  }
+  const [form, setForm]         = useState(initForm)
+  const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
+  const [buttons, setButtons]   = useState([])
+  const [csvFile, setCsvFile]   = useState(null)
+
+  useEffect(() => {
+    registerNew?.(openModal)
+    return () => registerNew?.(null)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function loadList() {
+    try {
+      const d = await api.getScheduled()
+      setList(d.scheduled || [])
+    } catch {}
+  }
+
+  async function loadHistory() {
+    try {
+      const d = await api.getScheduledHistory(50)
+      setHistory(d.history || [])
+    } catch {}
+  }
+
+  // Poll adaptativo: 5s se tem itens ativos (running/paused/fetching_leads), 15s caso contrário
+  useEffect(() => {
+    api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
+    api.listLists().then(d => setSavedLists(d.lists || [])).catch(() => {})
+    loadList()
+    loadHistory()
+  }, [])
+
+  const prevListLengthRef = useRef(list.length)
+  useEffect(() => {
+    clearInterval(pollRef.current)
+    const hasActive = list.some(s => ['running', 'paused', 'fetching_leads'].includes(s.status))
+    const interval  = hasActive ? 5000 : 15000
+    if (list.length < prevListLengthRef.current) loadHistory()
+    prevListLengthRef.current = list.length
+    pollRef.current = setInterval(async () => {
+      await loadList()
+    }, interval)
+    return () => clearInterval(pollRef.current)
+  }, [list])
+
+  function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
+
+  function handleTypeChange(newType) {
+    setF('type', newType)
+    setF('fileUrl', '')
+    setSelectedFile(null)
+    setRatePerSecond(getDefaultRate(newType))
+  }
+
+  function applyTemplate(tpl) {
+    if (tpl.message)  setF('message', tpl.message)
+    if (tpl.fileType) {
+      handleTypeChange(tpl.fileType)
+      if (tpl.fileUrl) setF('fileUrl', tpl.fileUrl)
+    }
+    if (tpl.buttons && tpl.buttons.length > 0) setButtons(tpl.buttons)
+    setTemplatePicker(false)
+    toast(`Template "${tpl.name}" aplicado`, 'ok')
+  }
+
+  async function fetchContactsTotal(status, botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) { setContactsTotal(null); return }
+    setContactsLoading(true)
+    try {
+      const d = await api.countContacts(bot.workspace_id, status || null)
+      setContactsTotal(d.ok ? d.count : null)
+    } catch { setContactsTotal(null) }
+    finally { setContactsLoading(false) }
+  }
+
+  function toggleDay(d) {
+    setForm(f => ({ ...f, recurrenceDays: f.recurrenceDays.includes(d) ? f.recurrenceDays.filter(x => x !== d) : [...f.recurrenceDays, d] }))
+  }
+
+  const days = [{ v: '0', l: 'Dom' }, { v: '1', l: 'Seg' }, { v: '2', l: 'Ter' }, { v: '3', l: 'Qua' }, { v: '4', l: 'Qui' }, { v: '5', l: 'Sex' }, { v: '6', l: 'Sáb' }]
+
+  function openModal() { setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); setRatePerSecond(getDefaultRate('text')); setModal(true) }
+
+  function duplicateSchedule(s) {
+    const bot = bots.find(b => b.username === s.bot_username || b.token === s.bot_token)
+    let parsedButtons = []
+    try { parsedButtons = typeof s.buttons === 'string' ? JSON.parse(s.buttons) : (s.buttons || []) }
+    catch { parsedButtons = [] }
+    setForm({
+      botId:             bot?.id || '',
+      label:             s.label ? `${s.label} (cópia)` : '(cópia)',
+      type:              s.type || s.file_type || 'text',
+      message:           s.message || '',
+      fileUrl:           s.file_url || '',
+      scheduledAt:       '',
+      leadsSource:       s.leads_source || 'csv',
+      sheetsUrl:         s.sheets_url || '',
+      sheetsTag:         s.sheets_tag || s.tag_filter || '',
+      listId:            s.list_id || '',
+      isRecurring:       s.is_recurring || false,
+      recurrenceType:    s.recurrence_type || 'weekly',
+      recurrenceTime:    s.recurrence_time || '',
+      recurrenceDays:    s.recurrence_days || [],
+      recurrenceEndDate: s.recurrence_end_date || '',
+    })
+    setButtons(parsedButtons)
+    setCsvFile(null)
+    setSelectedFile(null)
+    setRatePerSecond(s.rate_per_sec || getDefaultRate(s.type || s.file_type || 'text'))
+    setModal(true)
+  }
+
+  function handleEditMsgSave(id, updated) {
+    setList(l => l.map(s => s.id === id ? { ...s, message: updated.message, buttons: updated.buttons } : s))
+  }
+
+  async function create(e) {
+    e.preventDefault()
+    if (form.leadsSource === 'list' && !form.listId) { toast('Selecione uma lista', 'err'); return }
+    if (form.leadsSource === 'contacts' && !bots.find(b => b.id === form.botId)?.workspace_id) { toast('Bot sem workspace vinculado', 'err'); return }
+    setLoading(true)
+    try {
+      const fd = new FormData()
+      Object.entries(form).forEach(([k, v]) => {
+        if (k === 'recurrenceDays') fd.append(k, JSON.stringify(v))
+        else if (k === 'scheduledAt' && v) fd.append(k, new Date(v).toISOString())
+        else if (typeof v === 'boolean') fd.append(k, String(v))
+        else if (v !== '') fd.append(k, v)
+      })
+      fd.append('ratePerSecond', String(ratePerSecond))
+      if (csvFile) fd.append('csv', csvFile)
+      const vb = buttons.filter(b => b.text && b.value)
+      if (vb.length) fd.append('buttons', JSON.stringify(vb))
+      await api.createScheduled(fd)
+      toast('Agendamento criado', 'ok')
+      setModal(false); setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); loadList()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setLoading(false) }
+  }
+
+  async function cancelOne(id)    { try { await api.cancelScheduled(id); toast('Cancelado', 'ok'); loadList() } catch (e) { toast(e.message, 'err') } }
+  async function cancelSeries(id) {
+    if (!confirm('Cancelar toda a série?')) return
+    try { await api.cancelSeries(id); toast('Série cancelada', 'ok'); loadList() } catch (e) { toast(e.message, 'err') }
+  }
+
+  function updateDelayInList(id, mins) {
+    setList(l => l.map(s => s.id === id ? { ...s, delay_minutes: mins } : s))
+  }
+
+  const addBtn    = ()        => setButtons(b => [...b, { text: '', type: 'url', value: '' }])
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
+  const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
+
+  const { min: rMin, max: rMax } = getLimits(form.type)
+  const selectedList = savedLists.find(l => l.id === form.listId)
+
+  const newScheduleModal = modal && createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
+      <div className="modal modal-wide">
+        <div className="modal-header">
+          <span className="modal-title">Novo agendamento</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
+        </div>
+
+        <div className="modal-body" style={{ padding: 0 }}>
+          <div className="sched-modal-grid" style={{ minHeight: 0 }}>
+            <form id="sched-form" onSubmit={create} style={{ padding: '20px 20px' }}>
+
+              <div className="sched-row-2">
+                <div className="form-group">
+                  <label className="label">Label / nome</label>
+                  <input className="input" placeholder="Ex: Live segunda 22h" value={form.label} onChange={e => setF('label', e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label className="label">Bot *</label>
+                  <select className="select" value={form.botId} onChange={e => setF('botId', e.target.value)} required>
+                    <option value="">Selecionar</option>
+                    {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="sched-row-2">
+                <div className="form-group">
+                  <label className="label">Tipo de mensagem</label>
+                  <select className="select" value={form.type} onChange={e => handleTypeChange(e.target.value)}>
+                    <option value="text">Texto</option>
+                    <option value="photo">Foto</option>
+                    <option value="video">Vídeo</option>
+                    <option value="audio">Áudio</option>
+                    <option value="document">Documento</option>
+                    <option value="video_note">Vídeo circular</option>
+                    <option value="voice">Voz</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="label">Data e hora *</label>
+                  <input className="input" type="datetime-local" value={form.scheduledAt} onChange={e => setF('scheduledAt', e.target.value)} required />
+                </div>
+              </div>
+
+              <div className="form-group">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <label className="label" style={{ margin: 0 }}>Mensagem / Legenda</label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Usar template de mensagem"
+                    onClick={() => setTemplatePicker(true)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                  >
+                    <BookTemplate size={13} /> Templates
+                  </button>
+                </div>
+                <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span className="label" style={{ margin: 0 }}>Botões inline</span>
+                {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Botão</button>}
+              </div>
+              {buttons.length === 0
+                ? <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 12 }}>Nenhum botão</div>
+                : buttons.map((b, i) => (
+                  <div key={i} className="sched-btn-row">
+                    <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
+                    <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)} style={{ minWidth: 76 }}>
+                      <option value="url">URL</option>
+                      <option value="start">START</option>
+                    </select>
+                    <input className="input" placeholder="https://..." value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 8px', flexShrink: 0 }}><X size={11} /></button>
+                  </div>
+                ))
+              }
+
+              <div className="divider" />
 
               {/* ── Fonte de leads ── */}
               <div className="form-group">
@@ -902,6 +1077,34 @@ function ScheduleCalendar({
                 </div>
               </div>
 
+              {form.leadsSource === 'csv' && (
+                <div className="form-group">
+                  <input ref={fileRef} type="file" accept=".csv" style={{ display: 'none' }} onChange={e => setCsvFile(e.target.files[0])} />
+                  {csvFile ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8 }}>
+                      <span style={{ fontSize: 12, flex: 1, wordBreak: 'break-all' }}>{csvFile.name}</span>
+                      <button type="button" onClick={() => setCsvFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', flexShrink: 0 }}><X size={12} /></button>
+                    </div>
+                  ) : (
+                    <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center' }} onClick={() => fileRef.current.click()}>
+                      <Plus size={13} /> Selecionar CSV
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {form.leadsSource === 'sheets' && (
+                <div className="sched-row-2">
+                  <div className="form-group">
+                    <label className="label">URL da planilha</label>
+                    <input className="input" placeholder="https://docs.google.com/..." value={form.sheetsUrl} onChange={e => setF('sheetsUrl', e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label className="label">Tag (filtro)</label>
+                    <input className="input" placeholder="vip" value={form.sheetsTag} onChange={e => setF('sheetsTag', e.target.value)} />
+                  </div>
+                </div>
+              )}
 
               {form.leadsSource === 'list' && (
                 <div className="form-group">
@@ -914,28 +1117,29 @@ function ScheduleCalendar({
                           : 'Nenhuma lista disponível para o bot selecionado.'}
                       </div>
                     ) : (
-                    <>
-                      <select
-                        className="select"
-                        value={form.listId}
-                        onChange={e => setF('listId', e.target.value)}
-                        required={form.leadsSource === 'list'}
-                      >
-                        <option value="">Selecionar lista…</option>
-                        {filteredLists.map(l => (
-                          <option key={l.id} value={l.id}>
-                            {l.name} — {Number(l.leads_count || 0).toLocaleString('pt-BR')} leads
-                          </option>
-                        ))}
-                      </select>
-                      {selectedList && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: 'var(--accent)' }}>
-                          <Database size={12} />
-                          <span>{Number(selectedList.leads_count || 0).toLocaleString('pt-BR')} leads selecionados</span>
-                        </div>
-                      )}
-                    </>
-                  )})()}
+                      <>
+                        <select
+                          className="select"
+                          value={form.listId}
+                          onChange={e => setF('listId', e.target.value)}
+                          required={form.leadsSource === 'list'}
+                        >
+                          <option value="">Selecionar lista…</option>
+                          {filteredLists.map(l => (
+                            <option key={l.id} value={l.id}>
+                              {l.name} — {Number(l.leads_count || 0).toLocaleString('pt-BR')} leads
+                            </option>
+                          ))}
+                        </select>
+                        {selectedList && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, color: 'var(--accent)' }}>
+                            <Database size={12} />
+                            <span>{Number(selectedList.leads_count || 0).toLocaleString('pt-BR')} leads selecionados</span>
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()}
                 </div>
               )}
 
@@ -953,17 +1157,19 @@ function ScheduleCalendar({
                     )
                     return (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <Users size={12} />
-                          Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 4, fontSize: 12, fontWeight: 600 }}>
-                          {contactsLoading
-                            ? <span style={{ color: 'var(--muted)' }}>Carregando...</span>
-                            : contactsTotal !== null
-                              ? <span style={{ color: 'var(--accent)' }}>{contactsTotal.toLocaleString('pt-BR')} contatos</span>
-                              : null
-                          }
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <Users size={12} />
+                            Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
+                          </div>
+                          <div style={{ fontSize: 12, fontWeight: 600 }}>
+                            {contactsLoading
+                              ? <span style={{ color: 'var(--muted)' }}>Carregando...</span>
+                              : contactsTotal !== null
+                                ? <span style={{ color: 'var(--accent)' }}>{contactsTotal.toLocaleString('pt-BR')} contatos</span>
+                                : null
+                            }
+                          </div>
                         </div>
                         <select
                           className="select"
@@ -1036,6 +1242,7 @@ function ScheduleCalendar({
                   </div>
                 </>
               )}
+            </form>
 
             <div className="sched-preview-panel">
               <MessagePreview
