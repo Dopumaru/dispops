@@ -4,19 +4,24 @@ import { api } from '../lib/api'
 import { Bot, Plus, Trash2, X, Unlock, AlertTriangle, Pencil } from 'lucide-react'
 
 export function Bots({ toast }) {
-  const [bots, setBots]         = useState([])
-  const [modal, setModal]       = useState(false)
-  const [editTarget, setEditTarget] = useState(null) // bot being edited
-  const [token, setToken]       = useState('')
-  const [name, setName]         = useState('')
+  const [bots, setBots]           = useState([])
+  const [workspaces, setWorkspaces] = useState([])
+  const [modal, setModal]         = useState(false)
+  const [editTarget, setEditTarget] = useState(null)
+  const [token, setToken]         = useState('')
+  const [name, setName]           = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
-  const [loading, setLoading]   = useState(false)
+  const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
 
   useEffect(() => { load() }, [])
 
   async function load() {
-    try { const d = await api.listBots(); setBots(d.bots) } catch {}
+    try {
+      const [bd, wd] = await Promise.all([api.listBots(), api.listWorkspaces()])
+      setBots(bd.bots)
+      setWorkspaces(wd.workspaces || [])
+    } catch {}
   }
 
   function openCreate() {
@@ -119,8 +124,7 @@ export function Bots({ toast }) {
                     <td>
                       {b.workspace_id
                         ? <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>{b.workspace_id}</span>
-                        : <span style={{ fontSize: 12, color: 'var(--muted)' }}>—</span>
-                      }
+                        : <span style={{ fontSize: 12, color: 'var(--muted)' }}>—</span>}
                     </td>
                     <td>
                       {b.locked ? (
@@ -169,7 +173,7 @@ export function Bots({ toast }) {
       </div>
 
       {modal && createPortal(
-        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && !loading && setModal(false)}>
+        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
           <div className="modal">
             <div className="modal-header">
               <span className="modal-title">{editTarget ? 'Editar bot' : 'Adicionar bot'}</span>
@@ -200,6 +204,16 @@ export function Bots({ toast }) {
                     value={workspaceId}
                     onChange={e => setWorkspaceId(e.target.value.replace(/\D/g, ''))}
                   />
+                  {workspaceId && !workspaces.includes(parseInt(workspaceId)) && (
+                    <div style={{ fontSize: 11, color: '#ef4444', marginTop: 4 }}>
+                      Workspace não encontrado em dops_contacts
+                    </div>
+                  )}
+                  {workspaceId && workspaces.includes(parseInt(workspaceId)) && (
+                    <div style={{ fontSize: 11, color: 'var(--green, #10b981)', marginTop: 4 }}>
+                      ✓ Workspace válido
+                    </div>
+                  )}
                   <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
                     Necessário para disparar usando a fonte "Contatos"
                   </div>
