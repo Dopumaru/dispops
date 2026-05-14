@@ -62,7 +62,7 @@ const queue = new Queue('dispops', {
 })
 
 // ── Middlewares ───────────────────────────────────────────────────────────────────
-app.set('trust proxy', 1) // EasyPanel usa proxy reverso que passa X-Forwarded-For
+app.set('trust proxy', 1) // EasyPanel usa proxy reverso
 app.use(express.json({ limit: '50mb' }))
 app.use(express.urlencoded({ extended: true, limit: '50mb' }))
 app.use(cookieParser())
@@ -634,8 +634,8 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório quando leadsSource=list' })
       const list = await db.getList(listId)
       if (!list) return res.status(400).json({ ok: false, error: 'Lista não encontrada' })
-      const rawLeads = await db.loadListLeads(listId)
-      leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
+      // loadListLeads já retorna { id, first_name } — não remapear com l.user_id (seria undefined)
+      leads = await db.loadListLeads(listId)
     } else if (source === 'contacts') {
       // Disparo via tabela dops_contacts — filtra pelo workspace_id do bot
       if (!bot.workspace_id)
@@ -1371,8 +1371,8 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       leads = await db.loadContactLeads(botRecord.workspace_id, sc.contact_status || null)
     } else if (sc.leads_source === 'list' && sc.list_id) {
       // Carrega leads da lista persistida e remapeia user_id → id para o enqueueCampaign
-      const rawLeads = await db.loadListLeads(sc.list_id)
-      leads = rawLeads.map(l => ({ id: l.user_id, first_name: l.first_name || '' }))
+      // loadListLeads já retorna { id, first_name } — não remapear com l.user_id (seria undefined)
+      leads = await db.loadListLeads(sc.list_id)
     } else if (sc.leads_source === 'csv' || sc.leads_source === 'csv_inline') {
       leads = await db.loadLeadsBatches(scheduleId) || []
     } else if (sc.leads_source === 'sheets' && sc.sheets_url) {
