@@ -821,6 +821,21 @@ async function countListLeads(listId) {
 
 // ── Contatos (CRM externo) ─────────────────────────────────────────────────────────────────
 
+async function listWorkspaces() {
+  if (!enabled()) return [];
+  // Busca workspaces distintos que têm contatos na tabela dops_contacts
+  const { data, error } = await db()
+    .from("dops_contacts")
+    .select("workspace_id")
+    .order("workspace_id", { ascending: true });
+  if (error) { console.error("❌ listWorkspaces:", error.message); return []; }
+  // Deduplica no JS pois o Supabase PostgREST não suporta SELECT DISTINCT diretamente
+  const seen = new Set();
+  return (data || [])
+    .map(r => r.workspace_id)
+    .filter(id => { if (seen.has(id)) return false; seen.add(id); return true; });
+}
+
 async function countContacts(workspaceId, status = null) {
   if (!enabled()) return 0;
   let query = db()
@@ -938,5 +953,5 @@ module.exports = {
   insertListLeads, loadListLeads, loadListLeadsPage,
   deleteList, countListLeads,
   // contatos
-  countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads,
+  listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads,
 };
