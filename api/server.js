@@ -505,9 +505,26 @@ app.post('/api/bots', requireAuth, async (req, res) => {
   }
 })
 
+// GET /api/bots/workspaces — lista workspace_ids distintos que existem em dops_contacts
+app.get('/api/bots/workspaces', requireAuth, async (req, res) => {
+  try {
+    const workspaces = await db.listWorkspaces()
+    return res.json({ ok: true, workspaces })
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.patch('/api/bots/:id', requireAuth, async (req, res) => {
   try {
     const { name, workspace_id } = req.body
+    // Valida workspace_id contra dops_contacts antes de salvar
+    if (workspace_id) {
+      const validWorkspaces = await db.listWorkspaces()
+      if (!validWorkspaces.includes(parseInt(workspace_id))) {
+        return res.status(400).json({ ok: false, error: `Workspace ${workspace_id} não encontrado em dops_contacts` })
+      }
+    }
     const bot = await db.updateBot(req.params.id, { name, workspace_id })
     return res.json({ ok: true, bot })
   } catch (e) {
