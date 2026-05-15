@@ -720,7 +720,31 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
   try {
     const active  = await db.getActiveCampaigns()
     const history = await db.getCampaignHistory(50)
-    return res.json({ ok: true, active, history })
+
+    // Auto-fix: campanhas em 'running' cujos contadores Redis indicam conclusão
+    for (const c of active) {
+      if (c.status !== 'running') continue
+      const key = `dispops:campaign:${c.id}:counters`
+      const raw = await redis.hgetall(key)
+      const sent     = parseInt(raw?.sent     || '0')
+      const failed   = parseInt(raw?.failed   || '0')
+      const canceled = parseInt(raw?.canceled || '0')
+      const done  = sent + failed + canceled
+      const total = c.leads_count || 0
+      if (total > 0 && done >= total) {
+        const durationSec = c.created_at
+          ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
+          : 0
+        db.finalizeCampaign(c.id, { sent, failed, canceled, status: 'completed', durationSec }).catch(() => {})
+        db.finalizeScheduled(c.id, 'completed').catch(() => {})
+        if (c.bot_token) releaseBotLock(c.bot_token, c.id).catch(() => {})
+        c.status = 'completed'
+        c.sent   = sent
+        c.failed = failed
+      }
+    }
+
+    return res.json({ ok: true, active: active.filter(c => c.status === 'running' || c.status === 'paused'), history })
   } catch (e) {
     log.error('API', 'GET /api/campaigns', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
