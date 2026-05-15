@@ -1568,6 +1568,31 @@ app.get('/api/contacts', requireInternal, async (req, res) => {
   }
 })
 
+// POST /api/scheduled/:id/skip-occurrence — pula uma ocorrência futura projetada de uma série
+// Cria um registro com status=skipped para a data especificada, impedindo o dispatch naquela data
+app.post('/api/scheduled/:id/skip-occurrence', requireAuth, async (req, res) => {
+  try {
+    const parentId   = req.params.id
+    const { scheduledAt } = req.body
+    if (!scheduledAt) return res.status(400).json({ ok: false, error: 'scheduledAt obrigatório' })
+
+    const sc = await db.getScheduled(parentId)
+    if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
+    if (!sc.is_recurring) return res.status(400).json({ ok: false, error: 'Agendamento não é recorrente' })
+
+    // Verifica se já existe um registro para essa data
+    const existing = await db.getScheduledByDate(parentId, scheduledAt)
+    if (existing) return res.status(409).json({ ok: false, error: 'Já existe um registro para essa data' })
+
+    await db.createSkippedOccurrence(sc, scheduledAt)
+    log.ok('API', 'Ocorrência pulada', { parent: parentId.slice(0,8)+'…', data: scheduledAt })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'POST /api/scheduled/:id/skip-occurrence', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Health ──────────────────────────────────────────────────────────────────────────────
 app.get('/health', async (req, res) => {
   try {
