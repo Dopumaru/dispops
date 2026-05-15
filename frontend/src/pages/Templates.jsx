@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'lucide-react'
-import { MsgEditor, MessagePreviewModal } from '../components/MessageEditor'
+import { MsgEditor } from '../components/MessageEditor'
+import { MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
 
 const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [], bot_id: '' }
