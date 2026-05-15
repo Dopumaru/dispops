@@ -518,14 +518,7 @@ app.get('/api/bots/workspaces', requireAuth, async (req, res) => {
 app.patch('/api/bots/:id', requireAuth, async (req, res) => {
   try {
     const { name, workspace_id } = req.body
-    // Valida workspace_id contra dops_contacts antes de salvar
-    if (workspace_id) {
-      const validWorkspaces = await db.listWorkspaces()
-      if (!validWorkspaces.includes(parseInt(workspace_id))) {
-        return res.status(400).json({ ok: false, error: `Workspace ${workspace_id} não encontrado em dops_contacts` })
-      }
-    }
-    const bot = await db.updateBot(req.params.id, { name, workspace_id })
+    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color })
     return res.json({ ok: true, bot })
   } catch (e) {
     log.error('API', 'PATCH /api/bots/:id', { erro: e.message })
