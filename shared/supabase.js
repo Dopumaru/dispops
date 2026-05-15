@@ -819,6 +819,59 @@ async function countListLeads(listId) {
 }
 
 
+async function getScheduledByDate(parentId, scheduledAt) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("id, status")
+    .eq("scheduled_at", new Date(scheduledAt).toISOString())
+    .or(`id.eq.${parentId},recurring_parent_id.eq.${parentId}`)
+    .limit(1)
+    .maybeSingle();
+  return data || null;
+}
+
+async function createSkippedOccurrence(sc, scheduledAt) {
+  if (!enabled()) return;
+  const rootId = sc.recurring_parent_id || sc.id;
+  const { error } = await db().from("dops_scheduled").insert({
+    bot_id:              sc.bot_id,
+    bot_token:           sc.bot_token,
+    bot_username:        sc.bot_username,
+    label:               sc.label,
+    type:                sc.type,
+    message:             sc.message,
+    file_url:            sc.file_url,
+    file_type:           sc.file_type,
+    buttons:             sc.buttons,
+    leads_source:        sc.leads_source,
+    list_id:             sc.list_id || null,
+    leads_count:         sc.leads_count,
+    rate_per_sec:        sc.rate_per_sec,
+    status:              "skipped",
+    scheduled_at:        new Date(scheduledAt).toISOString(),
+    is_recurring:        true,
+    recurrence_type:     sc.recurrence_type,
+    recurrence_time:     sc.recurrence_time,
+    recurrence_days:     sc.recurrence_days,
+    recurrence_end_date: sc.recurrence_end_date,
+    recurring_parent_id: rootId,
+    delay_minutes:       0,
+    message_override:    null,
+  });
+  if (error) throw new Error(error.message);
+}
+
+async function getScheduled(id) {
+  if (!enabled()) return null;
+  const { data } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+  return data || null;
+}
+
 // ── Contatos (CRM externo) ─────────────────────────────────────────────────────────────────
 
 async function listWorkspaces() {
@@ -939,6 +992,7 @@ module.exports = {
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
+  getScheduled, getScheduledByDate, createSkippedOccurrence,
   cancelScheduled, cancelScheduledSeries,
   countActiveSchedules, getStuckFetchingLeads, rescheduleIfRecurring,
   hasActiveScheduleForBot,
