@@ -625,7 +625,8 @@ function projectOccurrences(list, windowStart, windowEnd) {
   for (const s of recurringItems) {
     const endDate  = s.recurrence_end_date ? new Date(s.recurrence_end_date) : null
     const hardStop = new Date(Math.min(windowEnd.getTime(), Date.now() + MAX_MS))
-    const [h, m]   = (s.recurrence_time || new Date(s.scheduled_at).toTimeString().slice(0,5)).split(':').map(Number)
+    const timeStr  = s.recurrence_time || `${String(new Date(s.scheduled_at).getUTCHours()).padStart(2,'0')}:${String(new Date(s.scheduled_at).getUTCMinutes()).padStart(2,'0')}`
+  const [h, m]   = timeStr.split(':').map(Number)
     let cursor = new Date(s.scheduled_at)
     let safety = 0
     while (cursor <= hardStop && safety < 400) {
@@ -634,7 +635,8 @@ function projectOccurrences(list, windowStart, windowEnd) {
       if (s.recurrence_type === 'daily') {
         next = new Date(cursor); next.setDate(next.getDate() + 1); next.setHours(h, m, 0, 0)
       } else {
-        const days = (s.recurrence_days || []).map(Number)
+        // Normaliza recurrence_days — pode vir como strings do banco ("1","2") ou números
+        const days = (s.recurrence_days || []).map(d => parseInt(String(d), 10)).filter(d => !isNaN(d))
         if (!days.length) break
         for (let i = 1; i <= 7; i++) {
           const c = new Date(cursor); c.setDate(cursor.getDate() + i); c.setHours(h, m, 0, 0)
