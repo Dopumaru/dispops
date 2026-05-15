@@ -615,9 +615,68 @@ function calStatusIcon(s) {
 function fmt2(iso) {
   return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 }
+function projectOccurrences(list, windowStart, windowEnd) {
+  const projected = []
+  const MAX_MS = 90 * 86400 * 1000
+  const recurringItems = list.filter(s =>
+    s.is_recurring && s.status === 'pending' &&
+    (s.recurrence_type === 'daily' || s.recurrence_type === 'weekly')
+  )
+  for (const s of recurringItems) {
+    const endDate  = s.recurrence_end_date ? new Date(s.recurrence_end_date) : null
+    const hardStop = new Date(Math.min(windowEnd.getTime(), Date.now() + MAX_MS))
+    const [h, m]   = (s.recurrence_time || new Date(s.scheduled_at).toTimeString().slice(0,5)).split(':').map(Number)
+    let cursor = new Date(s.scheduled_at)
+    let safety = 0
+    while (cursor <= hardStop && safety < 400) {
+      safety++
+      let next
+      if (s.recurrence_type === 'daily') {
+        next = new Date(cursor); next.setDate(next.getDate() + 1); next.setHours(h, m, 0, 0)
+      } else {
+        const days = (s.recurrence_days || []).map(Number)
+        if (!days.length) break
+        for (let i = 1; i <= 7; i++) {
+          const c = new Date(cursor); c.setDate(cursor.getDate() + i); c.setHours(h, m, 0, 0)
+          if (days.includes(c.getDay())) { next = c; break }
+        }
+      }
+      if (!next) break
+      if (endDate && next >= endDate) break
+      if (next > hardStop) break
+      if (next >= windowStart && next <= windowEnd) {
+        projected.push({ ...s, id: `proj_${s.id}_${next.getTime()}`, scheduled_at: next.toISOString(), _projected: true, _parentId: s.recurring_parent_id || s.id })
+      }
+      cursor = next
+    }
+  }
+  return projected
+}
 
-function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries }) {
+function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries, onSkipOccurrence }) {
   if (!s) return null
+  const isProjected = !!s._projected
+  if (!s) return null
+  if (isProjected) return (
+    <div style={{ marginTop: 10, background: 'var(--surface, var(--bg2))', border: '1px dashed var(--border)', borderRadius: 10, padding: '14px 16px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{s.label || '—'}</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <span style={{ fontSize: 11, color: 'var(--muted)', background: 'var(--bg3)', padding: '2px 8px', borderRadius: 99 }}>↺ Ocorrência prevista</span>
+            <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? 'Semanal' : 'Diário'}</span>
+          </div>
+        </div>
+        <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={13} /></button>
+      </div>
+      <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 14 }}>
+        <span style={{ marginRight: 6 }}>🕐</span>{new Date(s.scheduled_at).toLocaleString('pt-BR')}
+      </div>
+      <button className="btn btn-warning btn-sm" onClick={() => onSkipOccurrence(s._parentId, s.scheduled_at)} style={{ gap: 4 }}>
+        <X size={11} /> Pular esta ocorrência
+      </button>
+    </div>
+  )
   const isActive = s.status === 'running' || s.status === 'paused' || s.status === 'fetching_leads'
   return (
     <div style={{ marginTop: 10, background: 'var(--surface, var(--bg2))', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
@@ -651,9 +710,28 @@ function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onD
   )
 }
 
-function ScheduleCalendar({ list, calView, setCalView, calDate, setCalDate, calSelected, setCalSelected, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries }) {
-  const today    = new Date()
-  const selected = calSelected ? list.find(s => s.id === calSelected) || null : null
+function ScheduleCalendar({
+  list, calView, setCalView, calDate, setCalDate,
+  calSelected, setCalSelected,
+  onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries, onSkipOccurrence,
+}) {
+  const today = new Date()
+  const getWindow = () => {
+    if (calView === 'month') {
+      const s = new Date(calDate.getFullYear(), calDate.getMonth(), 1); s.setDate(1 - s.getDay())
+      const e = new Date(calDate.getFullYear(), calDate.getMonth() + 1, 0); e.setDate(e.getDate() + (6 - e.getDay())); e.setHours(23,59,59,999)
+      return [s, e]
+    }
+    const s = new Date(calDate); s.setDate(calDate.getDate() - calDate.getDay()); s.setHours(0,0,0,0)
+    const e = new Date(s); e.setDate(s.getDate() + 6); e.setHours(23,59,59,999)
+    return [s, e]
+  }
+  const [windowStart, windowEnd] = getWindow()
+  const projections = projectOccurrences(list, windowStart, windowEnd)
+  const realKeys = new Set(list.map(s => `${s.recurring_parent_id || s.id}_${new Date(s.scheduled_at).toDateString()}`))
+  const filteredProj = projections.filter(p => !realKeys.has(`${p._parentId}_${new Date(p.scheduled_at).toDateString()}`))
+  const allEvents = [...list, ...filteredProj]
+  const selected = calSelected ? (allEvents.find(s => s.id === calSelected) || null) : null
 
   function navPrev() {
     const d = new Date(calDate)
@@ -698,7 +776,7 @@ function ScheduleCalendar({ list, calView, setCalView, calDate, setCalDate, calS
           {days.map((day, i) => {
             const isOther = day.getMonth() !== month
             const isToday = calSameDay(day, today)
-            const events  = calEventsForDay(list, day)
+            const events  = calEventsForDay(allEvents, day)
             return (
               <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 88, padding: 6 }}>
                 <div style={{ fontSize: 12, marginBottom: 4, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: isToday ? 'var(--accent)' : 'transparent', color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)' }}>{day.getDate()}</div>
@@ -736,7 +814,7 @@ function ScheduleCalendar({ list, calView, setCalView, calDate, setCalDate, calS
           </div>
           {days.map((day, di) => {
             const isT = calSameDay(day, today)
-            const evs = calEventsForDay(list, day)
+            const evs = calEventsForDay(allEvents, day)
             return (
               <div key={di} style={{ position: 'relative', borderRight: di < 6 ? '1px solid var(--border)' : 'none', background: isT ? 'rgba(59,130,246,0.04)' : 'transparent' }}>
                 {hours.map(h => <div key={h} style={{ height: 48, borderBottom: '1px solid var(--border)' }} />)}
@@ -971,6 +1049,16 @@ export function Scheduled({ toast, registerNew }) {
   async function cancelSeries(id) {
     if (!confirm('Cancelar toda a série?')) return
     try { await api.cancelSeries(id); toast('Série cancelada', 'ok'); loadList() } catch (e) { toast(e.message, 'err') }
+  }
+
+  async function skipOccurrence(parentId, scheduledAt) {
+    if (!confirm(`Pular ocorrência de ${new Date(scheduledAt).toLocaleString('pt-BR')}?\nA série continua nas datas seguintes.`)) return
+    try {
+      await api.skipOccurrence(parentId, scheduledAt)
+      toast('Ocorrência pulada', 'ok')
+      setCalSelected(null)
+      loadList()
+    } catch (e) { toast(e.message, 'err') }
   }
 
   function updateDelayInList(id, mins) {
@@ -1313,6 +1401,7 @@ export function Scheduled({ toast, registerNew }) {
           onDuplicate={duplicateSchedule}
           onCancelOne={cancelOne}
           onCancelSeries={cancelSeries}
+          onSkipOccurrence={skipOccurrence}
         />
       )}
 
