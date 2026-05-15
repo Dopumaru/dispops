@@ -50,6 +50,7 @@ export const api = {
   updateScheduled:     (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),
   cancelScheduled:     (id)         => req('POST',  `/api/scheduled/${id}/cancel`),
   cancelSeries:        (id)         => req('POST',  `/api/scheduled/${id}/cancel-series`),
+  skipOccurrence:      (id, scheduledAt) => req('POST', `/api/scheduled/${id}/skip-occurrence`, { scheduledAt }),
 
   // Sheets leads (fetch dinâmico)
   getSheetsLeads: (url, tag) => req('GET', `/api/sheets-leads?url=${encodeURIComponent(url)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`),
