@@ -1422,7 +1422,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Nenhum lead disponível' })
     }
 
-    await db.updateScheduledStatus(scheduleId, 'running', { leads_count: leads.length })
+    await db.updateScheduledStatus(scheduleId, 'running', { leads_count: leads.length, campaign_id: campaignId })
 
     const effectiveRps = resolveRps(sc.rate_per_sec, sc.file_type)
 
