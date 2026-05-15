@@ -694,9 +694,9 @@ export function Campaigns({ toast, registerNew }) {
     setForm({ botId: c.bot_id || '', message, fileUrl, fileType })
     setButtons(parsedButtons.filter(b => b && b.text))
     setRatePerSecond(getDefaultRate(fileType))
-    setCsvFile(null); setCsvLeadsCount(null)
-    setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
     setListId('')
+    setContactStatus('')
+    setContactsTotal(null)
     setLaunchEta(null)
     setSelectedFile(null)
     setTab('new')
@@ -1076,11 +1076,18 @@ export function Campaigns({ toast, registerNew }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>ID</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th><th></th></tr></thead>
+                  <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th><th></th></tr></thead>
                   <tbody>
                     {history.map(c => (
                       <tr key={c.id}>
-                        <td><span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span></td>
+                        <td>
+                          {(() => {
+                            const bot = bots.find(b => b.id === c.bot_id)
+                            return bot
+                              ? <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
+                              : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span>
+                          })()}
+                        </td>
                         <td><StatusBadge status={c.status} /></td>
                         <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
                         <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
