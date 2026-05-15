@@ -264,6 +264,24 @@ export function MessagePreviewModal({ item, onClose }) {
   })()
   const validBtns = buttons.filter(b => b && b.text)
   const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
+  const isFileId = fileUrl && !isUrl // é um file_id do Telegram
+
+  // Resolve file_id para URL pública via backend
+  const [resolvedUrl, setResolvedUrl] = useState(null)
+  const [resolving, setResolving]     = useState(false)
+
+  useEffect(() => {
+    if (!isFileId || !item.bot_id) return
+    setResolving(true)
+    api.getFileUrl(item.bot_id, fileUrl)
+      .then(d => setResolvedUrl(d.url))
+      .catch(() => setResolvedUrl(null))
+      .finally(() => setResolving(false))
+  }, [fileUrl, item.bot_id])
+
+  // URL efetiva para exibir
+  const effectiveUrl = isUrl ? fileUrl : resolvedUrl
+
   const mediaIconMap = {
     photo: <Image size={36} color="var(--muted)" />, video: <Video size={36} color="var(--muted)" />,
     video_note: <Video size={36} color="var(--muted)" />, audio: <Mic size={36} color="var(--muted)" />,
@@ -273,29 +291,49 @@ export function MessagePreviewModal({ item, onClose }) {
     if (fileType === 'text' || !fileType) return null
     return (
       <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 8 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 110 }}>
-        {isUrl && fileType === 'photo'  && <img src={fileUrl} alt="" style={{ maxWidth: '100%', maxHeight: 220, display: 'block', borderRadius: 10 }} />}
-        {isUrl && (fileType === 'video' || fileType === 'video_note') && <video src={fileUrl} muted style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 10, display: 'block' }} />}
-        {isUrl && (fileType === 'audio' || fileType === 'voice') && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', width: '100%' }}>
-            <Mic size={20} color="var(--accent)" />
-            <div style={{ flex: 1, height: 4, background: 'var(--border)', borderRadius: 4 }}><div style={{ width: '40%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} /></div>
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>0:00</span>
+        {/* Carregando file_id */}
+        {isFileId && resolving && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20, opacity: 0.6 }}>
+            {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
+            <span style={{ fontSize: 11, color: 'var(--muted)' }}>Carregando prévia…</span>
           </div>
         )}
-        {isUrl && fileType === 'document' && (
+        {/* Arquivo resolvido — foto */}
+        {effectiveUrl && !resolving && fileType === 'photo' && <img src={effectiveUrl} alt="" style={{ maxWidth: '100%', maxHeight: 260, display: 'block', borderRadius: 10 }} />}
+        {/* Vídeo */}
+        {effectiveUrl && !resolving && (fileType === 'video' || fileType === 'video_note') && (
+          <video src={effectiveUrl} controls muted style={{ maxWidth: '100%', maxHeight: 260, borderRadius: 10, display: 'block' }} />
+        )}
+        {/* Áudio/voz */}
+        {effectiveUrl && !resolving && (fileType === 'audio' || fileType === 'voice') && (
+          <div style={{ padding: '12px 16px', width: '100%' }}>
+            <audio controls src={effectiveUrl} style={{ width: '100%' }} />
+          </div>
+        )}
+        {/* Documento */}
+        {effectiveUrl && !resolving && fileType === 'document' && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', width: '100%' }}>
             <FileText size={22} color="var(--accent)" />
-            <span style={{ fontSize: 12, color: 'var(--text)', wordBreak: 'break-all' }}>{fileUrl.split('/').pop()}</span>
+            <a href={effectiveUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: 'var(--accent)', wordBreak: 'break-all' }}>
+              {effectiveUrl.split('/').pop()?.split('?')[0] || 'Documento'}
+            </a>
           </div>
         )}
-        {!isUrl && fileUrl && (
+        {/* file_id sem bot_id — não consegue resolver */}
+        {isFileId && !resolving && !effectiveUrl && !item.bot_id && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20 }}>
             {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
-            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}…</span>
-            <span style={{ fontSize: 10, color: 'var(--muted2)' }}>file_id capturado</span>
+            <span style={{ fontSize: 11, color: 'var(--muted)', textAlign: 'center' }}>Selecione o bot para ver a prévia</span>
           </div>
         )}
-        {!fileUrl && (
+        {/* file_id com bot_id mas falhou na resolução */}
+        {isFileId && !resolving && !effectiveUrl && item.bot_id && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20 }}>
+            {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
+            <span style={{ fontSize: 11, color: 'var(--muted)', textAlign: 'center' }}>Não foi possível carregar o arquivo</span>
+          </div>
+        )}
+        {!fileUrl && !resolving && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 20, opacity: 0.45 }}>
             {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
             <span style={{ fontSize: 11, color: 'var(--muted)' }}>Sem arquivo</span>
