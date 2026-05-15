@@ -1019,7 +1019,15 @@ export function Campaigns({ toast, registerNew }) {
                   return (
                     <div key={c.id} className="active-campaign-card">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.id.slice(0, 16)}…</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, overflow: 'hidden' }}>
+                          {(() => {
+                            const bot = bots.find(b => b.id === c.bot_id)
+                            return bot
+                              ? <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
+                              : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 16)}…</span>
+                          })()}
+                          <span className="mono" style={{ fontSize: 10, color: 'var(--muted2)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.id.slice(0, 8)}…</span>
+                        </div>
                         <StatusBadge status={c.status} />
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
