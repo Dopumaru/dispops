@@ -11,6 +11,7 @@ export function Bots({ toast }) {
   const [token, setToken]         = useState('')
   const [name, setName]           = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
+  const [color, setColor]             = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
 
@@ -25,13 +26,14 @@ export function Bots({ toast }) {
   }
 
   function openCreate() {
-    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setModal(true)
+    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setModal(true)
   }
 
   function openEdit(bot) {
     setEditTarget(bot)
     setName(bot.name || '')
     setWorkspaceId(bot.workspace_id ? String(bot.workspace_id) : '')
+    setColor(bot.color || '')
     setModal(true)
   }
 
@@ -51,7 +53,7 @@ export function Bots({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null })
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null })
       toast('Bot atualizado', 'ok')
       setModal(false); setEditTarget(null)
       load()
@@ -104,6 +106,7 @@ export function Bots({ toast }) {
                   <th>Username</th>
                   <th>Token</th>
                   <th>Workspace</th>
+                  <th>Cor</th>
                   <th>Status</th>
                   <th>Criado em</th>
                   <th></th>
@@ -125,6 +128,11 @@ export function Bots({ toast }) {
                       {b.workspace_id
                         ? <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>{b.workspace_id}</span>
                         : <span style={{ fontSize: 12, color: 'var(--muted)' }}>—</span>}
+                    </td>
+                    <td>
+                      {b.color
+                        ? <div style={{ width: 20, height: 20, borderRadius: 4, background: b.color, border: '1px solid rgba(255,255,255,0.15)' }} title={b.color} />
+                        : <span style={{ fontSize: 12, color: 'var(--muted)' }}>auto</span>}
                     </td>
                     <td>
                       {b.locked ? (
@@ -216,6 +224,28 @@ export function Bots({ toast }) {
                   )}
                   <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
                     Necessário para disparar usando a fonte "Contatos"
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label className="label">
+                    Cor do bot <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <input
+                      type="color"
+                      value={color || '#60a5fa'}
+                      onChange={e => setColor(e.target.value)}
+                      style={{ width: 40, height: 36, padding: 2, borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg2)', cursor: 'pointer' }}
+                    />
+                    <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>{color || 'automático'}</span>
+                    {color && (
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setColor('')} style={{ fontSize: 11 }}>
+                        Remover
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                    Exibida no calendário de agendamentos
                   </div>
                 </div>
               </div>
