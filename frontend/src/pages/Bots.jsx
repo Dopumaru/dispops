@@ -212,14 +212,9 @@ export function Bots({ toast }) {
                     value={workspaceId}
                     onChange={e => setWorkspaceId(e.target.value.replace(/\D/g, ''))}
                   />
-                  {workspaceId && !workspaces.includes(parseInt(workspaceId)) && (
-                    <div style={{ fontSize: 11, color: '#ef4444', marginTop: 4 }}>
-                      Workspace não encontrado em dops_contacts
-                    </div>
-                  )}
                   {workspaceId && workspaces.includes(parseInt(workspaceId)) && (
                     <div style={{ fontSize: 11, color: 'var(--green, #10b981)', marginTop: 4 }}>
-                      ✓ Workspace válido
+                      ✓ Workspace encontrado em dops_contacts
                     </div>
                   )}
                   <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
