@@ -33,7 +33,7 @@ async function listBots() {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_bots")
-    .select("id, name, token, username, workspace_id, created_at")
+    .select("id, name, token, username, workspace_id, color, created_at")
     .order("created_at", { ascending: true });
   if (error) throw error;
   return data || [];
@@ -71,11 +71,12 @@ async function createBot({ name, token, username, workspace_id }) {
   return data;
 }
 
-async function updateBot(id, { name, workspace_id }) {
+async function updateBot(id, { name, workspace_id, color }) {
   if (!enabled()) return null;
   const updates = {}
   if (name !== undefined) updates.name = name
   if (workspace_id !== undefined) updates.workspace_id = workspace_id || null
+  if (color !== undefined) updates.color = color || null
   const { data, error } = await db()
     .from("dops_bots")
     .update(updates)
