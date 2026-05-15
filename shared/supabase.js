@@ -449,11 +449,28 @@ async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
 
 async function rescheduleIfRecurring(campaignId) {
   if (!enabled()) return null;
-  const { data: sc } = await db()
+
+  // Busca pelo campaign_id (caminho normal)
+  let { data: sc } = await db()
     .from("dops_scheduled")
     .select("*")
     .eq("campaign_id", campaignId)
     .maybeSingle();
+
+  // Fallback: campaign_id pode estar null em agendamentos antigos
+  // Busca pelo updated_at mais recente que seja recorrente e esteja finalizando
+  if (!sc) {
+    const { data: fallback } = await db()
+      .from("dops_scheduled")
+      .select("*")
+      .in("status", ["running", "fetching_leads"])
+      .eq("is_recurring", true)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    sc = fallback || null;
+  }
+
   if (!sc || !sc.is_recurring) return null;
   const base = new Date(sc.scheduled_at);
   let nextAt = null;
