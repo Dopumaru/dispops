@@ -595,14 +595,51 @@ function calEventsForDay(list, day) {
     .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
 }
 
+// Paleta de cores para bots — 12 cores distintas e legíveis no tema escuro
+const BOT_PALETTE = [
+  { bg: 'rgba(59,130,246,0.15)',  color: '#60a5fa' }, // azul
+  { bg: 'rgba(139,92,246,0.15)', color: '#a78bfa' }, // roxo
+  { bg: 'rgba(16,185,129,0.15)', color: '#34d399' }, // verde
+  { bg: 'rgba(245,158,11,0.15)', color: '#fbbf24' }, // amarelo
+  { bg: 'rgba(239,68,68,0.15)',  color: '#f87171' }, // vermelho
+  { bg: 'rgba(20,184,166,0.15)', color: '#2dd4bf' }, // teal
+  { bg: 'rgba(249,115,22,0.15)', color: '#fb923c' }, // laranja
+  { bg: 'rgba(236,72,153,0.15)', color: '#f472b6' }, // rosa
+  { bg: 'rgba(99,102,241,0.15)', color: '#818cf8' }, // indigo
+  { bg: 'rgba(234,179,8,0.15)',  color: '#facc15' }, // ouro
+  { bg: 'rgba(6,182,212,0.15)',  color: '#22d3ee' }, // ciano
+  { bg: 'rgba(168,85,247,0.15)', color: '#c084fc' }, // violeta
+]
+
+function botColorIndex(botId) {
+  if (!botId) return 0
+  let hash = 0
+  for (let i = 0; i < botId.length; i++) hash = (hash * 31 + botId.charCodeAt(i)) >>> 0
+  return hash % BOT_PALETTE.length
+}
+
+function hexToRgba(hex, alpha) {
+  const r = parseInt(hex.slice(1,3),16)
+  const g = parseInt(hex.slice(3,5),16)
+  const b = parseInt(hex.slice(5,7),16)
+  return `rgba(${r},${g},${b},${alpha})`
+}
+
 function calChipStyle(s) {
+  // Usa cor personalizada do bot se disponível, senão paleta automática
+  const customColor = s._botColor
+  const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
+  const color  = customColor || palette.color
+  const bg     = customColor ? hexToRgba(customColor, 0.15) : palette.bg
+
+  if (s._projected) {
+    return { background: 'transparent', color, border: `1px dashed ${color}`, opacity: 0.6 }
+  }
   if (s.status === 'running' || s.status === 'fetching_leads')
-    return { background: 'rgba(16,185,129,0.12)', color: 'var(--green, #10b981)' }
+    return { background: 'rgba(16,185,129,0.15)', color: '#34d399', border: '2px solid rgba(16,185,129,0.4)' }
   if (s.status === 'paused')
-    return { background: 'rgba(245,158,11,0.12)', color: 'var(--warning, #f59e0b)' }
-  if (s.is_recurring)
-    return { background: 'rgba(139,92,246,0.12)', color: '#8b5cf6' }
-  return { background: 'rgba(59,130,246,0.10)', color: 'var(--accent)' }
+    return { background: 'rgba(245,158,11,0.15)', color: '#fbbf24', border: 'none' }
+  return { background: bg, color, border: 'none' }
 }
 
 function calStatusIcon(s) {
@@ -713,7 +750,7 @@ function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onD
 }
 
 function ScheduleCalendar({
-  list, calView, setCalView, calDate, setCalDate,
+  list, bots, calView, setCalView, calDate, setCalDate,
   calSelected, setCalSelected,
   onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries, onSkipOccurrence,
 }) {
@@ -732,7 +769,12 @@ function ScheduleCalendar({
   const projections = projectOccurrences(list, windowStart, windowEnd)
   const realKeys = new Set(list.map(s => `${s.recurring_parent_id || s.id}_${new Date(s.scheduled_at).toDateString()}`))
   const filteredProj = projections.filter(p => !realKeys.has(`${p._parentId}_${new Date(p.scheduled_at).toDateString()}`))
-  const allEvents = [...list, ...filteredProj]
+  // Enriquece eventos com a cor do bot (passada via prop)
+  const enriched = (events) => events.map(s => ({
+    ...s,
+    _botColor: (bots || []).find(b => b.id === s.bot_id)?.color || null,
+  }))
+  const allEvents = enriched([...list, ...filteredProj])
   const selected = calSelected ? (allEvents.find(s => s.id === calSelected) || null) : null
 
   function navPrev() {
@@ -843,13 +885,27 @@ function ScheduleCalendar({
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          {[{ label: 'Pendente', color: 'rgba(59,130,246,0.7)' }, { label: 'Rodando', color: 'rgba(16,185,129,0.7)' }, { label: 'Pausado', color: 'rgba(245,158,11,0.7)' }, { label: 'Recorrente', color: 'rgba(139,92,246,0.7)' }].map(({ label, color }) => (
-            <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
-              {label}
-            </div>
-          ))}
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {[...new Map(list.map(s => [s.bot_id, s])).values()].map(s => {
+            const botColor = (bots || []).find(b => b.id === s.bot_id)?.color
+            const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
+            const color = botColor || palette.color
+            const bg = botColor ? hexToRgba(botColor, 0.15) : palette.bg
+            return (
+              <div key={s.bot_id} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
+                <div style={{ width: 10, height: 10, borderRadius: 3, background: bg, border: `1px solid ${color}` }} />
+                <span style={{ color }}>@{s.bot_username || (s.bot_id || '').slice(0,8)}</span>
+              </div>
+            )
+          })}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)', marginLeft: 4, paddingLeft: 8, borderLeft: '1px solid var(--border)' }}>
+            <div style={{ width: 10, height: 10, borderRadius: 3, background: 'transparent', border: '1px dashed var(--muted)' }} />
+            Previsto
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
+            <div style={{ width: 10, height: 10, borderRadius: 3, background: 'rgba(16,185,129,0.15)', border: '2px solid rgba(16,185,129,0.4)' }} />
+            Rodando
+          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button className="btn btn-ghost btn-sm" onClick={navPrev}><ChevronLeft size={13} /></button>
@@ -1390,6 +1446,7 @@ export function Scheduled({ toast, registerNew }) {
       {tab === 'active' && (
         <ScheduleCalendar
           list={list}
+          bots={bots}
           calView={calView}
           setCalView={setCalView}
           calDate={calDate}
