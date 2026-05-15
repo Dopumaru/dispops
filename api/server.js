@@ -505,6 +505,33 @@ app.post('/api/bots', requireAuth, async (req, res) => {
   }
 })
 
+// GET /api/bots/:id/file-url?file_id=XXX — resolve URL pública de um arquivo pelo file_id
+app.get('/api/bots/:id/file-url', requireAuth, async (req, res) => {
+  try {
+    const { file_id } = req.query
+    if (!file_id) return res.status(400).json({ ok: false, error: 'file_id obrigatório' })
+
+    const bot = await db.getBot(req.params.id)
+    if (!bot) return res.status(404).json({ ok: false, error: 'Bot não encontrado' })
+
+    // Chama getFile do Telegram para obter o file_path
+    const tgRes = await fetch(
+      `https://api.telegram.org/bot${bot.token}/getFile?file_id=${encodeURIComponent(file_id)}`
+    )
+    const tgData = await tgRes.json()
+
+    if (!tgData.ok) {
+      return res.status(400).json({ ok: false, error: tgData.description || 'Telegram: arquivo não encontrado' })
+    }
+
+    const fileUrl = `https://api.telegram.org/file/bot${bot.token}/${tgData.result.file_path}`
+    return res.json({ ok: true, url: fileUrl, file_path: tgData.result.file_path })
+  } catch (e) {
+    log.error('API', 'GET /api/bots/:id/file-url', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // GET /api/bots/workspaces — lista workspace_ids distintos que existem em dops_contacts
 app.get('/api/bots/workspaces', requireAuth, async (req, res) => {
   try {
