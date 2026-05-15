@@ -321,6 +321,11 @@ const FATAL_REGEX = new RegExp(
     'wrong\\s+type\\s+of\\s+the\\s+web\\s+page',
     'failed\\s+to\\s+get\\s+HTTP\\s+URL',
     'URL\\s+host\\s+is\\s+inaccessible',
+    "can't\\s+initiate\\s+conversation",
+    'cannot\\s+initiate\\s+conversation',
+    'user\\s+not\\s+found',
+    'bot\\s+was\\s+blocked',
+    'Forbidden:',
   ].join('|'),
   'i'
 )
@@ -685,12 +690,18 @@ const worker = new Worker(
   }
 )
 
-worker.on('failed', (job, err) => {
+worker.on('failed', async (job, err) => {
   const msg = err?.message || ''
-  // Não loga erros fatais do Telegram (já contabilizados) nem 429 (já tratados)
   const is429   = /too many requests/i.test(msg) || err?.response?.statusCode === 429
   const isFatal = isFatalTelegramError(err) || err?._forceFatal
+
   if (!is429 && !isFatal) {
+    // Erro inesperado que esgotou retentativas — incrementa failed e verifica conclusão
+    const campaignId = job?.data?.campaignId
+    if (campaignId) {
+      await incCampaign(campaignId, 'failed').catch(() => {})
+      await logCampaignEndIfDone(campaignId, job?.data?.startedAt, job?.data?.botToken).catch(() => {})
+    }
     log.error('WORKER', 'Job falhou definitivamente', {
       job:        job?.id,
       erro:       msg.slice(0, 100),
