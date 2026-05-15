@@ -137,12 +137,19 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
 
 function renderTelegramHtml(t) {
   if (!t) return ''
-  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/&lt;b&gt;(.*?)&lt;\/b&gt;/gs, '<strong>$1</strong>')
-    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/gs, '<em>$1</em>')
-    .replace(/&lt;u&gt;(.*?)&lt;\/u&gt;/gs, '<u>$1</u>')
-    .replace(/&lt;s&gt;(.*?)&lt;\/s&gt;/gs, '<s>$1</s>')
-    .replace(/&lt;code&gt;(.*?)&lt;\/code&gt;/gs, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
+  const norm = t.includes('&lt;')
+    ? t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    : t
+  const TAGS = /^\/?(b|i|u|s|code)$/
+  const escaped = norm.replace(/&/g, '&amp;').replace(/<([^>]*)>/g, (match, inner) => {
+    return TAGS.test(inner.trim()) ? match : '&lt;' + inner + '&gt;'
+  })
+  return escaped
+    .replace(/<b>([\s\S]*?)<\/b>/g, '<strong>$1</strong>')
+    .replace(/<i>([\s\S]*?)<\/i>/g, '<em>$1</em>')
+    .replace(/<u>([\s\S]*?)<\/u>/g, '<u>$1</u>')
+    .replace(/<s>([\s\S]*?)<\/s>/g, '<s>$1</s>')
+    .replace(/<code>([\s\S]*?)<\/code>/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
     .replace(/\n/g, '<br/>')
 }
 
@@ -339,6 +346,7 @@ export function Templates({ toast }) {
             file_url: previewItem.fileUrl  || previewItem.file_url,
             buttons:  previewItem.buttons,
             label:    previewItem.name,
+            bot_id:   previewItem.bot_id  || null,
           }}
           onClose={() => setPreviewItem(null)}
         />,
