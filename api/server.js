@@ -721,17 +721,23 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
     const active  = await db.getActiveCampaigns()
     const history = await db.getCampaignHistory(50)
 
-    // Auto-fix: campanhas em 'running' cujos contadores Redis indicam conclusão
+    // Auto-fix: campanhas em 'running' cujos contadores indicam conclusão
     for (const c of active) {
       if (c.status !== 'running') continue
       const key = `dispops:campaign:${c.id}:counters`
-      const raw = await redis.hgetall(key)
-      const sent     = parseInt(raw?.sent     || '0')
-      const failed   = parseInt(raw?.failed   || '0')
-      const canceled = parseInt(raw?.canceled || '0')
+      const raw = await redis.hgetall(key).catch(() => null)
+      const sent     = parseInt(raw?.sent     || c.sent     || 0)
+      const failed   = parseInt(raw?.failed   || c.failed   || 0)
+      const canceled = parseInt(raw?.canceled || c.canceled || 0)
       const done  = sent + failed + canceled
       const total = c.leads_count || 0
-      if (total > 0 && done >= total) {
+
+      // Considera concluída se: contadores batem com total OU redis não existe mais E tem contadores no banco
+      const redisGone     = !raw || Object.keys(raw).length === 0
+      const bankDone      = redisGone && (c.sent + c.failed + c.canceled) >= total && total > 0
+      const countersDone  = total > 0 && done >= total
+
+      if (countersDone || bankDone) {
         const durationSec = c.created_at
           ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
           : 0
@@ -739,8 +745,6 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
         db.finalizeScheduled(c.id, 'completed').catch(() => {})
         if (c.bot_token) releaseBotLock(c.bot_token, c.id).catch(() => {})
         c.status = 'completed'
-        c.sent   = sent
-        c.failed = failed
       }
     }
 
@@ -974,19 +978,6 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
-
-    const botConflict = await db.hasActiveScheduleForBot(bot.id)
-    if (botConflict) {
-      log.warn('API', 'Agendamento bloqueado — bot já tem agendamento ativo', {
-        bot:      '@' + (bot.username || bot.name),
-        conflict: botConflict.id.slice(0, 8) + '…',
-      })
-      return res.status(409).json({
-        ok:    false,
-        error: `Bot @${bot.username || bot.name} já possui um agendamento ativo ("${botConflict.label || botConflict.id.slice(0, 8)}"). Cancele-o antes de criar outro.`,
-        conflictScheduleId: botConflict.id,
-      })
-    }
 
     const lockOwner = await getBotLockOwner(bot.token)
     if (lockOwner) {
