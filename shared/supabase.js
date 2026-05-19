@@ -778,12 +778,18 @@ async function insertListLeads(listId, leads) {
 }
 
 /**
- * Carrega todos os leads de uma lista (paginado internamente em blocos de 5000).
+ * Carrega todos os leads de uma lista (paginado internamente em blocos de 1000).
  * Retorna array de objetos { id, first_name } — formato compatível com enqueueCampaign.
+ *
+ * FIX: a versão anterior usava PAGE = 5000, mas o Supabase tem hard cap de 1000 linhas
+ * por query. O Supabase retornava 1000 linhas silenciosamente, data.length (1000) < PAGE
+ * (5000) era verdadeiro na primeira iteração, quebrando o loop imediatamente e causando
+ * disparos para no máximo 1000 leads independente do tamanho da lista.
+ * Alinhado com loadContactLeads que já usava PAGE = 1000 corretamente.
  */
 async function loadListLeads(listId) {
   if (!enabled()) return [];
-  const PAGE = 5000;
+  const PAGE = 1000;
   let page = 0;
   let all = [];
   while (true) {
