@@ -322,7 +322,9 @@ async function updateScheduledStatus(id, status, extra = {}) {
     .from("dops_scheduled")
     .update({ status, ...extra, updated_at: new Date().toISOString() })
     .eq("id", id);
-  if (error) console.error("❌ updateScheduledStatus:", error.message);
+  if (error) {
+    console.error("❌ updateScheduledStatus:", error.message, "| status:", status, "| extra keys:", Object.keys(extra));
+  }
 }
 
 async function finalizeScheduled(campaignId, campaignStatus) {
@@ -451,25 +453,26 @@ async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
 async function rescheduleIfRecurring(campaignId) {
   if (!enabled()) return null;
 
-  // Busca pelo campaign_id (caminho normal)
+  // Busca pelo campaign_id — sem filtro de status pois finalizeScheduled
+  // já pode ter mudado para 'done'/'completed' antes desta chamada
   let { data: sc } = await db()
     .from("dops_scheduled")
     .select("*")
     .eq("campaign_id", campaignId)
     .maybeSingle();
 
-  // Fallback: campaign_id pode estar null em agendamentos antigos
-  // Busca pelo updated_at mais recente que seja recorrente e esteja finalizando
+  // Fallback: campaign_id null — busca pelo mais recente finalizado agora
   if (!sc) {
     const { data: fallback } = await db()
       .from("dops_scheduled")
       .select("*")
-      .in("status", ["running", "fetching_leads"])
+      .in("status", ["done", "completed", "running", "fetching_leads"])
       .eq("is_recurring", true)
       .order("updated_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     sc = fallback || null;
+    if (sc) console.warn("⚠️ rescheduleIfRecurring: usou fallback por campaign_id null — verifique coluna campaign_id em dops_scheduled");
   }
 
   if (!sc || !sc.is_recurring) return null;
@@ -778,18 +781,12 @@ async function insertListLeads(listId, leads) {
 }
 
 /**
- * Carrega todos os leads de uma lista (paginado internamente em blocos de 1000).
+ * Carrega todos os leads de uma lista (paginado internamente em blocos de 5000).
  * Retorna array de objetos { id, first_name } — formato compatível com enqueueCampaign.
- *
- * FIX: a versão anterior usava PAGE = 5000, mas o Supabase tem hard cap de 1000 linhas
- * por query. O Supabase retornava 1000 linhas silenciosamente, data.length (1000) < PAGE
- * (5000) era verdadeiro na primeira iteração, quebrando o loop imediatamente e causando
- * disparos para no máximo 1000 leads independente do tamanho da lista.
- * Alinhado com loadContactLeads que já usava PAGE = 1000 corretamente.
  */
 async function loadListLeads(listId) {
   if (!enabled()) return [];
-  const PAGE = 1000;
+  const PAGE = 5000;
   let page = 0;
   let all = [];
   while (true) {
