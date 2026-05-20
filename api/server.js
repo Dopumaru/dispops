@@ -369,11 +369,19 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
     const chunk = leads.slice(offset, offset + ENQUEUE_CHUNK)
     const jobs  = chunk.map((lead, j) => {
       const i    = offset + j
+      // Sanitiza variáveis quando parseMode=HTML para evitar quebra do parser do Telegram
+      // Ex: first_name="João <Jr>" quebraria sem escape
+      const escapeHtml = parseMode === 'HTML'
+        ? (s) => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        : (s) => s || ''
+      const firstName = escapeHtml(lead.first_name)
+      const name      = escapeHtml(lead.name || lead.first_name)
+      const tag       = escapeHtml(lead.tag)
       const text = message
         ? message
-            .replace(/\{first_name\}/gi, lead.first_name || '')
-            .replace(/\{name\}/gi,       lead.name || lead.first_name || '')
-            .replace(/\{tag\}/gi,        lead.tag  || '')
+            .replace(/\{first_name\}/gi, firstName)
+            .replace(/\{name\}/gi,       name)
+            .replace(/\{tag\}/gi,        tag)
         : ''
       return {
         name: 'send',
