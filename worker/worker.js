@@ -326,6 +326,10 @@ const FATAL_REGEX = new RegExp(
     'user\\s+not\\s+found',
     'bot\\s+was\\s+blocked',
     'Forbidden:',
+    'USER_BOT_TO_BOT_DISABLED',
+    'bot_to_bot',
+    "can't\\s+parse\\s+entities",
+    'Unsupported\\s+start\\s+tag',
   ].join('|'),
   'i'
 )
