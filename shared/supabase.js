@@ -506,9 +506,14 @@ async function rescheduleIfRecurring(campaignId) {
   // Verifica end_date com nextAt — não com scheduled_at (seria um ciclo antes do esperado)
   if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) return null;
 
-  // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
   const rootId = sc.recurring_parent_id || sc.id;
-  const safeRootId = assertUUID(rootId, "rescheduleIfRecurring.rootId");
+
+  // Valida formato UUID manualmente sem lançar exceção
+  if (!rootId || !UUID_REGEX.test(String(rootId))) {
+    console.error("❌ rescheduleIfRecurring: rootId inválido:", rootId, "| sc.id:", sc.id, "| sc.recurring_parent_id:", sc.recurring_parent_id);
+    return null;
+  }
+  const safeRootId = String(rootId);
 
   const { data: existing } = await db()
     .from("dops_scheduled")
