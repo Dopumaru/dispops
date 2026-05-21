@@ -926,7 +926,7 @@ function ScheduleCalendar({
         <>
           {calView === 'month' ? <MonthView /> : <WeekView />}
           {selected && (
-            <CalDetailPanel s={selected} onClose={() => setCalSelected(null)} onMonitor={onMonitor} onPreview={onPreview} onEdit={onEdit} onDelay={onDelay} onDuplicate={onDuplicate} onCancelOne={onCancelOne} onCancelSeries={onCancelSeries} />
+            <CalDetailPanel s={selected} onClose={() => setCalSelected(null)} onMonitor={onMonitor} onPreview={onPreview} onEdit={onEdit} onDelay={onDelay} onDuplicate={onDuplicate} onCancelOne={onCancelOne} onCancelSeries={onCancelSeries} onSkipOccurrence={onSkipOccurrence} />
           )}
         </>
       )}
@@ -1104,7 +1104,14 @@ export function Scheduled({ toast, registerNew }) {
     finally { setLoading(false) }
   }
 
-  async function cancelOne(id)    { try { await api.cancelScheduled(id); toast('Cancelado', 'ok'); loadList() } catch (e) { toast(e.message, 'err') } }
+  async function cancelOne(id) {
+    const item = list.find(s => s.id === id)
+    const msg = item?.is_recurring
+      ? 'Cancelar apenas esta ocorrência?\nPara cancelar toda a série use "Cancelar série".'
+      : 'Cancelar este agendamento?'
+    if (!confirm(msg)) return
+    try { await api.cancelScheduled(id); toast('Cancelado', 'ok'); setCalSelected(null); loadList() } catch (e) { toast(e.message, 'err') }
+  }
   async function cancelSeries(id) {
     if (!confirm('Cancelar toda a série?')) return
     try { await api.cancelSeries(id); toast('Série cancelada', 'ok'); loadList() } catch (e) { toast(e.message, 'err') }
