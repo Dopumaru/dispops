@@ -1604,9 +1604,15 @@ app.post('/api/scheduled/:id/skip-occurrence', requireAuth, async (req, res) => 
     const { scheduledAt } = req.body
     if (!scheduledAt) return res.status(400).json({ ok: false, error: 'scheduledAt obrigatório' })
 
-    const sc = await db.getScheduled(parentId)
+    // Busca o agendamento — pode ser o pai ou qualquer ocorrência da série
+    let sc = await db.getScheduled(parentId)
     if (!sc) return res.status(404).json({ ok: false, error: 'Agendamento não encontrado' })
     if (!sc.is_recurring) return res.status(400).json({ ok: false, error: 'Agendamento não é recorrente' })
+    // Se for uma ocorrência filha, busca o pai para herdar configurações completas
+    if (sc.recurring_parent_id) {
+      const parent = await db.getScheduled(sc.recurring_parent_id)
+      if (parent) sc = parent
+    }
 
     // Verifica se já existe um registro para essa data
     const existing = await db.getScheduledByDate(parentId, scheduledAt)
