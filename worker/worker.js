@@ -498,16 +498,24 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
     return
   }
 
+  // Verifica se todos os jobs foram processados usando os contadores Redis
+  // (mais confiável que getJobs para filas grandes)
   try {
-    const jobs = await sharedQueue.getJobs(['waiting', 'active', 'delayed'])
-    const pendingForCampaign = jobs.filter(j => j?.data?.campaignId === campaignId).length
-
-    if (pendingForCampaign > 0) {
-      await redis.del(doneKey)
-      return
+    const metaRaw = await redis.get(`dispops:campaign:${campaignId}:eta_meta`)
+    if (metaRaw) {
+      const meta = JSON.parse(metaRaw)
+      const total = meta.total || 0
+      if (total > 0) {
+        const { sent, failed, canceled } = await getCounters(campaignId)
+        const done = sent + failed + canceled
+        if (done < total) {
+          await redis.del(doneKey)
+          return
+        }
+      }
     }
   } catch (e) {
-    log.error('WORKER', 'logCampaignEndIfDone: erro ao checar fila BullMQ', { erro: e.message })
+    log.error('WORKER', 'logCampaignEndIfDone: erro ao checar contadores', { erro: e.message })
     await redis.del(doneKey)
     return
   }
