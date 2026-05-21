@@ -570,7 +570,7 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   const lockKey = `dispops:reschedule_lock:${campaignId}`
   const lock    = await redis.set(lockKey, WORKER_NAME, 'NX', 'EX', 60).catch(() => null)
   if (lock === 'OK') {
-    await db.rescheduleIfRecurring(campaignId).catch(() => {})
+    await db.rescheduleIfRecurring(campaignId).catch(e => log.error('WORKER', 'rescheduleIfRecurring falhou', { erro: e.message, campaignId }))
   }
 
   await redis.del(`dispops:campaign:${campaignId}:counters`)
