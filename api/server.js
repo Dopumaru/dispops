@@ -696,7 +696,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
 
     if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
 
-    const campaignId = crypto.randomBytes(10).toString('hex')
+    const campaignId = crypto.randomUUID()
     const ratePerSec = resolveRps(req.body.ratePerSecond, fileType)
 
     const acquired = await acquireBotLock(bot.token, campaignId)
