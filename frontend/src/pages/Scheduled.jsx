@@ -647,12 +647,6 @@ function calChipStyle(s) {
     return { background: '#f59e0b', color: '#000', border: 'none' }
   return { background: bgColor, color: textColor, border: 'none' }
 }
-  if (s.status === 'running' || s.status === 'fetching_leads')
-    return { background: '#10b981', color: '#000', border: 'none' }
-  if (s.status === 'paused')
-    return { background: '#f59e0b', color: '#000', border: 'none' }
-  return { background: color, color: '#000', border: 'none' }
-}
 function calStatusIcon(s) {
   if (s.status === 'running' || s.status === 'fetching_leads') return '▶'
   if (s.status === 'paused') return '⏸'
