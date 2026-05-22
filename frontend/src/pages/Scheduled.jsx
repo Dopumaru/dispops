@@ -614,9 +614,9 @@ const BOT_PALETTE = [
 
 function botColorIndex(botId) {
   if (!botId) return 0
-  let hash = 0
-  for (let i = 0; i < botId.length; i++) hash = (hash * 31 + botId.charCodeAt(i)) >>> 0
-  return hash % BOT_PALETTE.length
+  let hash = 5381
+  for (let i = 0; i < botId.length; i++) hash = ((hash << 5) + hash) + botId.charCodeAt(i)
+  return Math.abs(hash) % BOT_PALETTE.length
 }
 
 function hexToRgba(hex, alpha) {
@@ -629,16 +629,24 @@ function hexToRgba(hex, alpha) {
 function calChipStyle(s) {
   const customColor = s._botColor
   const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
-  const color = customColor || palette.color
+  // Cor de fundo sólida: custom ou cor da paleta diretamente
+  const bgColor   = customColor || palette.color
+  const textColor = '#000'
 
   if (s._projected) {
     return {
       background: 'transparent',
-      color,
-      border: `1.5px dashed ${color}`,
-      opacity: 0.7,
+      color: bgColor,
+      border: `1.5px dashed ${bgColor}`,
+      opacity: 0.8,
     }
   }
+  if (s.status === 'running' || s.status === 'fetching_leads')
+    return { background: '#10b981', color: '#000', border: 'none' }
+  if (s.status === 'paused')
+    return { background: '#f59e0b', color: '#000', border: 'none' }
+  return { background: bgColor, color: textColor, border: 'none' }
+}
   if (s.status === 'running' || s.status === 'fetching_leads')
     return { background: '#10b981', color: '#000', border: 'none' }
   if (s.status === 'paused')
@@ -778,7 +786,9 @@ function ScheduleCalendar({
   const projections = projectOccurrences(list, weekStart, windowEnd)
   const realKeys = new Set(list.map(s => `${s.recurring_parent_id || s.id}_${new Date(s.scheduled_at).toDateString()}`))
   const filteredProj = projections.filter(p => !realKeys.has(`${p._parentId}_${new Date(p.scheduled_at).toDateString()}`))
-  const allEvents = [...list, ...filteredProj]
+  // Enriquece com cor do bot
+  const enrich = evs => evs.map(s => ({ ...s, _botColor: (bots || []).find(b => b.id === s.bot_id)?.color || null }))
+  const allEvents = enrich([...list, ...filteredProj])
 
   const selected = calSelected ? (allEvents.find(s => s.id === calSelected) || null) : null
 
