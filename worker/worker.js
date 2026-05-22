@@ -155,13 +155,15 @@ async function waitForSlot(tokenKey, maxRps) {
       return
     }
 
-    // Janela cheia — aguarda até a próxima com jitter (50-150ms)
+    // Janela cheia — aguarda até a próxima com jitter distribuído
     if (Date.now() - started >= MAX_WAIT_MS) {
       // Timeout de segurança: envia mesmo assim para não travar a fila
       return
     }
     const msUntilNext = 1000 - (Date.now() % 1000)
-    const jitter      = Math.floor(Math.random() * 100)
+    // Jitter proporcional ao número de slots (spread entre 0 e 500ms)
+    // evita que todos os slots acordem exatamente ao mesmo tempo
+    const jitter = Math.floor(Math.random() * 500)
     await new Promise(r => setTimeout(r, msUntilNext + jitter))
   }
 }
@@ -617,13 +619,14 @@ const worker = new Worker(
     if (await isThrottled(tokenKey)) {
       const ttl     = await redis.pttl(rlKey(tokenKey, 'throttle'))
       const delayMs = ttl > 0 ? ttl + 500 : 30_000
+      // Jitter para distribuir os retornos dos jobs throttled
+      const throttleJitter = Math.floor(Math.random() * 5000)
       log.warn('WORKER', 'Token throttled — reagendando job', {
         job:   job.id,
         token: '…' + tokenKey.slice(-6),
-        delay: Math.round(delayMs / 1000) + 's',
-        worker: WORKER_NAME,
+        delay: Math.round((delayMs + throttleJitter) / 1000) + 's',
       })
-      await job.moveToDelayed(Date.now() + delayMs, job.token)
+      await job.moveToDelayed(Date.now() + delayMs + throttleJitter, job.token)
       return { ok: false, throttled: true }
     }
 
@@ -657,7 +660,9 @@ const worker = new Worker(
           ?? err?.response?.parameters?.retry_after
           ?? 30
         await on429(tokenKey, retryAfterSec)
-        const delayMs = (retryAfterSec + 3) * 1000
+        // Jitter aleatório (0-10s) para evitar que todos os slots voltem ao mesmo tempo
+        const jitter  = Math.floor(Math.random() * 10000)
+        const delayMs = (retryAfterSec + 3) * 1000 + jitter
         await job.moveToDelayed(Date.now() + delayMs, job.token)
         return { ok: false, throttled: true }
       }
