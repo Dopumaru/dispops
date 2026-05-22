@@ -144,28 +144,19 @@ async function waitForSlot(tokenKey, maxRps) {
   const MAX_WAIT_MS = 10_000 // 10s limite absoluto por slot
   const started     = Date.now()
 
-  while (true) {
-    // Janela de 1s baseada no segundo atual UTC
-    const windowKey = rlKey(tokenKey, `bucket:${Math.floor(Date.now() / 1000)}`)
-    const count     = await redis.incr(windowKey)
-    if (count === 1) await redis.expire(windowKey, 2) // TTL 2s para cleanup automático
+  // Tenta reservar token na janela atual
+  const windowKey = rlKey(tokenKey, `bucket:${Math.floor(Date.now() / 1000)}`)
+  const count     = await redis.incr(windowKey)
+  if (count === 1) await redis.expire(windowKey, 2)
 
-    if (count <= Math.ceil(effectiveRps)) {
-      // Token reservado — pode enviar
-      return
-    }
-
-    // Janela cheia — aguarda até a próxima com jitter distribuído
-    if (Date.now() - started >= MAX_WAIT_MS) {
-      // Timeout de segurança: envia mesmo assim para não travar a fila
-      return
-    }
-    const msUntilNext = 1000 - (Date.now() % 1000)
-    // Jitter proporcional ao número de slots (spread entre 0 e 500ms)
-    // evita que todos os slots acordem exatamente ao mesmo tempo
-    const jitter = Math.floor(Math.random() * 500)
-    await new Promise(r => setTimeout(r, msUntilNext + jitter))
+  if (count <= Math.ceil(effectiveRps)) {
+    // Token reservado — pode enviar agora
+    return { delayed: false }
   }
+
+  // Janela cheia — retorna sinal para o job se re-enfileirar
+  // Isso libera o slot imediatamente em vez de bloquear esperando
+  return { delayed: true }
 }
 
 // ── Bot cache ──────────────────────────────────────────────────────────────────
@@ -630,7 +621,14 @@ const worker = new Worker(
       return { ok: false, throttled: true }
     }
 
-    await waitForSlot(tokenKey, maxRps)
+    const slot = await waitForSlot(tokenKey, maxRps)
+    if (slot?.delayed) {
+      // Janela cheia — re-enfileira com delay curto + jitter, libera o slot
+      const msUntilNext = 1000 - (Date.now() % 1000)
+      const jitter = Math.floor(Math.random() * 500)
+      await job.moveToDelayed(Date.now() + msUntilNext + jitter, job.token)
+      return { ok: false, rateDelayed: true }
+    }
     await logCampaignStart(campaignId)
 
     const bot = getBot(data.botToken)
