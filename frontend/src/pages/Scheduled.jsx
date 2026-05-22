@@ -753,209 +753,66 @@ function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onD
 }
 
 function ScheduleCalendar({
-  list, bots, calView, setCalView, calDate, setCalDate,
+  list, bots, calDate, setCalDate,
   calSelected, setCalSelected,
   onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries, onSkipOccurrence,
 }) {
   const today = new Date()
-  const getWindow = () => {
-    if (calView === 'month') {
-      const s = new Date(calDate.getFullYear(), calDate.getMonth(), 1); s.setDate(1 - s.getDay())
-      const e = new Date(calDate.getFullYear(), calDate.getMonth() + 1, 0); e.setDate(e.getDate() + (6 - e.getDay())); e.setHours(23,59,59,999)
-      return [s, e]
-    }
-    const s = new Date(calDate); s.setDate(calDate.getDate() - calDate.getDay()); s.setHours(0,0,0,0)
-    const e = new Date(s); e.setDate(s.getDate() + 6); e.setHours(23,59,59,999)
-    return [s, e]
-  }
-  const [windowStart, windowEnd] = getWindow()
-  const projections = projectOccurrences(list, windowStart, windowEnd)
+
+  // Janela: semana atual (7 dias a partir de domingo)
+  const weekStart = new Date(calDate)
+  weekStart.setDate(calDate.getDate() - calDate.getDay())
+  weekStart.setHours(0, 0, 0, 0)
+
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(weekStart)
+    d.setDate(weekStart.getDate() + i)
+    return d
+  })
+
+  const windowEnd = new Date(weekStart)
+  windowEnd.setDate(weekStart.getDate() + 6)
+  windowEnd.setHours(23, 59, 59, 999)
+
+  // Projeções dentro da semana
+  const projections = projectOccurrences(list, weekStart, windowEnd)
   const realKeys = new Set(list.map(s => `${s.recurring_parent_id || s.id}_${new Date(s.scheduled_at).toDateString()}`))
   const filteredProj = projections.filter(p => !realKeys.has(`${p._parentId}_${new Date(p.scheduled_at).toDateString()}`))
-  // Enriquece eventos com a cor do bot (passada via prop)
-  const enriched = (events) => events.map(s => ({
-    ...s,
-    _botColor: (bots || []).find(b => b.id === s.bot_id)?.color || null,
-  }))
-  const allEvents = enriched([...list, ...filteredProj])
+  const allEvents = [...list, ...filteredProj]
+
   const selected = calSelected ? (allEvents.find(s => s.id === calSelected) || null) : null
 
   function navPrev() {
     const d = new Date(calDate)
-    if (calView === 'month') d.setMonth(d.getMonth() - 1)
-    else d.setDate(d.getDate() - 7)
+    d.setDate(d.getDate() - 7)
     setCalDate(d)
   }
   function navNext() {
     const d = new Date(calDate)
-    if (calView === 'month') d.setMonth(d.getMonth() + 1)
-    else d.setDate(d.getDate() + 7)
+    d.setDate(d.getDate() + 7)
     setCalDate(d)
   }
   function goToday() { setCalDate(new Date()) }
 
-  function titleStr() {
-    if (calView === 'month') return `${CAL_MONTHS[calDate.getMonth()]} ${calDate.getFullYear()}`
-    const dow = calDate.getDay()
-    const ws  = new Date(calDate); ws.setDate(calDate.getDate() - dow)
-    const we  = new Date(ws);      we.setDate(ws.getDate() + 6)
+  const weekLabel = (() => {
+    const s = days[0], e = days[6]
     const fmt = d => `${d.getDate()} ${CAL_MONTHS[d.getMonth()].slice(0,3)}`
-    return `${fmt(ws)} – ${fmt(we)} ${calDate.getFullYear()}`
-  }
-
-  function MonthView() {
-    const year  = calDate.getFullYear()
-    const month = calDate.getMonth()
-    const firstDow = new Date(year, month, 1).getDay()
-    const days = []
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(year, month, 1 - firstDow + i)
-      days.push(d)
-    }
-    return (
-      <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', background: 'var(--bg3)' }}>
-          {CAL_DOWS.map(d => (
-            <div key={d} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: 500, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em', borderBottom: '1px solid var(--border)' }}>{d}</div>
-          ))}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1, background: 'var(--border)' }}>
-          {days.map((day, i) => {
-            const isOther = day.getMonth() !== month
-            const isToday = calSameDay(day, today)
-            const events  = calEventsForDay(allEvents, day)
-            return (
-              <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 110, padding: 6 }}>
-                <div style={{ fontSize: 12, marginBottom: 4, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: isToday ? 'var(--accent)' : 'transparent', color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)' }}>{day.getDate()}</div>
-                {events.map(s => (
-                  <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
-                    style={{
-                      ...calChipStyle(s),
-                      borderRadius: 5,
-                      padding: '5px 8px',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      marginBottom: 4,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      outline: calSelected === s.id ? '3px solid white' : 'none',
-                      outlineOffset: 1,
-                      boxShadow: s._projected ? 'none' : '0 2px 6px rgba(0,0,0,0.6)',
-                    }}
-                    title={s._projected ? `${s.label} (previsto)` : s.label}
-                  >
-                    <span style={{ flexShrink: 0 }}>{calStatusIcon(s)}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: s._projected ? 400 : 600 }}>{fmt2(s.scheduled_at)} {s.label}</span>
-                  </div>
-                ))}
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    )
-  }
-
-  function WeekView() {
-    const dow  = calDate.getDay()
-    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(calDate); d.setDate(calDate.getDate() - dow + i); return d })
-    const hours = Array.from({ length: 17 }, (_, i) => i + 6)
-    return (
-      <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '44px repeat(7, 1fr)', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
-          <div />
-          {days.map((d, i) => {
-            const isT = calSameDay(d, today)
-            return <div key={i} style={{ padding: '7px 4px', textAlign: 'center', fontSize: 11, fontWeight: isT ? 600 : 400, color: isT ? 'var(--accent)' : 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.04em' }}>{CAL_DOWS[d.getDay()]} {d.getDate()}</div>
-          })}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '44px repeat(7, 1fr)' }}>
-          <div style={{ borderRight: '1px solid var(--border)' }}>
-            {hours.map(h => <div key={h} style={{ height: 48, padding: '3px 6px', fontSize: 10, color: 'var(--muted2)', borderBottom: '1px solid var(--border)' }}>{String(h).padStart(2,'0')}h</div>)}
-          </div>
-          {days.map((day, di) => {
-            const isT = calSameDay(day, today)
-            const evs = calEventsForDay(allEvents, day).filter(s => {
-              const h = new Date(s.scheduled_at).getHours()
-              return h >= 6 && h < 23
-            })
-
-            // Detecta colisões e distribui horizontalmente
-            // Agrupa eventos que ocorrem no mesmo horário (mesma hora)
-            const groups = []
-            evs.forEach(s => {
-              const sd = new Date(s.scheduled_at)
-              const slotKey = `${sd.getHours()}:${sd.getMinutes()}`
-              const existing = groups.find(g => g.key === slotKey)
-              if (existing) existing.items.push(s)
-              else groups.push({ key: slotKey, items: [s] })
-            })
-
-            return (
-              <div key={di} style={{ position: 'relative', borderRight: di < 6 ? '1px solid var(--border)' : 'none', background: isT ? 'rgba(59,130,246,0.04)' : 'transparent' }}>
-                {hours.map(h => <div key={h} style={{ height: 48, borderBottom: '1px solid var(--border)' }} />)}
-                {groups.map(({ items }) =>
-                  items.map((s, idx) => {
-                    const sd  = new Date(s.scheduled_at)
-                    const h   = sd.getHours(); const m = sd.getMinutes()
-                    const top = (h - 6) * 48 + (m / 60) * 48
-                    const n   = items.length
-                    const w   = Math.floor(100 / n)
-                    const left  = `calc(${idx * w}% + 2px)`
-                    const right = idx === n - 1 ? '2px' : `calc(${100 - (idx + 1) * w}% + 2px)`
-                    return (
-                      <div
-                        key={s.id}
-                        onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
-                        style={{
-                          position: 'absolute', top,
-                          left, right,
-                          height: 42,
-                          borderRadius: 5,
-                          padding: '3px 5px',
-                          fontSize: n > 2 ? 10 : 11,
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          overflow: 'hidden',
-                          zIndex: calSelected === s.id ? 10 : 1,
-                          outline: calSelected === s.id ? '2px solid white' : 'none',
-                          outlineOffset: 1,
-                          boxShadow: s._projected ? 'none' : '0 2px 6px rgba(0,0,0,0.5)',
-                          ...calChipStyle(s),
-                        }}
-                        title={s._projected ? `${s.label} (previsto)` : s.label}
-                      >
-                        <div style={{ fontWeight: 700, fontSize: 10 }}>{fmt2(s.scheduled_at)}</div>
-                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
-                      </div>
-                    )
-                  })
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    )
-  }
+    return `${fmt(s)} – ${fmt(e)} ${e.getFullYear()}`
+  })()
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+      {/* Cabeçalho */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+        {/* Legenda bots */}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {[...new Map(list.map(s => [s.bot_id, s])).values()].map(s => {
             const botColor = (bots || []).find(b => b.id === s.bot_id)?.color
-            const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
-            const color = botColor || palette.color
-            const bg = botColor ? hexToRgba(botColor, 0.15) : palette.bg
+            const palette  = BOT_PALETTE[botColorIndex(s.bot_id)]
+            const color    = botColor || palette.color
             return (
               <div key={s.bot_id} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
-                <div style={{ width: 10, height: 10, borderRadius: 3, background: bg, border: `1px solid ${color}` }} />
+                <div style={{ width: 10, height: 10, borderRadius: 3, background: color }} />
                 <span style={{ color }}>@{s.bot_username || (s.bot_id || '').slice(0,8)}</span>
               </div>
             )
@@ -964,36 +821,97 @@ function ScheduleCalendar({
             <div style={{ width: 10, height: 10, borderRadius: 3, background: 'transparent', border: '1px dashed var(--muted)' }} />
             Previsto
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
-            <div style={{ width: 10, height: 10, borderRadius: 3, background: 'rgba(16,185,129,0.15)', border: '2px solid rgba(16,185,129,0.4)' }} />
-            Rodando
-          </div>
         </div>
+        {/* Navegação */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button className="btn btn-ghost btn-sm" onClick={navPrev}><ChevronLeft size={13} /></button>
-          <span style={{ fontSize: 13, fontWeight: 500, minWidth: 160, textAlign: 'center', color: 'var(--text)' }}>{titleStr()}</span>
+          <span style={{ fontSize: 13, fontWeight: 500, minWidth: 180, textAlign: 'center', color: 'var(--text)' }}>{weekLabel}</span>
           <button className="btn btn-ghost btn-sm" onClick={navNext}><ChevronRight size={13} /></button>
           <button className="btn btn-ghost btn-sm" onClick={goToday} style={{ fontSize: 11 }}>Hoje</button>
-          <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden', marginLeft: 4 }}>
-            {['month','week'].map(v => (
-              <button key={v} onClick={() => setCalView(v)} style={{ background: calView === v ? 'var(--bg3)' : 'transparent', border: 'none', padding: '4px 12px', fontSize: 12, cursor: 'pointer', color: calView === v ? 'var(--text)' : 'var(--muted)', fontWeight: calView === v ? 500 : 400 }}>{v === 'month' ? 'Mês' : 'Semana'}</button>
-            ))}
-          </div>
         </div>
       </div>
-      {list.length === 0 ? (
-        <div className="card"><div className="empty"><Calendar size={32} /><div className="empty-title">Nenhum agendamento ativo</div></div></div>
-      ) : (
-        <>
-          {calView === 'month' ? <MonthView /> : <WeekView />}
-          {selected && (
-            <CalDetailPanel s={selected} onClose={() => setCalSelected(null)} onMonitor={onMonitor} onPreview={onPreview} onEdit={onEdit} onDelay={onDelay} onDuplicate={onDuplicate} onCancelOne={onCancelOne} onCancelSeries={onCancelSeries} onSkipOccurrence={onSkipOccurrence} />
-          )}
-        </>
+
+      {/* Grid de dias */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8 }}>
+        {days.map((day, di) => {
+          const isToday  = calSameDay(day, today)
+          const isPast   = day < today && !isToday
+          const dayEvs   = calEventsForDay(allEvents, day)
+            .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
+
+          return (
+            <div key={di} style={{
+              background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg1)',
+              border: isToday ? '1px solid rgba(59,130,246,0.3)' : '1px solid var(--border)',
+              borderRadius: 10,
+              padding: 10,
+              minHeight: 80,
+              opacity: isPast ? 0.6 : 1,
+            }}>
+              {/* Header do dia */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                <div style={{
+                  width: 24, height: 24, borderRadius: '50%',
+                  background: isToday ? 'var(--accent)' : 'transparent',
+                  color: isToday ? '#fff' : 'var(--muted)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 13, fontWeight: 700,
+                }}>{day.getDate()}</div>
+                <span style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.05em' }}>
+                  {CAL_DOWS[day.getDay()]}
+                </span>
+              </div>
+
+              {/* Eventos do dia */}
+              {dayEvs.length === 0
+                ? <div style={{ fontSize: 11, color: 'var(--muted2)', textAlign: 'center', paddingTop: 8 }}>—</div>
+                : dayEvs.map(s => (
+                  <div
+                    key={s.id}
+                    onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
+                    style={{
+                      ...calChipStyle(s),
+                      borderRadius: 6,
+                      padding: '5px 8px',
+                      marginBottom: 5,
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      fontWeight: s._projected ? 400 : 700,
+                      outline: calSelected === s.id ? '2px solid white' : 'none',
+                      outlineOffset: 1,
+                      boxShadow: s._projected ? 'none' : '0 2px 6px rgba(0,0,0,0.5)',
+                    }}
+                    title={s._projected ? `${s.label} (previsto)` : s.label}
+                  >
+                    <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 1 }}>{fmt2(s.scheduled_at)}</div>
+                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
+                  </div>
+                ))
+              }
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Painel de detalhes */}
+      {selected && (
+        <CalDetailPanel
+          s={selected}
+          onClose={() => setCalSelected(null)}
+          onMonitor={onMonitor}
+          onPreview={onPreview}
+          onEdit={onEdit}
+          onDelay={onDelay}
+          onDuplicate={onDuplicate}
+          onCancelOne={onCancelOne}
+          onCancelSeries={onCancelSeries}
+          onSkipOccurrence={onSkipOccurrence}
+        />
       )}
     </div>
   )
 }
+
 
 export function Scheduled({ toast, registerNew }) {
   const [tab, setTab]         = useState('active')
@@ -1516,8 +1434,6 @@ export function Scheduled({ toast, registerNew }) {
         <ScheduleCalendar
           list={list}
           bots={bots}
-          calView={calView}
-          setCalView={setCalView}
           calDate={calDate}
           setCalDate={setCalDate}
           calSelected={calSelected}
