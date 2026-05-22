@@ -627,20 +627,20 @@ function hexToRgba(hex, alpha) {
 }
 
 function calChipStyle(s) {
-  // Usa cor personalizada do bot se disponível, senão paleta automática
   const customColor = s._botColor
   const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
   const color  = customColor || palette.color
-  const bg     = customColor ? hexToRgba(customColor, 0.15) : palette.bg
+  const bg     = customColor ? hexToRgba(customColor, 0.28) : palette.bg.replace('0.15', '0.28')
 
   if (s._projected) {
-    return { background: 'transparent', color, border: `1px dashed ${color}`, opacity: 0.6 }
+    const projBg = customColor ? hexToRgba(customColor, 0.07) : 'rgba(139,92,246,0.07)'
+    return { background: projBg, color, border: `1px dashed ${color}`, opacity: 0.8 }
   }
   if (s.status === 'running' || s.status === 'fetching_leads')
-    return { background: 'rgba(16,185,129,0.15)', color: '#34d399', border: '2px solid rgba(16,185,129,0.4)' }
+    return { background: 'rgba(16,185,129,0.28)', color: '#34d399', border: '2px solid rgba(16,185,129,0.6)' }
   if (s.status === 'paused')
-    return { background: 'rgba(245,158,11,0.15)', color: '#fbbf24', border: 'none' }
-  return { background: bg, color, border: 'none' }
+    return { background: 'rgba(245,158,11,0.28)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.5)' }
+  return { background: bg, color, border: `1px solid ${color}33` }
 }
 
 function calStatusIcon(s) {
@@ -823,15 +823,33 @@ function ScheduleCalendar({
             const isToday = calSameDay(day, today)
             const events  = calEventsForDay(allEvents, day)
             return (
-              <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 88, padding: 6 }}>
+              <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 90, padding: 6 }}>
                 <div style={{ fontSize: 12, marginBottom: 4, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: isToday ? 'var(--accent)' : 'transparent', color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)' }}>{day.getDate()}</div>
-                {events.slice(0, 3).map(s => (
-                  <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)} style={{ ...calChipStyle(s), borderRadius: 4, padding: '2px 5px', fontSize: 11, marginBottom: 2, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', outline: calSelected === s.id ? '2px solid var(--accent)' : 'none', outlineOffset: 1 }} title={s.label}>
-                    <span>{calStatusIcon(s)}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{fmt2(s.scheduled_at)} {s.label}</span>
+                {events.map(s => (
+                  <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
+                    style={{
+                      ...calChipStyle(s),
+                      borderRadius: 4,
+                      padding: '3px 6px',
+                      fontSize: 11,
+                      marginBottom: 3,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      outline: calSelected === s.id ? '2px solid currentColor' : 'none',
+                      outlineOffset: 1,
+                      boxShadow: s._projected ? 'none' : '0 1px 3px rgba(0,0,0,0.3)',
+                    }}
+                    title={s._projected ? `${s.label} (previsto)` : s.label}
+                  >
+                    <span style={{ flexShrink: 0 }}>{calStatusIcon(s)}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: s._projected ? 400 : 500 }}>{fmt2(s.scheduled_at)} {s.label}</span>
                   </div>
                 ))}
-                {events.length > 3 && <div style={{ fontSize: 11, color: 'var(--muted)', padding: '1px 4px' }}>+{events.length - 3} mais</div>}
               </div>
             )
           })}
