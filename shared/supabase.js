@@ -472,7 +472,6 @@ async function rescheduleIfRecurring(campaignId) {
       .limit(1)
       .maybeSingle();
     sc = fallback || null;
-    if (sc) console.warn("⚠️ rescheduleIfRecurring: usou fallback por campaign_id null — verifique coluna campaign_id em dops_scheduled");
   }
 
   if (!sc || !sc.is_recurring) return null;
