@@ -630,13 +630,18 @@ function calChipStyle(s) {
   const customColor = s._botColor
   const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
   const color  = customColor || palette.color
-  const bg     = customColor ? hexToRgba(customColor, 0.28) : palette.bg.replace('0.15', '0.28')
+  const bg     = customColor ? hexToRgba(customColor, 0.45) : palette.bg.replace('0.15', '0.45')
 
   if (s._projected) {
-    const projBg = customColor ? hexToRgba(customColor, 0.07) : 'rgba(139,92,246,0.07)'
-    return { background: projBg, color, border: `1px dashed ${color}`, opacity: 0.8 }
+    const projBg = customColor ? hexToRgba(customColor, 0.10) : 'rgba(139,92,246,0.10)'
+    return { background: projBg, color, border: `1px dashed ${color}`, opacity: 0.85 }
   }
   if (s.status === 'running' || s.status === 'fetching_leads')
+    return { background: 'rgba(16,185,129,0.45)', color: '#6ee7b7', border: '2px solid rgba(16,185,129,0.8)' }
+  if (s.status === 'paused')
+    return { background: 'rgba(245,158,11,0.45)', color: '#fcd34d', border: '1px solid rgba(245,158,11,0.8)' }
+  return { background: bg, color, border: `1px solid ${color}66` }
+}
     return { background: 'rgba(16,185,129,0.28)', color: '#34d399', border: '2px solid rgba(16,185,129,0.6)' }
   if (s.status === 'paused')
     return { background: 'rgba(245,158,11,0.28)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.5)' }
@@ -829,9 +834,10 @@ function ScheduleCalendar({
                   <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
                     style={{
                       ...calChipStyle(s),
-                      borderRadius: 4,
-                      padding: '3px 6px',
-                      fontSize: 11,
+                      borderRadius: 5,
+                      padding: '4px 7px',
+                      fontSize: 12,
+                      fontWeight: 600,
                       marginBottom: 3,
                       cursor: 'pointer',
                       display: 'flex',
@@ -842,12 +848,12 @@ function ScheduleCalendar({
                       textOverflow: 'ellipsis',
                       outline: calSelected === s.id ? '2px solid currentColor' : 'none',
                       outlineOffset: 1,
-                      boxShadow: s._projected ? 'none' : '0 1px 3px rgba(0,0,0,0.3)',
+                      boxShadow: s._projected ? 'none' : '0 1px 4px rgba(0,0,0,0.5)',
                     }}
                     title={s._projected ? `${s.label} (previsto)` : s.label}
                   >
                     <span style={{ flexShrink: 0 }}>{calStatusIcon(s)}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: s._projected ? 400 : 500 }}>{fmt2(s.scheduled_at)} {s.label}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: s._projected ? 400 : 600 }}>{fmt2(s.scheduled_at)} {s.label}</span>
                   </div>
                 ))}
               </div>
