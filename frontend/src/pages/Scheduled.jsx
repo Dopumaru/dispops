@@ -645,17 +645,6 @@ function calChipStyle(s) {
     return { background: '#f59e0b', color: '#000', border: 'none' }
   return { background: color, color: '#000', border: 'none' }
 }
-    return { background: 'rgba(16,185,129,0.45)', color: '#6ee7b7', border: '2px solid rgba(16,185,129,0.8)' }
-  if (s.status === 'paused')
-    return { background: 'rgba(245,158,11,0.45)', color: '#fcd34d', border: '1px solid rgba(245,158,11,0.8)' }
-  return { background: bg, color, border: `1px solid ${color}66` }
-}
-    return { background: 'rgba(16,185,129,0.28)', color: '#34d399', border: '2px solid rgba(16,185,129,0.6)' }
-  if (s.status === 'paused')
-    return { background: 'rgba(245,158,11,0.28)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.5)' }
-  return { background: bg, color, border: `1px solid ${color}33` }
-}
-
 function calStatusIcon(s) {
   if (s.status === 'running' || s.status === 'fetching_leads') return '▶'
   if (s.status === 'paused') return '⏸'
