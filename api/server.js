@@ -1207,8 +1207,18 @@ app.patch('/api/scheduled/:id', requireAuth, async (req, res) => {
 
 app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
+    const sc = await db.getScheduled(req.params.id)
     await db.cancelScheduled(req.params.id)
     log.warn('API', 'Agendamento cancelado', { id: req.params.id.slice(0, 8) + '…' })
+
+    // Se era recorrente e era o único pending da série, cria a próxima ocorrência
+    // para que a série continue no calendário
+    if (sc?.is_recurring && sc.status === 'pending') {
+      await db.rescheduleFromCanceled(sc).catch(e =>
+        log.warn('API', 'rescheduleFromCanceled falhou', { erro: e.message })
+      )
+    }
+
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'POST /api/scheduled/:id/cancel', { erro: e.message })
