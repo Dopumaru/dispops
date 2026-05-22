@@ -1214,9 +1214,17 @@ app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, requestTimeo
     // Se era recorrente e era o único pending da série, cria a próxima ocorrência
     // para que a série continue no calendário
     if (sc?.is_recurring && sc.status === 'pending') {
-      await db.rescheduleFromCanceled(sc).catch(e =>
+      log.ok('API', 'Cancelando ocorrência recorrente — criando próxima', {
+        id: req.params.id.slice(0,8) + '…',
+        scheduled_at: sc.scheduled_at,
+        recurrence_type: sc.recurrence_type,
+        recurring_parent_id: sc.recurring_parent_id,
+      })
+      const next = await db.rescheduleFromCanceled(sc).catch(e => {
         log.warn('API', 'rescheduleFromCanceled falhou', { erro: e.message })
-      )
+        return null
+      })
+      if (next) log.ok('API', 'Próxima ocorrência criada', { id: next.id?.slice(0,8) + '…', scheduled_at: next.scheduled_at })
     }
 
     return res.json({ ok: true })
