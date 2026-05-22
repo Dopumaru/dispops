@@ -450,6 +450,80 @@ async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
   return data || [];
 }
 
+async function rescheduleFromCanceled(sc) {
+  if (!enabled() || !sc || !sc.is_recurring) return null;
+
+  const rootId = sc.recurring_parent_id || sc.id;
+  if (!rootId || !UUID_REGEX.test(String(rootId))) return null;
+
+  const base = new Date(sc.scheduled_at);
+  let nextAt = null;
+
+  if (sc.recurrence_type === "daily") {
+    nextAt = new Date(base);
+    nextAt.setDate(nextAt.getDate() + 1);
+    if (sc.recurrence_time) {
+      const [h, m] = sc.recurrence_time.split(":").map(Number);
+      nextAt.setHours(h, m, 0, 0);
+    }
+  } else if (sc.recurrence_type === "weekly") {
+    const days = sc.recurrence_days || [];
+    const [h, m] = (sc.recurrence_time || "00:00").split(":").map(Number);
+    for (let i = 1; i <= 7; i++) {
+      const candidate = new Date(base);
+      candidate.setDate(base.getDate() + i);
+      candidate.setHours(h, m, 0, 0);
+      if (days.includes(candidate.getDay())) { nextAt = candidate; break; }
+    }
+  }
+
+  if (!nextAt) return null;
+
+  // Não agenda além do end_date
+  if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) return null;
+
+  // Verifica se já existe ocorrência nessa data
+  const { data: existing } = await db()
+    .from("dops_scheduled")
+    .select("id")
+    .eq("scheduled_at", nextAt.toISOString())
+    .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
+    .in("status", ["pending", "fetching_leads", "running"])
+    .limit(1);
+  if (existing && existing.length > 0) return null;
+
+  const { data, error } = await db().from("dops_scheduled").insert({
+    bot_id:              sc.bot_id,
+    bot_token:           sc.bot_token,
+    bot_username:        sc.bot_username,
+    label:               sc.label,
+    type:                sc.type,
+    message:             sc.message,
+    file_url:            sc.file_url,
+    file_type:           sc.file_type,
+    buttons:             sc.buttons,
+    leads_source:        sc.leads_source,
+    list_id:             sc.list_id || null,
+    contact_status:      sc.contact_status || null,
+    leads_count:         sc.leads_count,
+    rate_per_sec:        sc.rate_per_sec,
+    status:              "pending",
+    scheduled_at:        nextAt.toISOString(),
+    is_recurring:        true,
+    recurrence_type:     sc.recurrence_type,
+    recurrence_time:     sc.recurrence_time,
+    recurrence_days:     sc.recurrence_days,
+    recurrence_end_date: sc.recurrence_end_date,
+    recurring_parent_id: rootId,
+    delay_minutes:       0,
+    message_override:    null,
+  }).select().single();
+
+  if (error) { console.error("❌ rescheduleFromCanceled:", error.message); return null; }
+  console.log("✅ rescheduleFromCanceled: próxima ocorrência criada:", data?.id, "em", nextAt.toISOString());
+  return data;
+}
+
 async function rescheduleIfRecurring(campaignId) {
   if (!enabled()) return null;
 
@@ -475,6 +549,7 @@ async function rescheduleIfRecurring(campaignId) {
   }
 
   if (!sc || !sc.is_recurring) return null;
+  if (sc.status === 'canceled') return null; // não reagenda série cancelada
   const base = new Date(sc.scheduled_at);
   let nextAt = null;
   if (sc.recurrence_type === "daily") {
@@ -1019,7 +1094,7 @@ module.exports = {
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   getScheduled, getScheduledByDate, createSkippedOccurrence,
   cancelScheduled, cancelScheduledSeries,
-  countActiveSchedules, getStuckFetchingLeads, rescheduleIfRecurring,
+  countActiveSchedules, getStuckFetchingLeads, rescheduleIfRecurring, rescheduleFromCanceled,
   hasActiveScheduleForBot,
   // leads de agendamento (temporários)
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
