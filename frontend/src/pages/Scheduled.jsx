@@ -880,22 +880,62 @@ function ScheduleCalendar({
           </div>
           {days.map((day, di) => {
             const isT = calSameDay(day, today)
-            const evs = calEventsForDay(allEvents, day)
+            const evs = calEventsForDay(allEvents, day).filter(s => {
+              const h = new Date(s.scheduled_at).getHours()
+              return h >= 6 && h < 23
+            })
+
+            // Detecta colisões e distribui horizontalmente
+            // Agrupa eventos que ocorrem no mesmo horário (mesma hora)
+            const groups = []
+            evs.forEach(s => {
+              const sd = new Date(s.scheduled_at)
+              const slotKey = `${sd.getHours()}:${sd.getMinutes()}`
+              const existing = groups.find(g => g.key === slotKey)
+              if (existing) existing.items.push(s)
+              else groups.push({ key: slotKey, items: [s] })
+            })
+
             return (
               <div key={di} style={{ position: 'relative', borderRight: di < 6 ? '1px solid var(--border)' : 'none', background: isT ? 'rgba(59,130,246,0.04)' : 'transparent' }}>
                 {hours.map(h => <div key={h} style={{ height: 48, borderBottom: '1px solid var(--border)' }} />)}
-                {evs.map(s => {
-                  const sd = new Date(s.scheduled_at)
-                  const h = sd.getHours(); const m = sd.getMinutes()
-                  if (h < 6 || h >= 23) return null
-                  const top = (h - 6) * 48 + (m / 60) * 48
-                  return (
-                    <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)} style={{ position: 'absolute', top, left: 2, right: 2, height: 42, borderRadius: 5, padding: '3px 6px', fontSize: 11, cursor: 'pointer', overflow: 'hidden', zIndex: 1, outline: calSelected === s.id ? '2px solid var(--accent)' : 'none', outlineOffset: 1, ...calChipStyle(s) }} title={s.label}>
-                      <div style={{ fontWeight: 500 }}>{fmt2(s.scheduled_at)}</div>
-                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
-                    </div>
-                  )
-                })}
+                {groups.map(({ items }) =>
+                  items.map((s, idx) => {
+                    const sd  = new Date(s.scheduled_at)
+                    const h   = sd.getHours(); const m = sd.getMinutes()
+                    const top = (h - 6) * 48 + (m / 60) * 48
+                    const n   = items.length
+                    const w   = Math.floor(100 / n)
+                    const left  = `calc(${idx * w}% + 2px)`
+                    const right = idx === n - 1 ? '2px' : `calc(${100 - (idx + 1) * w}% + 2px)`
+                    return (
+                      <div
+                        key={s.id}
+                        onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
+                        style={{
+                          position: 'absolute', top,
+                          left, right,
+                          height: 42,
+                          borderRadius: 5,
+                          padding: '3px 5px',
+                          fontSize: n > 2 ? 10 : 11,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          overflow: 'hidden',
+                          zIndex: calSelected === s.id ? 10 : 1,
+                          outline: calSelected === s.id ? '2px solid white' : 'none',
+                          outlineOffset: 1,
+                          boxShadow: s._projected ? 'none' : '0 2px 6px rgba(0,0,0,0.5)',
+                          ...calChipStyle(s),
+                        }}
+                        title={s._projected ? `${s.label} (previsto)` : s.label}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: 10 }}>{fmt2(s.scheduled_at)}</div>
+                        <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
+                      </div>
+                    )
+                  })
+                )}
               </div>
             )
           })}
