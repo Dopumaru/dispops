@@ -499,19 +499,24 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   }
 
   // Verifica se todos os jobs foram processados usando os contadores Redis
-  // (mais confiável que getJobs para filas grandes)
   try {
     const metaRaw = await redis.get(`dispops:campaign:${campaignId}:eta_meta`)
-    if (metaRaw) {
-      const meta = JSON.parse(metaRaw)
-      const total = meta.total || 0
-      if (total > 0) {
-        const { sent, failed, canceled } = await getCounters(campaignId)
-        const done = sent + failed + canceled
-        if (done < total) {
-          await redis.del(doneKey)
-          return
-        }
+
+    // Se eta_meta não existe ainda, a campanha ainda está sendo enfileirada — aguarda
+    if (!metaRaw) {
+      await redis.del(doneKey)
+      return
+    }
+
+    const meta  = JSON.parse(metaRaw)
+    const total = meta.total || 0
+
+    if (total > 0) {
+      const { sent, failed, canceled } = await getCounters(campaignId)
+      const done = sent + failed + canceled
+      if (done < total) {
+        await redis.del(doneKey)
+        return
       }
     }
   } catch (e) {
