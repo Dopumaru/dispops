@@ -629,14 +629,22 @@ function hexToRgba(hex, alpha) {
 function calChipStyle(s) {
   const customColor = s._botColor
   const palette = BOT_PALETTE[botColorIndex(s.bot_id)]
-  const color  = customColor || palette.color
-  const bg     = customColor ? hexToRgba(customColor, 0.45) : palette.bg.replace('0.15', '0.45')
+  const color = customColor || palette.color
 
   if (s._projected) {
-    const projBg = customColor ? hexToRgba(customColor, 0.10) : 'rgba(139,92,246,0.10)'
-    return { background: projBg, color, border: `1px dashed ${color}`, opacity: 0.85 }
+    return {
+      background: 'transparent',
+      color,
+      border: `1.5px dashed ${color}`,
+      opacity: 0.7,
+    }
   }
   if (s.status === 'running' || s.status === 'fetching_leads')
+    return { background: '#10b981', color: '#000', border: 'none' }
+  if (s.status === 'paused')
+    return { background: '#f59e0b', color: '#000', border: 'none' }
+  return { background: color, color: '#000', border: 'none' }
+}
     return { background: 'rgba(16,185,129,0.45)', color: '#6ee7b7', border: '2px solid rgba(16,185,129,0.8)' }
   if (s.status === 'paused')
     return { background: 'rgba(245,158,11,0.45)', color: '#fcd34d', border: '1px solid rgba(245,158,11,0.8)' }
@@ -828,17 +836,17 @@ function ScheduleCalendar({
             const isToday = calSameDay(day, today)
             const events  = calEventsForDay(allEvents, day)
             return (
-              <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 90, padding: 6 }}>
+              <div key={i} style={{ background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg)', minHeight: 110, padding: 6 }}>
                 <div style={{ fontSize: 12, marginBottom: 4, width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: isToday ? 'var(--accent)' : 'transparent', color: isToday ? '#fff' : isOther ? 'var(--muted2)' : 'var(--text)' }}>{day.getDate()}</div>
                 {events.map(s => (
                   <div key={s.id} onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
                     style={{
                       ...calChipStyle(s),
                       borderRadius: 5,
-                      padding: '4px 7px',
+                      padding: '5px 8px',
                       fontSize: 12,
-                      fontWeight: 600,
-                      marginBottom: 3,
+                      fontWeight: 700,
+                      marginBottom: 4,
                       cursor: 'pointer',
                       display: 'flex',
                       alignItems: 'center',
@@ -846,9 +854,9 @@ function ScheduleCalendar({
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
-                      outline: calSelected === s.id ? '2px solid currentColor' : 'none',
+                      outline: calSelected === s.id ? '3px solid white' : 'none',
                       outlineOffset: 1,
-                      boxShadow: s._projected ? 'none' : '0 1px 4px rgba(0,0,0,0.5)',
+                      boxShadow: s._projected ? 'none' : '0 2px 6px rgba(0,0,0,0.6)',
                     }}
                     title={s._projected ? `${s.label} (previsto)` : s.label}
                   >
