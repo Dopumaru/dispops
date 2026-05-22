@@ -86,12 +86,16 @@ async function onSuccess(tokenKey) {
     const cur = await getRate(tokenKey)
     if (cur < AIMD_MAX) {
       const { rate } = await setRate(tokenKey, cur + AIMD_STEP)
-      log.rate('WORKER', 'AIMD ↑ aumento de taxa', {
-        token: '…' + tokenKey.slice(-6),
-        de:    cur.toFixed(1) + 'msg/s',
-        para:  rate.toFixed(1) + 'msg/s',
-        streak,
-      })
+      // Debounce: só loga se nenhum worker logou nos últimos 10s para este token
+      const aimdLogKey = `dispops:rl:${tokenKey}:aimd_logged`
+      const logged = await redis.set(aimdLogKey, WORKER_NAME, 'NX', 'EX', 10)
+      if (logged === 'OK') {
+        log.rate('WORKER', 'AIMD ↑ taxa', {
+          token: '…' + tokenKey.slice(-6),
+          de:    cur.toFixed(1) + 'msg/s',
+          para:  rate.toFixed(1) + 'msg/s',
+        })
+      }
     }
   }
 }
@@ -454,7 +458,6 @@ async function logCampaignProgress(campaignId) {
             sent,
             falhas: failed,
             rate,
-            worker: WORKER_NAME,
           })
         }
       }
@@ -672,7 +675,6 @@ const worker = new Worker(
             log.warn('WORKER', `${nextBatch} leads ignorados (erros fatais)`, {
               id:     campaignId.slice(0, 8) + '…',
               motivo: msg.slice(0, 60),
-              worker: WORKER_NAME,
             })
           }
         }
