@@ -482,15 +482,16 @@ async function rescheduleFromCanceled(sc) {
   // Não agenda além do end_date
   if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) return null;
 
-  // Verifica se já existe ocorrência nessa data
-  const { data: existing } = await db()
+  // Verifica se já existe QUALQUER ocorrência futura pending na série
+  // (evita criar duplicatas quando há outros pending já agendados)
+  const { data: existingFuture } = await db()
     .from("dops_scheduled")
     .select("id")
-    .eq("scheduled_at", nextAt.toISOString())
     .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
     .in("status", ["pending", "fetching_leads", "running"])
+    .gte("scheduled_at", new Date().toISOString())
     .limit(1);
-  if (existing && existing.length > 0) return null;
+  if (existingFuture && existingFuture.length > 0) return null;
 
   const { data, error } = await db().from("dops_scheduled").insert({
     bot_id:              sc.bot_id,
