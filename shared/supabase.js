@@ -482,14 +482,14 @@ async function rescheduleFromCanceled(sc) {
   // Não agenda além do end_date
   if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) return null;
 
-  // Verifica se já existe QUALQUER ocorrência futura pending na série
-  // (evita criar duplicatas quando há outros pending já agendados)
+  // Verifica se já existe ocorrência futura pending na série (excluindo o que acabou de ser cancelado)
   const { data: existingFuture } = await db()
     .from("dops_scheduled")
     .select("id")
     .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
     .in("status", ["pending", "fetching_leads", "running"])
-    .gte("scheduled_at", new Date().toISOString())
+    .neq("id", sc.id)  // exclui o registro recém-cancelado
+    .gt("scheduled_at", sc.scheduled_at)  // apenas futuros após o cancelado
     .limit(1);
   if (existingFuture && existingFuture.length > 0) return null;
 
