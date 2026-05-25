@@ -459,21 +459,25 @@ async function rescheduleFromCanceled(sc) {
   const base = new Date(sc.scheduled_at);
   let nextAt = null;
 
+  function applyBRT(date, timeStr) {
+    const [h, m] = (timeStr || "00:00").split(":").map(Number);
+    const d = new Date(date);
+    d.setUTCHours(h + 3, m, 0, 0);
+    return d;
+  }
+
   if (sc.recurrence_type === "daily") {
     nextAt = new Date(base);
-    nextAt.setDate(nextAt.getDate() + 1);
-    if (sc.recurrence_time) {
-      const [h, m] = sc.recurrence_time.split(":").map(Number);
-      nextAt.setHours(h, m, 0, 0);
-    }
+    nextAt.setUTCDate(nextAt.getUTCDate() + 1);
+    nextAt = applyBRT(nextAt, sc.recurrence_time || "00:00");
   } else if (sc.recurrence_type === "weekly") {
     const days = sc.recurrence_days || [];
-    const [h, m] = (sc.recurrence_time || "00:00").split(":").map(Number);
     for (let i = 1; i <= 7; i++) {
       const candidate = new Date(base);
-      candidate.setDate(base.getDate() + i);
-      candidate.setHours(h, m, 0, 0);
-      if (days.includes(candidate.getDay())) { nextAt = candidate; break; }
+      candidate.setUTCDate(base.getUTCDate() + i);
+      const withTime = applyBRT(candidate, sc.recurrence_time || "00:00");
+      const dow = String(withTime.getUTCDay());
+      if (days.includes(dow) || days.includes(Number(dow))) { nextAt = withTime; break; }
     }
   }
 
@@ -553,25 +557,37 @@ async function rescheduleIfRecurring(campaignId) {
   if (sc.status === 'canceled') return null; // não reagenda série cancelada
   const base = new Date(sc.scheduled_at);
   let nextAt = null;
+  // recurrence_time é salvo no horário do usuário (BRT = UTC-3)
+  // O servidor roda em UTC, então aplicamos setUTCHours com offset +3
+  function applyRecurrenceTime(date, timeStr) {
+    const [h, m] = (timeStr || "00:00").split(":").map(Number);
+    // Converte BRT → UTC (+3 horas)
+    const utcH = h + 3;
+    // Cria data limpa no UTC correto
+    const d = new Date(date);
+    d.setUTCHours(utcH, m, 0, 0);
+    // Se virar o dia seguinte por causa do offset, ajusta
+    // (ex: 23:00 BRT = 02:00 UTC do dia seguinte — já está correto)
+    return d;
+  }
+
   if (sc.recurrence_type === "daily") {
     nextAt = new Date(base);
-    nextAt.setDate(nextAt.getDate() + 1);
-    // Preserva o horário definido em recurrence_time se disponível
+    nextAt.setUTCDate(nextAt.getUTCDate() + 1);
     if (sc.recurrence_time) {
-      const [h, m] = sc.recurrence_time.split(":").map(Number);
-      nextAt.setHours(h, m, 0, 0);
+      nextAt = applyRecurrenceTime(nextAt, sc.recurrence_time);
     }
   } else if (sc.recurrence_type === "weekly") {
     const days = sc.recurrence_days || [];
-    const [h, m] = (sc.recurrence_time || "00:00").split(":").map(Number);
     const now = new Date(base);
     for (let i = 1; i <= 7; i++) {
       const candidate = new Date(now);
-      candidate.setDate(now.getDate() + i);
-      candidate.setHours(h, m, 0, 0);
-      const dow = String(candidate.getDay());
+      candidate.setUTCDate(now.getUTCDate() + i);
+      const withTime = applyRecurrenceTime(candidate, sc.recurrence_time || "00:00");
+      // getDay() em UTC para comparar com recurrence_days
+      const dow = String(withTime.getUTCDay());
       if (days.includes(dow) || days.includes(Number(dow))) {
-        nextAt = candidate;
+        nextAt = withTime;
         break;
       }
     }
