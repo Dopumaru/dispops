@@ -668,21 +668,23 @@ function projectOccurrences(list, windowStart, windowEnd) {
     const endDate  = s.recurrence_end_date ? new Date(s.recurrence_end_date) : null
     const hardStop = new Date(Math.min(windowEnd.getTime(), Date.now() + MAX_MS))
     const timeStr  = s.recurrence_time || `${String(new Date(s.scheduled_at).getUTCHours()).padStart(2,'0')}:${String(new Date(s.scheduled_at).getUTCMinutes()).padStart(2,'0')}`
+  // recurrence_time é em BRT (UTC-3), converter para UTC (+3) ao aplicar
   const [h, m]   = timeStr.split(':').map(Number)
+  const hUTC     = h + 3  // BRT → UTC
     let cursor = new Date(s.scheduled_at)
     let safety = 0
     while (cursor <= hardStop && safety < 400) {
       safety++
       let next
       if (s.recurrence_type === 'daily') {
-        next = new Date(cursor); next.setDate(next.getDate() + 1); next.setHours(h, m, 0, 0)
+        next = new Date(cursor); next.setUTCDate(next.getUTCDate() + 1); next.setUTCHours(hUTC, m, 0, 0)
       } else {
         // Normaliza recurrence_days — pode vir como strings do banco ("1","2") ou números
         const days = (s.recurrence_days || []).map(d => parseInt(String(d), 10)).filter(d => !isNaN(d))
         if (!days.length) break
         for (let i = 1; i <= 7; i++) {
-          const c = new Date(cursor); c.setDate(cursor.getDate() + i); c.setHours(h, m, 0, 0)
-          if (days.includes(c.getDay())) { next = c; break }
+          const c = new Date(cursor); c.setUTCDate(cursor.getUTCDate() + i); c.setUTCHours(hUTC, m, 0, 0)
+          if (days.includes(c.getUTCDay())) { next = c; break }
         }
       }
       if (!next) break
