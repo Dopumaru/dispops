@@ -281,7 +281,7 @@ const RPS_LIMITS = {
   voice:      { min: 2,  max: 10 },
   document:   { min: 2,  max: 12 },
   animation:  { min: 2,  max: 10 },
-  video_note: { min: 1,  max: 8  },
+  video_note: { min: 1,  max: 15 },
 }
 
 function resolveRps(ratePerSecond, fileType) {
