@@ -882,7 +882,10 @@ async function insertListLeads(listId, leads) {
  */
 async function loadListLeads(listId) {
   if (!enabled()) return [];
-  const PAGE = 5000;
+  // PAGE=1000 pois o Supabase limita 1000 linhas por query por padrão.
+  // Com PAGE>1000, data.length sempre seria < PAGE na última página real,
+  // fazendo o loop quebrar cedo e perder leads.
+  const PAGE = 1000;
   let page = 0;
   let all = [];
   while (true) {
@@ -895,9 +898,11 @@ async function loadListLeads(listId) {
     if (error) { console.error("❌ loadListLeads:", error.message); break; }
     if (!data || data.length === 0) break;
     all = all.concat(data.map(r => ({ id: r.user_id, first_name: r.first_name || "" })));
+    if (page % 50 === 0 && page > 0) console.log(`📋 loadListLeads: ${all.length} leads carregados...`);
     if (data.length < PAGE) break;
     page++;
   }
+  console.log(`✅ loadListLeads: ${all.length} leads totais para lista ${listId}`);
   return all;
 }
 
