@@ -347,7 +347,7 @@ const MEDIA_CAPS = {
   voice:      { caption: true,  markup: true,  fileReq: true  },
   document:   { caption: true,  markup: true,  fileReq: true  },
   animation:  { caption: true,  markup: true,  fileReq: true  },
-  video_note: { caption: false, markup: false, fileReq: true  },
+  video_note: { caption: false, markup: true,  fileReq: true  },
 }
 
 // ── Envio Telegram ────────────────────────────────────────────────────────────────
