@@ -409,7 +409,7 @@ async function sendTelegram(bot, tokenKey, payload) {
       await bot.sendAnimation(chatId, fileUrl, mediaOpts)
       break
     case 'video_note':
-      await bot.sendVideoNote(chatId, fileUrl)
+      await bot.sendVideoNote(chatId, fileUrl, reply_markup ? { reply_markup } : {})
       break
     default:
       log.warn('WORKER', `Tipo de mídia desconhecido: "${fileType}" — enviando como texto`)
