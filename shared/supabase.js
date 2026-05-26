@@ -645,7 +645,7 @@ async function rescheduleIfRecurring(campaignId) {
       rate_per_sec:         sc.rate_per_sec,
       status:               "pending",
       scheduled_at:         nextAt.toISOString(),
-      delay_minutes:        sc.delay_minutes || 0,
+      delay_minutes:        0,  // delay não se propaga para próximas ocorrências
       is_recurring:         true,
       recurrence_type:      sc.recurrence_type,
       recurrence_time:      sc.recurrence_time,
