@@ -68,6 +68,8 @@ export const api = {
   // Contatos
   countContacts: (workspace_id, status) =>
     req('GET', `/api/contacts/count?workspace_id=${workspace_id}${status ? `&status=${status}` : ''}`),
+  listContacts: (workspace_id, { status, limit = 1, offset = 0 } = {}) =>
+    req('GET', `/api/contacts?workspace_id=${workspace_id}${status ? `&status=${status}` : ''}&limit=${limit}&offset=${offset}`),
 
   // Listas (bases de leads persistidas)
   listLists:    ()                      => req('GET',    '/api/lists'),
