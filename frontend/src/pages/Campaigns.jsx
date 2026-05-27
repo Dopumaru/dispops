@@ -850,4 +850,486 @@ export function Campaigns({ toast, registerNew }) {
   async function fetchContactsTotal(status, botId) {
     const bot = bots.find(b => b.id === botId)
     if (!bot?.workspace_id) { setContactsTotal(null); return }
-    setContactsLoading(
+    setContactsLoading(true)
+    try {
+      const d = await api.countContacts(bot.workspace_id, status || null)
+      setContactsTotal(d.ok ? d.count : null)
+    } catch { setContactsTotal(null) }
+    finally { setContactsLoading(false) }
+  }
+
+  function switchLeadsSource(src) {
+    setLeadsSource(src)
+    if (src !== 'contacts') { setContactStatus(''); setContactsTotal(null) }
+    else fetchContactsTotal('', form.botId)
+    setListId('')
+    setLaunchEta(null)
+  }
+
+  async function fetchContactsTotal(status, botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) { setContactsTotal(null); return }
+    setContactsLoading(true)
+    try {
+      const d = await api.countContacts(bot.workspace_id, status || null)
+      setContactsTotal(d.ok ? d.count : null)
+    } catch { setContactsTotal(null) }
+    finally { setContactsLoading(false) }
+  }
+
+  async function loadSheetsLeads() {
+    if (!sheetsId) return
+    const sheet = sheets.find(s => s.id === sheetsId)
+    if (!sheet) return
+    setSheetsLoading(true)
+    setSheetsTotal(null)
+    try {
+      const d = await api.getSheetsLeads(sheet.url, sheetsTag)
+      setSheetsTotal(d.total ?? 0)
+      if (!d.total) toast('Nenhum lead encontrado', 'warn')
+      else toast(`${d.total.toLocaleString('pt-BR')} leads carregados`, 'ok')
+    } catch (e) {
+      toast(e.message, 'err')
+      setSheetsTotal(0)
+    } finally { setSheetsLoading(false) }
+  }
+
+  function reuseFromHistory(c) {
+    const fileType = c.file_type || c.type || 'text'
+    const message  = c.message_override || c.message || c.caption || ''
+    const fileUrl  = c.file_url || ''
+    const parsedButtons = (() => {
+      try { return Array.isArray(c.buttons) ? c.buttons : (c.buttons ? JSON.parse(c.buttons) : []) }
+      catch { return [] }
+    })()
+    setForm({ botId: c.bot_id || '', message, fileUrl, fileType })
+    setButtons(parsedButtons.filter(b => b && b.text))
+    setRatePerSecond(getDefaultRate(fileType))
+    setListId('')
+    setContactStatus('')
+    setContactsTotal(null)
+    setLaunchEta(null)
+    setSelectedFile(null)
+    setTab('new')
+    toast('Campanha copiada — selecione os leads e dispare', 'ok')
+  }
+
+  async function submit() {
+    if (!form.botId) { toast('Selecione um bot', 'err'); return }
+
+    if (leadsSource === 'list') {
+      if (!listId) { toast('Selecione uma lista', 'err'); return }
+      if (!selectedList) { toast('Lista não encontrada', 'err'); return }
+      if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
+    }
+
+    if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
+    setLoading(true)
+    setLaunchEta(null)
+    try {
+      const sheet = sheets.find(s => s.id === sheetsId)
+      const fd = new FormData()
+
+      if (leadsSource === 'contacts') {
+        fd.append('leadsSource', 'contacts')
+        if (contactStatus) fd.append('contactStatus', contactStatus)
+      } else {
+        fd.append('leadsSource', 'list')
+        fd.append('listId', listId)
+      }
+
+      Object.entries(form).forEach(([k, v]) => fd.append(k, v))
+      fd.append('ratePerSecond', String(ratePerSecond))
+      const vb = buttons.filter(b => b.text && b.value)
+      if (vb.length) fd.append('buttons', JSON.stringify(vb))
+
+      const d = await api.createCampaign(fd)
+      const etaFormatted = d.eta?.formatted
+      toast(`Campanha iniciada — ${d.total?.toLocaleString('pt-BR')} leads${etaFormatted ? ` · ETA ${etaFormatted}` : ''}`, 'ok')
+      if (d.eta) setLaunchEta(d.eta)
+
+      setCsvFile(null); setCsvLeadsCount(null)
+      setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
+      setListId('')
+      setTab('active'); loadActive()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setLoading(false) }
+  }
+
+  async function cancel(id) {
+    if (canceling) return
+    setCanceling(id)
+    try {
+      await api.cancelCampaign(id)
+      try { await api.drainQueue(); toast('Campanha cancelada e fila limpa', 'ok') }
+      catch { toast('Campanha cancelada (fila pode demorar a limpar)', 'warn') }
+      loadActive(); loadHistory()
+    } catch (e) { toast(e.message, 'err') }
+    finally { setCanceling(null) }
+  }
+
+  async function pause(id) {
+    if (toggling) return
+    setToggling(id)
+    try { await api.pauseCampaign(id); toast('Campanha pausada', 'ok'); loadActive() }
+    catch (e) { toast(e.message, 'err') }
+    finally { setToggling(null) }
+  }
+
+  async function resume(id) {
+    if (toggling) return
+    setToggling(id)
+    try { await api.resumeCampaign(id); toast('Campanha retomada', 'ok'); loadActive() }
+    catch (e) { toast(e.message, 'err') }
+    finally { setToggling(null) }
+  }
+
+  function applyTemplate(tpl) {
+    setF('message', tpl.message || '')
+    if (tpl.fileType) {
+      handleFileTypeChange(tpl.fileType)
+      if (tpl.fileUrl) setF('fileUrl', tpl.fileUrl)
+    }
+    if (tpl.buttons && tpl.buttons.length > 0) setButtons(tpl.buttons)
+    setTemplatePicker(false)
+    toast(`Template "${tpl.name}" aplicado`, 'ok')
+  }
+
+  const addBtn    = ()        => setButtons(b => b.length < 3 ? [...b, { text: '', type: 'url', value: '' }] : b)
+  const removeBtn = i         => setButtons(b => b.filter((_, j) => j !== i))
+  const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
+  const { min: rMin, max: rMax } = getLimits(form.fileType)
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div className="page-title">Disparos</div>
+        <div className="page-sub">Envio imediato</div>
+      </div>
+
+      <div className="tabs">
+        <button className={`tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Zap size={13} /> Novo disparo</span>
+        </button>
+        <button className={`tab ${tab === 'active' ? 'active' : ''}`} onClick={() => { setTab('active'); loadActive() }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Send size={13} /> Ativos
+            {active.length > 0 && <span className="badge badge-blue" style={{ padding: '1px 6px' }}>{active.length}</span>}
+          </span>
+        </button>
+        <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => { setTab('history'); loadHistory() }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
+        </button>
+      </div>
+
+      {tab === 'new' && (
+        <div className="campaigns-new-grid">
+
+          {/* Coluna esquerda */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+
+            <div className="card" style={{ padding: '16px 20px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label className="label">Bot *</label>
+                  <select className="select" value={form.botId} onChange={e => setF('botId', e.target.value)}>
+                    <option value="">Selecionar bot</option>
+                    {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.username ? ` (@${b.username})` : ''}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="label">Tipo de mensagem</label>
+                  <select className="select" value={form.fileType} onChange={e => handleFileTypeChange(e.target.value)}>
+                    <option value="text">Texto</option>
+                    <option value="photo">Foto</option>
+                    <option value="video">Vídeo</option>
+                    <option value="audio">Áudio</option>
+                    <option value="document">Documento</option>
+                    <option value="video_note">Vídeo circular</option>
+                    <option value="voice">Voz</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span className="card-title" style={{ marginBottom: 0 }}>{form.fileType === 'text' ? 'Mensagem' : 'Legenda'}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 11, color: 'var(--muted2)', fontFamily: 'var(--mono)' }}>{(form.message || '').replace(/<[^>]+>/g, '').length} chars</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Usar template de mensagem"
+                    onClick={() => setTemplatePicker(true)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                  >
+                    <BookTemplate size={13} /> Templates
+                  </button>
+                </div>
+              </div>
+              <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 10px' }}>
+                <span className="card-title" style={{ marginBottom: 0 }}>Botões inline</span>
+                {buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={addBtn}>+ Adicionar</button>}
+              </div>
+              {buttons.length === 0
+                ? <div style={{ fontSize: 12, color: 'var(--muted2)', padding: '8px 0' }}>Nenhum botão adicionado</div>
+                : buttons.map((b, i) => (
+                  <div key={i} className="btn-row-mobile" style={{ display: 'grid', gridTemplateColumns: '1fr 90px 1fr 32px', gap: 6, marginBottom: 6 }}>
+                    <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
+                    <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
+                      <option value="url">URL</option>
+                      <option value="start">START</option>
+                    </select>
+                    <input className="input" placeholder={b.type === 'url' ? 'https://...' : 'param'} value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 8px' }}><X size={12} /></button>
+                  </div>
+                ))
+              }
+            </div>
+
+            {/* Card de leads */}
+            <div className="card" style={{ padding: '16px 20px' }}>
+              {/* Seletor de fonte */}
+              <div style={{ display: 'flex', gap: 6, marginBottom: 16, background: 'var(--bg3)', borderRadius: 8, padding: 4 }}>
+                {[
+                  ['list',     Database, 'Lista'],
+                  ['contacts', Users,    'Contatos'],
+                ].map(([v, Icon, l]) => (
+                  <button key={v} type="button" onClick={() => switchLeadsSource(v)}
+                    style={{
+                      flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, transition: 'all 0.15s',
+                      background: leadsSource === v ? 'var(--bg2)' : 'transparent',
+                      color:      leadsSource === v ? 'var(--text)' : 'var(--muted)',
+                      boxShadow:  leadsSource === v ? 'var(--shadow-sm, 0 1px 3px rgba(0,0,0,.15))' : 'none',
+                    }}
+                  >
+                    <Icon size={12} /> {l}
+                  </button>
+                ))}
+              </div>
+
+              {/* Lista */}
+              {leadsSource === 'list' && (
+                <div style={{ marginBottom: 16 }}>
+                  <ListLeadsPicker
+                    lists={lists}
+                    listId={listId}
+                    onListId={id => { setListId(id); setLaunchEta(null) }}
+                    botId={form.botId}
+                  />
+                </div>
+              )}
+
+              {/* Contatos */}
+              {leadsSource === 'contacts' && (
+                <div style={{ marginBottom: 16 }}>
+                  {!form.botId ? (
+                    <div style={{ fontSize: 12, color: 'var(--muted)', padding: '10px 0' }}>Selecione um bot primeiro.</div>
+                  ) : (() => {
+                    const bot = bots.find(b => b.id === form.botId)
+                    if (!bot?.workspace_id) return (
+                      <div style={{ fontSize: 12, color: 'var(--warning, #f59e0b)', padding: '8px 12px', background: 'rgba(245,158,11,0.08)', borderRadius: 8 }}>
+                        Este bot não tem workspace vinculado. Edite o bot e defina o workspace_id.
+                      </div>
+                    )
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <Users size={12} />
+                            Workspace <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)' }}>{bot.workspace_id}</span>
+                          </div>
+                          <div style={{ fontSize: 12, fontWeight: 600 }}>
+                            {contactsLoading
+                              ? <span style={{ color: 'var(--muted)' }}>Carregando...</span>
+                              : contactsTotal !== null
+                                ? <span style={{ color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                    <Users size={12} />{contactsTotal.toLocaleString('pt-BR')} contatos
+                                  </span>
+                                : null
+                            }
+                          </div>
+                        </div>
+                        <div>
+                          <label className="label">Filtrar por status <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span></label>
+                          <select className="input" value={contactStatus} onChange={e => {
+                            setContactStatus(e.target.value)
+                            fetchContactsTotal(e.target.value, form.botId)
+                            setLaunchEta(null)
+                          }}>
+                            <option value="">Todos (exceto bloqueados)</option>
+                            <option value="frio">Frio</option>
+                            <option value="vip">VIP</option>
+                          </select>
+                        </div>
+                      </div>
+                    )
+                  })()}
+                </div>
+              )}
+
+              <div style={{ padding: '14px 0', borderTop: '1px solid var(--border)', marginBottom: 14 }}>
+                <SpeedSlider fileType={form.fileType} value={ratePerSecond} onChange={v => { setRatePerSecond(v); setLaunchEta(null) }} />
+                <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
+                  Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.fileType}</strong>
+                </div>
+                {leadsCountForEta > 0 && !launchEta && (
+                  <EtaEstimate leadsCount={leadsCountForEta} ratePerSecond={ratePerSecond} />
+                )}
+                {launchEta && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8, marginTop: 10,
+                    background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.2)' }}>
+                    <Clock size={14} color="var(--green)" style={{ flexShrink: 0 }} />
+                    <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+                      <span style={{ color: 'var(--green)', fontWeight: 700 }}>Campanha em andamento · </span>
+                      <span style={{ color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 700 }}>{launchEta.formatted}</span>
+                      <span style={{ color: 'var(--muted)' }}> restantes @ {Number(launchEta.currentRate).toFixed(1)} msg/s</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
+                {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
+              </button>
+            </div>
+          </div>
+
+          {/* Coluna direita — Prévia + Teste */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="card">
+              <div className="card-title">Prévia</div>
+              <Preview message={form.message} buttons={buttons} fileType={form.fileType} selectedFile={selectedFile} />
+            </div>
+            <TestSender
+              botId={form.botId} bots={bots}
+              fileType={form.fileType} fileUrl={form.fileUrl} onFileUrl={v => setF('fileUrl', v)}
+              selectedFile={selectedFile} onSelectedFile={setSelectedFile}
+              message={form.message} buttons={buttons} toast={toast}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Aba Ativos */}
+      {tab === 'active' && (
+        <div className="card">
+          {active.length === 0
+            ? <div className="empty"><Send size={32} /><div className="empty-title">Nenhuma campanha ativa</div></div>
+            : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {active.map(c => {
+                  const pct        = c.leads_count > 0 ? Math.round(((c.sent + c.failed) / c.leads_count) * 100) : 0
+                  const isPaused   = c.status === 'paused'
+                  const isCanceling = canceling === c.id
+                  const isToggling  = toggling  === c.id
+                  return (
+                    <div key={c.id} className="active-campaign-card">
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, overflow: 'hidden' }}>
+                          {(() => {
+                            const bot = bots.find(b => b.id === c.bot_id)
+                            return bot
+                              ? <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
+                              : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 16)}…</span>
+                          })()}
+                          <span className="mono" style={{ fontSize: 10, color: 'var(--muted2)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.id.slice(0, 8)}…</span>
+                        </div>
+                        <StatusBadge status={c.status} />
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <div className="progress" style={{ flex: 1 }}><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
+                          <span style={{ color: 'var(--muted)' }}>Total: </span>
+                          <span style={{ color: 'var(--text)' }}>{c.leads_count?.toLocaleString('pt-BR')}</span>
+                        </span>
+                        <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
+                          <span style={{ color: 'var(--muted)' }}>✓ </span>
+                          <span style={{ color: 'var(--green)' }}>{c.sent?.toLocaleString('pt-BR')}</span>
+                        </span>
+                        <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
+                          <span style={{ color: 'var(--muted)' }}>✗ </span>
+                          <span style={{ color: 'var(--red)' }}>{c.failed?.toLocaleString('pt-BR')}</span>
+                        </span>
+                        <EtaCell campaignId={c.id} status={c.status} />
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
+                        {isPaused
+                          ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} disabled={isToggling}><Play size={12} /> {isToggling ? '…' : 'Retomar'}</button>
+                          : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} disabled={isToggling}><Pause size={12} /> {isToggling ? '…' : 'Pausar'}</button>
+                        }
+                        <button className="btn btn-danger btn-sm" onClick={() => cancel(c.id)} disabled={isCanceling || isToggling}>
+                          <StopCircle size={12} /> {isCanceling ? 'Cancelando...' : 'Cancelar'}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          }
+        </div>
+      )}
+
+      {/* Aba Histórico */}
+      {tab === 'history' && (
+        <div className="card">
+          {history.length === 0
+            ? <div className="empty"><History size={32} /><div className="empty-title">Sem histórico</div></div>
+            : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th><th></th></tr></thead>
+                  <tbody>
+                    {history.map(c => (
+                      <tr key={c.id}>
+                        <td>
+                          {(() => {
+                            const bot = bots.find(b => b.id === c.bot_id)
+                            return bot
+                              ? <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
+                              : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span>
+                          })()}
+                        </td>
+                        <td><StatusBadge status={c.status} /></td>
+                        <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
+                        <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
+                        <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
+                        <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
+                        <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
+                            <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          }
+        </div>
+      )}
+
+      {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
+
+      {templatePicker && (
+        <TemplatePickerModal
+          botId={form.botId || null}
+          onApply={applyTemplate}
+          onClose={() => setTemplatePicker(false)}
+        />
+      )}
+    </div>
+  )
+}
