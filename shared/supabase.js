@@ -693,8 +693,11 @@ async function deleteLeadsBatches(scheduleId) {
 
 async function getDashboardStats() {
   if (!enabled()) return {};
+  // BRT = UTC-3 — "hoje" começa às 03:00 UTC (00:00 BRT)
   const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  today.setUTCHours(3, 0, 0, 0);
+  // Se ainda não passou das 03:00 UTC (antes da meia-noite BRT), volta um dia
+  if (new Date() < today) today.setUTCDate(today.getUTCDate() - 1);
 
   const [
     campaignsRes,
