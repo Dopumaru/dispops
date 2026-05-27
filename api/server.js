@@ -513,6 +513,22 @@ app.post('/api/bots', requireAuth, async (req, res) => {
   }
 })
 
+// GET /api/bots/:id/photo — foto de perfil do bot
+app.get('/api/bots/:id/photo', requireAuth, async (req, res) => {
+  try {
+    const bot = await db.getBot(req.params.id)
+    if (!bot) return res.json({ ok: true, url: null })
+    const tgRes  = await fetch(`https://api.telegram.org/bot${bot.token}/getUserProfilePhotos?user_id=${bot.token.split(':')[0]}&limit=1`)
+    const tgData = await tgRes.json()
+    if (!tgData.ok || !tgData.result?.photos?.length) return res.json({ ok: true, url: null })
+    const fileId   = tgData.result.photos[0][0].file_id
+    const fileRes  = await fetch(`https://api.telegram.org/bot${bot.token}/getFile?file_id=${fileId}`)
+    const fileData = await fileRes.json()
+    if (!fileData.ok) return res.json({ ok: true, url: null })
+    return res.json({ ok: true, url: `https://api.telegram.org/file/bot${bot.token}/${fileData.result.file_path}` })
+  } catch { return res.json({ ok: true, url: null }) }
+})
+
 // GET /api/bots/:id/file-url?file_id=XXX — resolve URL pública de um arquivo pelo file_id
 app.get('/api/bots/:id/file-url', requireAuth, async (req, res) => {
   try {
