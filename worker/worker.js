@@ -55,7 +55,7 @@ const AIMD_MIN            = 1
 const AIMD_MAX            = 28
 const AIMD_STEP           = 1
 const AIMD_FACTOR         = 0.5
-const AIMD_INCREASE_EVERY = 20
+const AIMD_INCREASE_EVERY = 10
 
 // Debounce de log 429: só loga 1x a cada 10s por token para evitar spam
 // com concorrência alta (30 workers recebendo 429 ao mesmo tempo)
@@ -74,8 +74,8 @@ async function getRate(tokenKey) {
 async function setRate(tokenKey, rate) {
   const clamped = Math.max(AIMD_MIN, Math.min(AIMD_MAX, rate))
   const delayMs = Math.ceil(1000 / clamped)
-  await redis.set(rlKey(tokenKey, 'rate'),     clamped.toFixed(2), 'EX', 3600)
-  await redis.set(rlKey(tokenKey, 'delay_ms'), delayMs,            'EX', 3600)
+  await redis.set(rlKey(tokenKey, 'rate'),     clamped.toFixed(2), 'EX', 86400)
+  await redis.set(rlKey(tokenKey, 'delay_ms'), delayMs,            'EX', 86400)
   return { rate: clamped, delayMs }
 }
 
