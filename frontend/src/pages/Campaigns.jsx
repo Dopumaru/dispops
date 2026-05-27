@@ -253,9 +253,26 @@ function Preview({ message, buttons, fileType, selectedFile }) {
   )
 }
 
+// Nomes de exemplo para mostrar como {first_name} será substituído
+const SAMPLE_NAMES = ['João', 'Maria', 'Pedro', 'Ana', 'Lucas', 'Julia', 'Carlos', 'Fernanda']
+
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
-  const message  = item.message_override || item.message || item.caption || ''
+
+  const [sampleName, setSampleName]       = useState('João')
+  const [botPhotoUrl, setBotPhotoUrl]     = useState(null)
+  const [showFirstName, setShowFirstName] = useState(false)
+
+  useEffect(() => {
+    if (!item.bot_id) return
+    api.getBotPhoto(item.bot_id).then(d => { if (d?.url) setBotPhotoUrl(d.url) }).catch(() => {})
+  }, [item.bot_id])
+
+  const rawMessage = item.message_override || item.message || item.caption || ''
+  const message  = showFirstName
+    ? rawMessage.replace(/\{first_name\}/gi, `<b>${sampleName}</b>`)
+    : rawMessage
+  const hasFN    = /\{first_name\}/i.test(rawMessage)
   const fileType = item.type || item.file_type || 'text'
   const fileUrl  = item.file_url || ''
   const buttons  = (() => {
@@ -359,7 +376,31 @@ export function MessagePreviewModal({ item, onClose }) {
             {item.bot_username && <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(59,130,246,0.08)', borderRadius: 6, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>}
             {item.leads_count > 0 && <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{item.leads_count?.toLocaleString('pt-BR')} leads</span>}
           </div>
+          {/* Toggle first_name */}
+          {hasFN && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, padding: '8px 12px', background: 'rgba(59,130,246,0.06)', border: '1px solid rgba(59,130,246,0.15)', borderRadius: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--muted)', flex: 1 }}>Simular <code style={{ color: 'var(--accent)' }}>{'{first_name}'}</code> como:</span>
+              <select value={sampleName} onChange={e => setSampleName(e.target.value)}
+                style={{ fontSize: 12, padding: '2px 6px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text)', cursor: 'pointer' }}>
+                {SAMPLE_NAMES.map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <button type="button" onClick={() => setShowFirstName(v => !v)}
+                style={{ fontSize: 11, padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)', background: showFirstName ? 'var(--accent)' : 'var(--bg2)', color: showFirstName ? '#fff' : 'var(--muted)', cursor: 'pointer' }}>
+                {showFirstName ? 'Aplicado ✓' : 'Aplicar'}
+              </button>
+            </div>
+          )}
+
           <div style={{ background: 'var(--bg3)', borderRadius: 14, padding: '12px 14px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+            {item.bot_username && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                {botPhotoUrl
+                  ? <img src={botPhotoUrl} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
+                  : <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#fff', fontWeight: 700 }}>{item.bot_username[0].toUpperCase()}</div>
+                }
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>@{item.bot_username}</span>
+              </div>
+            )}
             <div style={{ maxWidth: '92%' }}>
               <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: '4px 14px 14px 14px', padding: (message && fileType === 'text') ? '10px 14px' : '6px', boxShadow: '0 1px 4px rgba(0,0,0,0.15)', minWidth: 80 }}>
                 <MediaBlock />
