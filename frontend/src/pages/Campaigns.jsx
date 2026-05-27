@@ -858,25 +858,6 @@ export function Campaigns({ toast, registerNew }) {
     finally { setContactsLoading(false) }
   }
 
-  function switchLeadsSource(src) {
-    setLeadsSource(src)
-    if (src !== 'contacts') { setContactStatus(''); setContactsTotal(null) }
-    else fetchContactsTotal('', form.botId)
-    setListId('')
-    setLaunchEta(null)
-  }
-
-  async function fetchContactsTotal(status, botId) {
-    const bot = bots.find(b => b.id === botId)
-    if (!bot?.workspace_id) { setContactsTotal(null); return }
-    setContactsLoading(true)
-    try {
-      const d = await api.countContacts(bot.workspace_id, status || null)
-      setContactsTotal(d.ok ? d.count : null)
-    } catch { setContactsTotal(null) }
-    finally { setContactsLoading(false) }
-  }
-
   async function loadSheetsLeads() {
     if (!sheetsId) return
     const sheet = sheets.find(s => s.id === sheetsId)
@@ -1203,7 +1184,13 @@ export function Campaigns({ toast, registerNew }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="card">
               <div className="card-title">Prévia</div>
-              <Preview message={form.message} buttons={buttons} fileType={form.fileType} selectedFile={selectedFile} />
+              <Preview
+               message={form.message} buttons={buttons}
+               fileType={form.fileType} selectedFile={selectedFile}
+               botPhotoUrl={previewBotPhoto}
+               botUsername={selectedBot?.username}
+               previewContact={previewContact}
+               />
             </div>
             <TestSender
               botId={form.botId} bots={bots}
