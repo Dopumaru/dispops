@@ -738,18 +738,19 @@ export function Campaigns({ toast, registerNew }) {
   }, [listId, leadsSource])
 
   // Busca primeiro contato do workspace ao mudar para fonte 'contacts'
-  useEffect(() => {
-    if (leadsSource !== 'contacts' || !form.botId) { if (leadsSource === 'contacts') setPreviewContact(null); return }
-    const bot = bots.find(b => b.id === form.botId)
-    if (!bot?.workspace_id) { setPreviewContact(null); return }
-    api.listContacts(bot.workspace_id, { limit: 1 })
-      .then(d => {
-        const contacts = d.contacts || d.rows || d.data || []
-        const first = contacts[0] || null
-        setPreviewContact(first ? { id: first.telegram_id || first.id, first_name: first.first_name || first.name || '' } : null)
-      })
-      .catch(() => setPreviewContact(null))
-  }, [leadsSource, form.botId, bots])
+useEffect(() => {
+  if (leadsSource !== 'contacts') { setPreviewContact(null); return }
+  if (!form.botId || bots.length === 0) return
+  const bot = bots.find(b => b.id === form.botId)
+  if (!bot?.workspace_id) { setPreviewContact(null); return }
+  api.listContacts(bot.workspace_id, { limit: 1 })
+    .then(d => {
+      const contacts = d.contacts || d.rows || d.data || []
+      const first = contacts[0] || null
+      setPreviewContact(first ? { id: first.telegram_id || first.id, first_name: first.first_name || first.name || '' } : null)
+    })
+    .catch(() => setPreviewContact(null))
+}, [leadsSource, form.botId, bots])
 
   const selectedBot = bots.find(b => b.id === form.botId) || null
 
