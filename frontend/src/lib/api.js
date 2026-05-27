@@ -24,6 +24,7 @@ export const api = {
   createBot:      (data) => req('POST',   '/api/bots', data),
   updateBot:      (id, data) => req('PATCH', `/api/bots/${id}`, data),
   listWorkspaces:  ()                    => req('GET',   '/api/bots/workspaces'),
+  getBotPhoto:     (botId)               => req('GET',   `/api/bots/${botId}/photo`),
   getFileUrl:      (botId, fileId)       => req('GET',   `/api/bots/${botId}/file-url?file_id=${encodeURIComponent(fileId)}`),
   deleteBot:      (id)   => req('DELETE', `/api/bots/${id}`),
   releaseBotLock: (id)   => req('POST',   `/api/bots/${id}/release-lock`),
@@ -60,7 +61,6 @@ export const api = {
   getDashboard: () => req('GET', '/api/dashboard'),
 
   // Templates
-  // botId opcional: filtra templates do bot + globais. Sem botId retorna todos.
   listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
