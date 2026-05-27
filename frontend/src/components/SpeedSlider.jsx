@@ -12,11 +12,11 @@ import { Zap } from 'lucide-react'
 const LIMITS = {
   text:       { min: 5,  max: 28 },
   photo:      { min: 3,  max: 15 },
-  video:      { min: 2,  max: 10 },
-  audio:      { min: 2,  max: 10 },
-  voice:      { min: 2,  max: 10 },
-  document:   { min: 2,  max: 12 },
-  animation:  { min: 2,  max: 10 },
+  video:      { min: 2,  max: 15 },
+  audio:      { min: 2,  max: 15 },
+  voice:      { min: 2,  max: 15 },
+  document:   { min: 2,  max: 15 },
+  animation:  { min: 2,  max: 15 },
   video_note: { min: 1,  max: 15 },
 }
 
