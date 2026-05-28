@@ -105,8 +105,26 @@ function StatCard({ icon, label, value, sub, color }) {
   )
 }
 
-/* Tabela de campanhas ativas — cards no mobile */
-function ActiveCampaignRow({ campaign }) {
+const SOURCE_LABEL = {
+  csv:      'CSV',
+  sheets:   'Sheets',
+  list:     'Lista',
+  contacts: 'Contatos',
+}
+
+const TYPE_LABEL = {
+  text:       '✉ texto',
+  photo:      '🖼 foto',
+  video:      '🎬 vídeo',
+  audio:      '🎵 áudio',
+  voice:      '🎤 voz',
+  document:   '📄 doc',
+  animation:  '🎞 gif',
+  video_note: '⭕ vídeo circular',
+}
+
+/* Campanha ativa — card com identidade */
+function ActiveCampaignRow({ campaign, bots }) {
   const [live, setLive] = useState(null)
 
   useEffect(() => {
@@ -128,20 +146,59 @@ function ActiveCampaignRow({ campaign }) {
   const rate   = live?.eta?.currentRate
   const eta    = live?.eta?.formatted
 
+  const bot     = bots?.find(b => b.id === campaign.bot_id)
+  const botName = bot ? (bot.username ? `@${bot.username}` : bot.name) : null
+
+  const msgPreview = campaign.message
+    ? campaign.message.replace(/<[^>]+>/g, '').slice(0, 60) + (campaign.message.length > 60 ? '…' : '')
+    : null
+
   return (
     <div className="active-campaign-card">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-          {campaign.id.slice(0, 14)}…
-        </span>
-        <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
+      {/* Linha 1: identidade + rate */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, overflow: 'hidden' }}>
+          {botName && (
+            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', fontFamily: 'var(--mono)', flexShrink: 0 }}>
+              {botName}
+            </span>
+          )}
+          {campaign.type && campaign.type !== 'text' && (
+            <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 6, background: 'var(--bg3)', color: 'var(--muted)', flexShrink: 0 }}>
+              {TYPE_LABEL[campaign.type] || campaign.type}
+            </span>
+          )}
+          {campaign.leads_source && (
+            <span style={{ fontSize: 10, padding: '1px 6px', borderRadius: 6, background: 'var(--bg3)', color: 'var(--muted)', flexShrink: 0 }}>
+              {SOURCE_LABEL[campaign.leads_source] || campaign.leads_source}
+            </span>
+          )}
+        </div>
+        <span className="mono" style={{ fontSize: 11, color: 'var(--accent)', flexShrink: 0 }}>
           {rate != null ? `${rate} msg/s` : ''}
         </span>
       </div>
+
+      {/* Linha 2: preview da mensagem ou ID */}
+      <div style={{ marginBottom: 8 }}>
+        {msgPreview ? (
+          <span style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {msgPreview}
+          </span>
+        ) : (
+          <span className="mono" style={{ fontSize: 10, color: 'var(--muted2)' }}>
+            {campaign.id.slice(0, 14)}…
+          </span>
+        )}
+      </div>
+
+      {/* Linha 3: barra de progresso */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
         <ProgressBar pct={pct} />
         <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
       </div>
+
+      {/* Linha 4: contadores + eta */}
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 11, color: 'var(--green)', fontFamily: 'var(--mono)' }}>✓ {fmtNum(sent)}</span>
         <span style={{ fontSize: 11, color: 'var(--red)',   fontFamily: 'var(--mono)' }}>✗ {fmtNum(failed)}</span>
@@ -156,18 +213,33 @@ function ActiveCampaignRow({ campaign }) {
   )
 }
 
+function Chip({ icon, label, color }) {
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 4,
+      fontSize: 11, padding: '2px 8px', borderRadius: 6,
+      background: 'var(--bg3)', color: color || 'var(--muted)',
+    }}>
+      {icon}{label}
+    </span>
+  )
+}
+
 export function Dashboard() {
   const [stats, setStats]         = useState(null)
   const [campaigns, setCampaigns] = useState([])
+  const [bots, setBots]           = useState([])
   const [loading, setLoading]     = useState(true)
 
   const refresh = useCallback(() => {
     Promise.all([
       api.getDashboard().catch(() => null),
       api.getCampaigns().catch(() => ({ active: [] })),
-    ]).then(([d, c]) => {
+      api.listBots().catch(() => ({ bots: [] })),
+    ]).then(([d, c, b]) => {
       if (d) setStats(d)
       setCampaigns(c?.active || [])
+      setBots(b?.bots || [])
       setLoading(false)
     })
   }, [])
@@ -211,7 +283,7 @@ export function Dashboard() {
         )}
       </div>
 
-      {/* Campanhas em andamento — cards em vez de tabela */}
+      {/* Campanhas em andamento */}
       <div className="card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <div className="card-title" style={{ margin: 0 }}>
@@ -234,12 +306,12 @@ export function Dashboard() {
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {campaigns.map(c => <ActiveCampaignRow key={c.id} campaign={c} />)}
+            {campaigns.map(c => <ActiveCampaignRow key={c.id} campaign={c} bots={bots} />)}
           </div>
         )}
       </div>
 
-      {/* Grid 1fr/1fr — responsivo via CSS */}
+      {/* Grid inferior */}
       <div className="dashboard-bottom-grid">
 
         {/* Próximo agendamento */}
@@ -301,7 +373,11 @@ export function Dashboard() {
               {stats.recentCampaigns.map(c => {
                 const successPct = (c.sent + c.failed) > 0
                   ? Math.round((c.sent / (c.sent + c.failed)) * 100)
-                  : null
+                  : 0
+                const barColor = successPct >= 90 ? 'var(--green)' : successPct >= 70 ? 'var(--yellow)' : 'var(--red)'
+                const pct = c.leads_count > 0
+                  ? Math.round(((c.sent + c.failed) / c.leads_count) * 100)
+                  : 0
                 return (
                   <div key={c.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10,
@@ -309,46 +385,30 @@ export function Dashboard() {
                     background: 'var(--bg2)', border: '1px solid var(--border)',
                   }}>
                     <StatusBadge status={c.status} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 10)}…</span>
-                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>· {fmtDate(c.created_at)}</span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                        <ProgressBar pct={successPct ?? 0} color={c.status === 'completed' ? 'var(--green)' : 'var(--muted)'} />
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 52 }}>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--muted2)' }}>{c.id?.slice(0, 10)}…</span>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
                           {fmtNum(c.sent)}/{fmtNum(c.leads_count)}
                         </span>
                       </div>
+                      <ProgressBar pct={pct} color={barColor} />
                     </div>
-                    <div style={{ textAlign: 'right', fontSize: 11, color: 'var(--muted)', flexShrink: 0 }}>
+                    <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', flexShrink: 0 }}>
                       {fmtDuration(c.duration_sec)}
-                    </div>
+                    </span>
                   </div>
                 )
               })}
             </div>
           ) : (
             <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)' }}>
-              <Activity size={28} style={{ margin: '0 auto 8px', opacity: .3 }} />
-              <div style={{ fontSize: 13 }}>Nenhuma campanha concluída ainda</div>
+              <CheckCircle2 size={28} style={{ margin: '0 auto 8px', opacity: .3 }} />
+              <div style={{ fontSize: 13 }}>Nenhuma campanha concluída hoje</div>
             </div>
           )}
         </div>
       </div>
     </div>
-  )
-}
-
-function Chip({ icon, label, color }) {
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 4,
-      fontSize: 11, padding: '2px 8px', borderRadius: 999,
-      background: 'var(--bg2)', border: '1px solid var(--border)',
-      color: color || 'var(--muted)',
-    }}>
-      {icon}{label}
-    </span>
   )
 }
