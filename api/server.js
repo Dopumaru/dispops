@@ -23,6 +23,7 @@ const db           = require('../shared/supabase')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
+const { validateTelegramHtml } = require('../shared/htmlValidator')
 
 const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
@@ -725,6 +726,11 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       })
     }
 
+    // ── Valida HTML antes de enfileirar ──────────────────────────────────────
+    const _htmlCampaign = validateTelegramHtml(message || caption || '')
+    if (!_htmlCampaign.ok)
+      return res.status(400).json({ ok: false, error: `HTML inválido na mensagem: ${_htmlCampaign.error}` })
+
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
       type: fileType || 'text', message: message || '', caption: caption || null,
@@ -1077,6 +1083,11 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       leadsJson  = parseLeadsCsv(req.file.buffer)
       leadsCount = leadsJson.length
     }
+
+    // ── Valida HTML antes de salvar agendamento ───────────────────────────────
+    const _htmlScheduled = validateTelegramHtml(message || caption || '')
+    if (!_htmlScheduled.ok)
+      return res.status(400).json({ ok: false, error: `HTML inválido na mensagem: ${_htmlScheduled.error}` })
 
     const sc = await db.createScheduled({
       bot_id: bot.id, bot_token: bot.token, bot_username: bot.username,
