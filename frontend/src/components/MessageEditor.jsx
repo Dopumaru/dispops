@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { Eye, X, Image, Video, Mic, FileText, Send, Upload } from 'lucide-react'
+import { validateTelegramHtml } from '../lib/htmlValidator'
 
 function renderTelegramHtml(t) {
   if (!t) return ''
@@ -15,6 +16,14 @@ function renderTelegramHtml(t) {
 
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref = useRef()
+
+  // Valida HTML em tempo real — avisa antes mesmo de tentar disparar
+  const htmlWarning = useMemo(() => {
+    if (!value) return null
+    const r = validateTelegramHtml(value)
+    return r.ok ? null : r.error
+  }, [value])
+
   function wrap(open, close) {
     const el = ref.current; if (!el) return
     const s = el.selectionStart, e = el.selectionEnd, sel = el.value.slice(s, e)
@@ -23,27 +32,45 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   }
   const btns = [
     { l: 'B',  title: 'Negrito',    o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
-    { l: 'I',  title: 'It\u00e1lico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
+    { l: 'I',  title: 'Itálico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
     { l: 'U',  title: 'Sublinhado', o: '<u>',    c: '</u>',    s: { textDecoration: 'underline' } },
     { l: 'S',  title: 'Tachado',    o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
-    { l: '<>', title: 'C\u00f3digo',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
+    { l: '<>', title: 'Código',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
   ]
   return (
-    <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
-      <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
-        {btns.map(b => (
-          <button key={b.l} type="button" title={b.title}
-            onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
-            style={{ ...b.s, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--muted)', fontSize: 12, transition: 'all 0.1s' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
-          >{b.l}</button>
-        ))}
+    <>
+      <div style={{ borderRadius: htmlWarning ? '10px 10px 0 0' : 10, overflow: 'hidden', border: '1px solid var(--border)', borderBottom: htmlWarning ? 'none' : undefined }}>
+        <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
+          {btns.map(b => (
+            <button key={b.l} type="button" title={b.title}
+              onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
+              style={{ ...b.s, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--muted)', fontSize: 12, transition: 'all 0.1s' }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
+            >{b.l}</button>
+          ))}
+        </div>
+        <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
+          style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
+        />
       </div>
-      <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
-        style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
-      />
-    </div>
+      {htmlWarning && (
+        <div style={{
+          display: 'flex', alignItems: 'flex-start', gap: 6,
+          padding: '7px 10px',
+          background: 'rgba(239,68,68,0.08)',
+          border: '1px solid rgba(239,68,68,0.3)',
+          borderRadius: '0 0 10px 10px',
+          fontSize: 12,
+          color: '#ef4444',
+          lineHeight: 1.5,
+          marginBottom: 4,
+        }}>
+          <span style={{ marginTop: 1, flexShrink: 0 }}>⚠</span>
+          <span>{htmlWarning}</span>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -53,26 +80,32 @@ export function MessagePreviewModal({ item, onClose }) {
   const fileType = item.type || item.file_type || 'text'
   const fileUrl  = item.file_url || ''
   const buttons  = (() => {
-    try { return Array.isArray(item.buttons) ? item.buttons : (item.buttons ? JSON.parse(item.buttons) : []) }
+    try { return Array.isArray(item.buttons) ? item.buttons : JSON.parse(item.buttons || '[]') }
     catch { return [] }
   })()
   const validBtns = buttons.filter(b => b && b.text)
   const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
   const mediaIconMap = {
-    photo: <Image size={36} color="var(--muted)" />, video: <Video size={36} color="var(--muted)" />,
-    video_note: <Video size={36} color="var(--muted)" />, audio: <Mic size={36} color="var(--muted)" />,
-    voice: <Mic size={36} color="var(--muted)" />, document: <FileText size={36} color="var(--muted)" />,
+    photo:      <Image    size={36} color="var(--muted)" />,
+    video:      <Video    size={36} color="var(--muted)" />,
+    video_note: <Video    size={36} color="var(--muted)" />,
+    audio:      <Mic      size={36} color="var(--muted)" />,
+    voice:      <Mic      size={36} color="var(--muted)" />,
+    document:   <FileText size={36} color="var(--muted)" />,
   }
+
   function MediaBlock() {
     if (fileType === 'text' || !fileType) return null
     return (
       <div style={{ borderRadius: 10, overflow: 'hidden', marginBottom: message ? 8 : 0, background: 'var(--bg3)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 110 }}>
-        {isUrl && fileType === 'photo'  && <img src={fileUrl} alt="" style={{ maxWidth: '100%', maxHeight: 220, display: 'block', borderRadius: 10 }} />}
+        {isUrl && fileType === 'photo' && <img src={fileUrl} alt="" style={{ maxWidth: '100%', maxHeight: 220, display: 'block', borderRadius: 10 }} />}
         {isUrl && (fileType === 'video' || fileType === 'video_note') && <video src={fileUrl} muted style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 10, display: 'block' }} />}
         {isUrl && (fileType === 'audio' || fileType === 'voice') && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', width: '100%' }}>
             <Mic size={20} color="var(--accent)" />
-            <div style={{ flex: 1, height: 4, background: 'var(--border)', borderRadius: 4 }}><div style={{ width: '40%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} /></div>
+            <div style={{ flex: 1, height: 4, background: 'var(--border)', borderRadius: 4 }}>
+              <div style={{ width: '40%', height: '100%', background: 'var(--accent)', borderRadius: 4 }} />
+            </div>
             <span style={{ fontSize: 11, color: 'var(--muted)' }}>0:00</span>
           </div>
         )}
@@ -85,7 +118,7 @@ export function MessagePreviewModal({ item, onClose }) {
         {!isUrl && fileUrl && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: 20 }}>
             {mediaIconMap[fileType] || <Image size={36} color="var(--muted)" />}
-            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}\u2026</span>
+            <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', wordBreak: 'break-all', textAlign: 'center', maxWidth: 220 }}>{fileUrl.slice(0, 40)}…</span>
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>file_id capturado</span>
           </div>
         )}
@@ -105,7 +138,7 @@ export function MessagePreviewModal({ item, onClose }) {
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Eye size={16} color="var(--accent)" />
-            <span className="modal-title">Pr\u00e9via da mensagem</span>
+            <span className="modal-title">Prévia da mensagem</span>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
@@ -125,7 +158,7 @@ export function MessagePreviewModal({ item, onClose }) {
                   : !fileUrl && <span style={{ fontSize: 12, color: 'var(--muted2)', fontStyle: 'italic' }}>Sem texto</span>
                 }
                 <div style={{ textAlign: 'right', fontSize: 10, color: 'var(--muted2)', marginTop: 4, paddingRight: 2 }}>
-                  {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} \u2713\u2713
+                  {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ✓✓
                 </div>
               </div>
               {validBtns.length > 0 && (
@@ -155,10 +188,12 @@ export function MessagePreviewModal({ item, onClose }) {
 
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
-  const [sending, setSending] = useState(false)
-  const fileRef = useRef()
-  const acceptMap = { photo: 'image/*', video: 'video/*', audio: 'audio/*', voice: 'audio/*', document: '*/*', video_note: 'video/*' }
+  const [sending, setSending]       = useState(false)
+  const fileRef    = useRef()
+  const acceptMap  = { photo: 'image/*', video: 'video/*', audio: 'audio/*', voice: 'audio/*', document: '*/*', video_note: 'video/*' }
+
   useEffect(() => { if (onSelectedFile) onSelectedFile(null) }, [fileType]) // eslint-disable-line react-hooks/exhaustive-deps
+
   async function sendTest() {
     if (!botId)      { toast('Selecione um bot', 'err'); return }
     if (!telegramId) { toast('Informe seu Telegram ID', 'err'); return }
@@ -166,15 +201,15 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
     setSending(true)
     try {
       const bot = bots.find(b => b.id === botId)
-      if (!bot) throw new Error('Bot n\u00e3o encontrado')
-      const validBtns = (buttons || []).filter(b => b.text && b.value)
+      if (!bot) throw new Error('Bot não encontrado')
+      const validBtns    = (buttons || []).filter(b => b.text && b.value)
       const reply_markup = validBtns.length > 0
         ? JSON.stringify({ inline_keyboard: validBtns.map(b => ([{ text: b.text, url: b.type === 'url' ? b.value : `https://t.me/${b.value}` }])) })
         : null
       if (fileType === 'text') {
         const params = new URLSearchParams({ chat_id: telegramId, text: message || 'Teste', parse_mode: 'HTML' })
         if (reply_markup) params.append('reply_markup', reply_markup)
-        const res = await fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, { method: 'POST', body: params })
+        const res  = await fetch(`https://api.telegram.org/bot${bot.token}/sendMessage`, { method: 'POST', body: params })
         const data = await res.json()
         if (!data.ok) throw new Error(data.description || 'Erro')
         toast('Teste enviado!', 'ok')
@@ -201,6 +236,7 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
     } catch (e) { toast(e.message, 'err') }
     finally { setSending(false) }
   }
+
   return (
     <div className="card">
       <div className="card-title">Enviar teste</div>
@@ -226,19 +262,14 @@ export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selected
               <button type="button" onClick={() => onSelectedFile && onSelectedFile(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
             </div>
           ) : fileUrl ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'rgba(16,185,129,0.06)', borderRadius: 8, border: '1px solid rgba(16,185,129,0.2)', marginBottom: 8 }}>
-              <span style={{ fontSize: 11, color: 'var(--green)', flex: 1, fontFamily: 'var(--mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>\u2713 {fileUrl.slice(0, 28)}\u2026</span>
-              <button type="button" onClick={() => onFileUrl('')} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0, lineHeight: 1 }}><X size={13} /></button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8 }}>
+              <span style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--mono)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fileUrl.slice(0, 32)}…</span>
+              <span style={{ fontSize: 10, color: 'var(--green)', flexShrink: 0 }}>file_id</span>
             </div>
           ) : null}
-          <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center', marginBottom: 12 }}
-            onClick={() => fileRef.current.click()}>
-            <Upload size={13} /> {selectedFile ? 'Trocar arquivo' : 'Selecionar arquivo'}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => fileRef.current?.click()} style={{ width: '100%' }}>
+            <Upload size={12} /> Selecionar arquivo para teste
           </button>
-          <div>
-            <label className="label">Ou cole um file_id</label>
-            <input className="input" placeholder="AgACAgIAAxk..." value={fileUrl} onChange={e => onFileUrl(e.target.value)} />
-          </div>
         </div>
       )}
     </div>
