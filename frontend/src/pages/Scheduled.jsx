@@ -428,18 +428,34 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   )
 }
 
-function DelayModal({ schedule, onClose, onSave, toast }) {
-  const [minutes, setMinutes] = useState(String(schedule.delay_minutes || 0))
-  const [saving, setSaving]   = useState(false)
+function AdjustTimeModal({ schedule, onClose, onSave, toast }) {
+  const existing  = schedule.delay_minutes || 0
+  const [direction, setDirection] = useState(existing < 0 ? 'advance' : 'delay')
+  const [minutes, setMinutes]     = useState(String(Math.abs(existing)))
+  const [saving, setSaving]       = useState(false)
+
+  const mins          = parseInt(minutes) || 0
+  const effectiveMins = direction === 'delay' ? mins : -mins
+  const effectiveTime = new Date(new Date(schedule.scheduled_at).getTime() + effectiveMins * 60 * 1000)
+
+  const fmtTime = (d) => d.toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+  })
+
+  const isAdvance = direction === 'advance'
 
   async function save() {
-    const mins = parseInt(minutes)
     if (isNaN(mins) || mins < 0) { toast('Valor inválido', 'err'); return }
     setSaving(true)
     try {
-      await api.updateScheduled(schedule.id, { delay_minutes: mins })
-      toast('Delay atualizado', 'ok')
-      onSave(mins)
+      await api.updateScheduled(schedule.id, { delay_minutes: effectiveMins })
+      toast(
+        effectiveMins === 0 ? 'Horário resetado'
+          : effectiveMins > 0 ? `Atraso de ${mins} min configurado`
+          : `Adiantamento de ${mins} min configurado`,
+        'ok'
+      )
+      onSave(effectiveMins)
       onClose()
     } catch (e) { toast(e.message, 'err') }
     finally { setSaving(false) }
@@ -447,29 +463,70 @@ function DelayModal({ schedule, onClose, onSave, toast }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: 360 }}>
+      <div className="modal" style={{ maxWidth: 380 }}>
         <div className="modal-header">
-          <span className="modal-title">Delay do agendamento</span>
+          <span className="modal-title">Ajustar horário do disparo</span>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
-        <div style={{ padding: '20px 24px' }}>
-          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16, lineHeight: 1.5 }}>
-            Minutos a aguardar <strong>após o horário agendado</strong> antes de iniciar o disparo.
-            Útil para atrasar um agendamento já criado sem precisar editá-lo.
-          </p>
-          <div className="form-group">
-            <label className="label">Minutos de delay</label>
-            <input className="input" type="number" min="0" step="1" value={minutes} onChange={e => setMinutes(e.target.value)} autoFocus />
+        <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+
+          <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Clock size={11} />
+            Horário agendado: <strong style={{ color: 'var(--text)' }}>{fmtTime(new Date(schedule.scheduled_at))}</strong>
           </div>
-          {parseInt(minutes) > 0 && (
-            <div style={{ fontSize: 12, color: 'var(--accent)', marginTop: -8, marginBottom: 8 }}>
-              Disparará {parseInt(minutes)} min após o horário agendado
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <button type="button" onClick={() => setDirection('advance')} style={{
+              padding: '10px 0', borderRadius: 8, border: '1px solid',
+              borderColor: isAdvance ? 'var(--accent)' : 'var(--border)',
+              background: isAdvance ? 'rgba(99,179,237,.1)' : 'transparent',
+              color: isAdvance ? 'var(--accent)' : 'var(--muted)',
+              cursor: 'pointer', fontSize: 13, fontWeight: 600,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              transition: 'all 0.15s',
+            }}>↑ Adiantar</button>
+            <button type="button" onClick={() => setDirection('delay')} style={{
+              padding: '10px 0', borderRadius: 8, border: '1px solid',
+              borderColor: !isAdvance ? 'var(--yellow)' : 'var(--border)',
+              background: !isAdvance ? 'rgba(250,204,21,.1)' : 'transparent',
+              color: !isAdvance ? 'var(--yellow)' : 'var(--muted)',
+              cursor: 'pointer', fontSize: 13, fontWeight: 600,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              transition: 'all 0.15s',
+            }}>↓ Atrasar</button>
+          </div>
+
+          <div>
+            <label className="label">Minutos</label>
+            <input className="input" type="number" min="0" step="1"
+              value={minutes} onChange={e => setMinutes(e.target.value)} autoFocus />
+          </div>
+
+          {mins > 0 ? (
+            <div style={{
+              padding: '10px 12px', borderRadius: 8,
+              background: isAdvance ? 'rgba(99,179,237,.08)' : 'rgba(250,204,21,.08)',
+              border: `1px solid ${isAdvance ? 'rgba(99,179,237,.25)' : 'rgba(250,204,21,.25)'}`,
+              fontSize: 12, lineHeight: 1.6,
+              color: isAdvance ? 'var(--accent)' : 'var(--yellow)',
+            }}>
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                {isAdvance ? `↑ ${mins} min antes do horário agendado` : `↓ ${mins} min após o horário agendado`}
+              </div>
+              <div>Disparo efetivo: <strong>{fmtTime(effectiveTime)}</strong></div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>
+              Disparará exatamente no horário agendado
             </div>
           )}
+
         </div>
         <div className="modal-footer">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button>
+          <button className="btn btn-primary" onClick={save} disabled={saving}>
+            {saving ? 'Salvando…' : 'Salvar'}
+          </button>
         </div>
       </div>
     </div>,
@@ -740,14 +797,15 @@ function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onD
         <div><span style={{ marginRight: 6 }}>🤖</span><span style={{ color: 'var(--accent)' }}>{s.bot_username ? `@${s.bot_username}` : '—'}</span></div>
         <div><span style={{ marginRight: 6 }}>🕐</span>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</div>
         <div><span style={{ marginRight: 6 }}>📎</span><span className="badge badge-gray" style={{ fontSize: 11 }}>{s.type}</span></div>
-        {s.delay_minutes > 0 && <div><span style={{ marginRight: 6 }}>⏱</span>delay +{s.delay_minutes}min</div>}
+        {s.delay_minutes > 0 && <div><span style={{ marginRight: 6 }}>⏱</span>atraso +{s.delay_minutes}min</div>}
+        {s.delay_minutes < 0 && <div><span style={{ marginRight: 6 }}>⚡</span>adiantado {Math.abs(s.delay_minutes)}min</div>}
         {s.leads_count > 0 && <div><span style={{ marginRight: 6 }}>👥</span>{Number(s.leads_count).toLocaleString('pt-BR')} leads</div>}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {isActive && <button className="btn btn-ghost btn-sm" onClick={() => onMonitor(s)} style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}><BarChart2 size={12} /> Monitor</button>}
         <button className="btn btn-ghost btn-sm" onClick={() => onPreview(s)}><Eye size={12} /> Prévia</button>
         {s.status === 'pending' && <button className="btn btn-ghost btn-sm" onClick={() => onEdit(s)}><Pencil size={12} /> Editar</button>}
-        <button className="btn btn-ghost btn-sm" onClick={() => onDelay(s)}><Clock size={12} /> Delay</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => onDelay(s)}><Clock size={12} /> Horário</button>
         <button className="btn btn-ghost btn-sm" onClick={() => onDuplicate(s)}><Copy size={12} /> Duplicar</button>
         {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => onCancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Cancelar série</button>}
         <button className="btn btn-danger btn-sm" onClick={() => onCancelOne(s.id)}><Trash2 size={11} /> Cancelar</button>
@@ -1497,7 +1555,7 @@ export function Scheduled({ toast, registerNew }) {
       )}
 
       {delayTarget && (
-        <DelayModal
+        <AdjustTimeModal
           schedule={delayTarget}
           onClose={() => setDelayTarget(null)}
           onSave={mins => updateDelayInList(delayTarget.id, mins)}
