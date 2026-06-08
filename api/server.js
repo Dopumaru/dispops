@@ -1202,7 +1202,7 @@ function sanitizeSchedulePatch(body) {
         break
       case 'delay_minutes': {
         const mins = parseInt(value)
-        if (!isNaN(mins) && mins >= 0) updates[key] = mins
+        if (!isNaN(mins) && mins >= -10080) updates[key] = mins
         break
       }
       case 'status': {
