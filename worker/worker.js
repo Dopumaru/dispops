@@ -811,10 +811,7 @@ async function runCampaignPurge() {
 }
 
 async function processSingleScheduled(sc) {
-  if (sc.delay_minutes > 0) {
-    const delayedAt = new Date(sc.scheduled_at).getTime() + sc.delay_minutes * 60000
-    if (Date.now() < delayedAt) return
-  }
+  // delay_minutes (positivo = atraso, negativo = adiantamento) já filtrado em getPendingScheduled
 
   const effectiveMessage = sc.message_override || sc.message || ''
   const campaignId = crypto.randomBytes(10).toString('hex')
