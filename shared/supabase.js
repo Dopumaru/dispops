@@ -252,15 +252,23 @@ async function createScheduled(fields) {
 
 async function getPendingScheduled() {
   if (!enabled()) return [];
-  const now = new Date().toISOString();
+  // Busca até 24h no futuro para capturar registros com adiantamento configurado
+  // Ex: scheduled_at = 20:00, delay_minutes = -60 → deve disparar às 19:00
+  const cutoff = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await db()
     .from("dops_scheduled")
     .select("*")
     .in("status", ["pending"])
-    .lte("scheduled_at", now)
+    .lte("scheduled_at", cutoff)
     .order("scheduled_at", { ascending: true });
   if (error) { console.error("❌ getPendingScheduled:", error.message); return []; }
-  return data || [];
+  // Filtra pelo horário efetivo de disparo
+  // delay_minutes positivo = atrasa | negativo = adianta
+  const nowMs = Date.now();
+  return (data || []).filter(sc => {
+    const delayMs = (sc.delay_minutes || 0) * 60 * 1000;
+    return new Date(sc.scheduled_at).getTime() + delayMs <= nowMs;
+  });
 }
 
 async function getScheduledList() {
