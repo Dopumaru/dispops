@@ -5,6 +5,7 @@ import { Dashboard } from './pages/Dashboard'
 import { Bots } from './pages/Bots'
 import { Campaigns } from './pages/Campaigns'
 import { Scheduled } from './pages/Scheduled'
+import { Sequences } from './pages/Sequences'
 import { Sheets } from './pages/Sheets'
 import { Templates } from './pages/Templates'
 import { Lists } from './pages/Lists'
@@ -12,12 +13,13 @@ import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
-  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X, BookTemplate, Database
+  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch
 } from 'lucide-react'
 
 const PAGES = [
   { id: 'dashboard', label: 'Dashboard',    icon: LayoutDashboard },
   { id: 'campaigns', label: 'Disparos',     icon: Send },
+  { id: 'sequences', label: 'Sequências',   icon: GitBranch },
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
   { id: 'lists',     label: 'Listas',       icon: Database },
   { id: 'bots',      label: 'Bots',         icon: Bot },
@@ -26,7 +28,7 @@ const PAGES = [
 ]
 
 // Páginas que suportam o atalho N → abre modal de criação
-const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates'])
+const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates', 'sequences'])
 
 export default function App() {
   const [auth, setAuth]           = useState(null)
@@ -36,7 +38,6 @@ export default function App() {
   const { toasts, toast }         = useToast()
   const activeCampaigns           = useActiveCampaigns(8000)
 
-  // Ref de callback exposto pela página ativa para o atalho N
   const newActionRef = useRef(null)
 
   useEffect(() => {
@@ -45,7 +46,6 @@ export default function App() {
       .catch(() => setAuth(false))
   }, [])
 
-  // Atalho global: tecla N (sem modificadores) fora de inputs/textareas
   useEffect(() => {
     function onKeyDown(e) {
       if (!SHORTCUT_N_PAGES.has(page)) return
@@ -54,7 +54,6 @@ export default function App() {
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return
       if (document.activeElement?.isContentEditable) return
       if (e.ctrlKey || e.metaKey || e.altKey) return
-      // Não aciona se já tiver um modal aberto
       if (document.querySelector('.modal-backdrop')) return
       e.preventDefault()
       newActionRef.current?.()
@@ -95,14 +94,9 @@ export default function App() {
   return (
     <div className="layout">
 
-      {/* Topbar */}
       <header className="topbar">
-
-        <button
-          className="topbar-hamburger"
-          onClick={() => setSidebar(v => !v)}
-          aria-label={sidebarOpen ? 'Fechar menu' : 'Abrir menu'}
-        >
+        <button className="topbar-hamburger" onClick={() => setSidebar(v => !v)}
+          aria-label={sidebarOpen ? 'Fechar menu' : 'Abrir menu'}>
           {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
         </button>
 
@@ -110,30 +104,18 @@ export default function App() {
           <div className="topbar-logo-icon">
             <Zap size={14} color="#fff" strokeWidth={2.5} />
           </div>
-          <span className="topbar-logo-text">
-            Disparos<span>Ops</span>
-          </span>
+          <span className="topbar-logo-text">Disparos<span>Ops</span></span>
         </div>
 
         <div className="topbar-right">
-
           {activeCampaigns > 0 && (
-            <button
-              className="topbar-campaign-badge"
-              onClick={() => navigate('campaigns')}
-              title="Ver campanhas em andamento"
-            >
+            <button className="topbar-campaign-badge" onClick={() => navigate('campaigns')}
+              title="Ver campanhas em andamento">
               <span className="topbar-campaign-dot" />
               {activeCampaigns} rodando
             </button>
           )}
-
-          {currentPage && (
-            <span className="topbar-page-label">
-              {currentPage.label}
-            </span>
-          )}
-
+          {currentPage && <span className="topbar-page-label">{currentPage.label}</span>}
           <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
             <LogOut size={13} /> Sair
           </button>
@@ -141,25 +123,16 @@ export default function App() {
       </header>
 
       {sidebarOpen && (
-        <div
-          className="sidebar-overlay open"
-          onClick={() => setSidebar(false)}
-          aria-hidden="true"
-        />
+        <div className="sidebar-overlay open" onClick={() => setSidebar(false)} aria-hidden="true" />
       )}
 
-      {/* Sidebar */}
       <nav className={`sidebar${sidebarOpen ? ' open' : ''}`}>
         <div className="nav-section">Navegação</div>
-
         {PAGES.map(p => {
           const Icon = p.icon
           return (
-            <button
-              key={p.id}
-              className={`nav-item ${page === p.id ? 'active' : ''}`}
-              onClick={() => navigate(p.id)}
-            >
+            <button key={p.id} className={`nav-item ${page === p.id ? 'active' : ''}`}
+              onClick={() => navigate(p.id)}>
               <Icon size={15} />
               {p.label}
               {p.id === 'campaigns' && activeCampaigns > 0 && (
@@ -168,19 +141,17 @@ export default function App() {
             </button>
           )
         })}
-
         <div className="sidebar-spacer" />
-
         <div className="sidebar-footer">
           <div className="sidebar-version">dispops v1.0</div>
         </div>
       </nav>
 
-      {/* Content */}
       <main className="main">
         <div key={pageKey} className="page-transition">
           {page === 'dashboard' && <Dashboard />}
           {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+          {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'lists'     && <Lists toast={toast} />}
           {page === 'bots'      && <Bots toast={toast} />}
