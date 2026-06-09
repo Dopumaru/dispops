@@ -136,9 +136,12 @@ async function deleteSheet(id) {
 // ── Campanhas ──────────────────────────────────────────────────────────────
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
-  fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec }) {
+  fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec,
+  isSequence = false, sequenceSteps = null }) {
   if (!enabled()) return;
-  const { error } = await db().from("dops_campaigns").insert({
+
+  // Campos base — presentes em toda campanha
+  const row = {
     id,
     bot_id:       botId,
     bot_token:    botToken,
@@ -153,7 +156,16 @@ async function createCampaign({ id, botId, botToken, type, message, caption,
     leads_count:  leadsCount || 0,
     rate_per_sec: ratePerSec || 10,
     status:       "running",
-  });
+  };
+
+  // Campos de sequência — só incluídos quando necessário.
+  // Se a migration ainda não foi aplicada, campanhas normais continuam funcionando.
+  if (isSequence) {
+    row.is_sequence    = true;
+    row.sequence_steps = sequenceSteps || null;
+  }
+
+  const { error } = await db().from("dops_campaigns").insert(row);
   if (error) console.error("❌ createCampaign:", error.message);
 }
 
