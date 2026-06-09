@@ -370,13 +370,14 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
   const rps = resolveRps(ratePerSecond, effectiveSteps[0]?.fileType || fileType)
   const delayBetween = Math.round(1000 / rps)
 
-  // Calcula delays cumulativos por etapa (ms) a partir da segunda etapa
-  // step.delay = segundos a aguardar após a etapa anterior para o MESMO lead
+  // Calcula delays cumulativos por etapa (ms)
+  // step.delay = segundos a aguardar ANTES desta etapa (relativo à etapa anterior)
+  // Ex: steps com delay [0, 5, 8] → cumulativeDelays [0, 5000, 13000]
   const cumulativeDelays = []
   let cum = 0
   for (const step of effectiveSteps) {
+    cum += (step.delay || 0) * 1000   // soma ANTES de registrar
     cumulativeDelays.push(cum)
-    cum += (step.delay || 0) * 1000
   }
 
   const isMultiStep = effectiveSteps.length > 1
