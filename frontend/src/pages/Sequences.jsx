@@ -4,82 +4,200 @@ import { MsgEditor } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import {
   GitBranch, Plus, Trash2, Send, Upload, X,
-  Image, Video, Mic, FileText, ChevronDown, ArrowDown,
+  Image, Video, Mic, FileText, ArrowDown, CheckCircle2, AlertCircle,
 } from 'lucide-react'
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 
 const FILE_TYPES = [
-  { value: 'text',       label: 'Texto',   icon: null },
-  { value: 'photo',      label: 'Foto',    icon: Image },
-  { value: 'video',      label: 'Vídeo',   icon: Video },
-  { value: 'audio',      label: 'Áudio',   icon: Mic },
-  { value: 'voice',      label: 'Voz',     icon: Mic },
-  { value: 'document',   label: 'Arquivo', icon: FileText },
+  { value: 'text',     label: 'Texto'   },
+  { value: 'photo',    label: 'Foto'    },
+  { value: 'video',    label: 'Vídeo'   },
+  { value: 'audio',    label: 'Áudio'   },
+  { value: 'voice',    label: 'Voz'     },
+  { value: 'document', label: 'Arquivo' },
 ]
+
+const ACCEPT_MAP = {
+  photo: 'image/*', video: 'video/*',
+  audio: 'audio/*', voice: 'audio/*', document: '*/*',
+}
+
+const METHOD_MAP = {
+  photo: 'sendPhoto', video: 'sendVideo', audio: 'sendAudio',
+  voice: 'sendVoice', document: 'sendDocument',
+}
+
+const FIELD_MAP = {
+  photo: 'photo', video: 'video', audio: 'audio',
+  voice: 'voice', document: 'document',
+}
 
 const STEP_COLORS = ['var(--accent)', 'var(--green)', 'var(--yellow)']
 
 const EMPTY_STEP = (idx) => ({
-  fileType:  'text',
-  message:   '',
-  fileUrl:   '',
-  caption:   '',
-  parseMode: null,
-  delay:     idx === 0 ? 0 : 5,
+  fileType: 'text', message: '', fileUrl: '',
+  caption: '', parseMode: null,
+  delay: idx === 0 ? 0 : 5,
 })
 
-// ── Componente de uma etapa ───────────────────────────────────────────────────
+// ── Captura inline de file_id ─────────────────────────────────────────────────
 
-function StepCard({ step, index, total, onChange, onRemove }) {
-  const isText  = step.fileType === 'text'
-  const color   = STEP_COLORS[index] || 'var(--muted)'
+function FileCapture({ step, botId, bots, onCapture, onClear }) {
+  const [telegramId, setTelegramId] = useState('')
+  const [file, setFile]             = useState(null)
+  const [status, setStatus]         = useState(null) // null | 'sending' | 'ok' | 'err'
+  const [errMsg, setErrMsg]         = useState('')
   const fileRef = useRef()
+
+  async function capture() {
+    if (!botId)      { setErrMsg('Selecione um bot primeiro'); setStatus('err'); return }
+    if (!file)       { setErrMsg('Selecione um arquivo');      setStatus('err'); return }
+    if (!telegramId) { setErrMsg('Informe seu Telegram ID');   setStatus('err'); return }
+
+    const bot = bots.find(b => b.id === botId)
+    if (!bot) { setErrMsg('Bot não encontrado'); setStatus('err'); return }
+
+    setStatus('sending')
+    setErrMsg('')
+    try {
+      const method = METHOD_MAP[step.fileType] || 'sendDocument'
+      const field  = FIELD_MAP[step.fileType]  || 'document'
+      const fd = new FormData()
+      fd.append('chat_id', telegramId)
+      fd.append(field, file)
+      if (step.caption) fd.append('caption', step.caption)
+
+      const res  = await fetch(`https://api.telegram.org/bot${bot.token}/${method}`, { method: 'POST', body: fd })
+      const data = await res.json()
+      if (!data.ok) throw new Error(data.description || 'Erro do Telegram')
+
+      const msg = data.result
+      const fid =
+        msg.photo?.[msg.photo.length - 1]?.file_id ||
+        msg.video?.file_id || msg.audio?.file_id   ||
+        msg.document?.file_id || msg.voice?.file_id || null
+
+      if (!fid) throw new Error('file_id não encontrado na resposta')
+      setStatus('ok')
+      onCapture(fid)
+    } catch (e) {
+      setStatus('err')
+      setErrMsg(e.message)
+    }
+  }
+
+  // Se já tem file_id capturado
+  if (step.fileUrl) {
+    return (
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        padding: '8px 12px', borderRadius: 8,
+        background: 'rgba(74,222,128,.08)', border: '1px solid rgba(74,222,128,.2)',
+      }}>
+        <CheckCircle2 size={13} color="var(--green)" style={{ flexShrink: 0 }} />
+        <span style={{ fontSize: 11, color: 'var(--green)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>
+          {step.fileUrl.slice(0, 36)}…
+        </span>
+        <button type="button" onClick={onClear}
+          style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0 }}>
+          <X size={12} />
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {/* Seleção de arquivo */}
+      <input ref={fileRef} type="file" accept={ACCEPT_MAP[step.fileType] || '*/*'}
+        style={{ display: 'none' }}
+        onChange={e => { setFile(e.target.files[0] || null); setStatus(null) }} />
+
+      {file ? (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '7px 10px', borderRadius: 8,
+          background: 'var(--bg3)', border: '1px solid var(--border)',
+        }}>
+          <FileText size={12} color="var(--accent)" />
+          <span style={{ fontSize: 12, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{file.name}</span>
+          <button type="button" onClick={() => { setFile(null); setStatus(null) }}
+            style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: 0 }}>
+            <X size={12} />
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn btn-ghost btn-sm" style={{ width: '100%' }}
+          onClick={() => fileRef.current?.click()}>
+          <Upload size={12} /> Selecionar arquivo
+        </button>
+      )}
+
+      {/* Telegram ID para envio de teste */}
+      {file && (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input className="input" placeholder="Seu Telegram ID (ex: 123456789)"
+            value={telegramId} onChange={e => setTelegramId(e.target.value)}
+            style={{ fontSize: 12 }} />
+          <button type="button" className="btn btn-primary btn-sm"
+            disabled={status === 'sending'} onClick={capture}
+            style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+            {status === 'sending' ? 'Enviando…' : 'Capturar'}
+          </button>
+        </div>
+      )}
+
+      {/* Feedback */}
+      {status === 'err' && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--red)' }}>
+          <AlertCircle size={11} /> {errMsg}
+        </div>
+      )}
+      {!file && (
+        <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+          O arquivo será enviado via Telegram para capturar o file_id — use @userinfobot para descobrir seu ID
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Card de uma etapa ─────────────────────────────────────────────────────────
+
+function StepCard({ step, index, total, botId, bots, onChange, onRemove }) {
+  const isText = !step.fileType || step.fileType === 'text'
+  const color  = STEP_COLORS[index] || 'var(--muted)'
 
   function set(k, v) { onChange({ ...step, [k]: v }) }
 
   return (
     <div style={{
-      border: `1px solid ${color}33`,
-      borderRadius: 12,
-      overflow: 'hidden',
-      background: 'var(--bg2)',
+      border: `1px solid ${color}33`, borderRadius: 12,
+      overflow: 'hidden', background: 'var(--bg2)',
     }}>
-      {/* Cabeçalho da etapa */}
+      {/* Cabeçalho */}
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '10px 14px',
-        background: `${color}10`,
-        borderBottom: `1px solid ${color}22`,
+        background: `${color}10`, borderBottom: `1px solid ${color}22`,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div style={{
-            width: 22, height: 22, borderRadius: '50%',
-            background: color, color: '#000',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            width: 22, height: 22, borderRadius: '50%', background: color,
+            color: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 11, fontWeight: 700,
           }}>{index + 1}</div>
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
-            Etapa {index + 1}
-          </span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>Etapa {index + 1}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {/* Seletor de tipo */}
-          <div style={{ position: 'relative' }}>
-            <select
-              className="select"
-              value={step.fileType}
-              onChange={e => set('fileType', e.target.value)}
-              style={{ fontSize: 12, padding: '4px 28px 4px 8px', height: 28 }}
-            >
-              {FILE_TYPES.map(t => (
-                <option key={t.value} value={t.value}>{t.label}</option>
-              ))}
-            </select>
-          </div>
+          <select className="select" value={step.fileType}
+            onChange={e => set('fileType', e.target.value)}
+            style={{ fontSize: 12, padding: '4px 28px 4px 8px', height: 28 }}>
+            {FILE_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+          </select>
           {total > 1 && (
-            <button type="button" className="btn btn-ghost btn-sm"
-              onClick={onRemove}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onRemove}
               style={{ padding: '4px 6px', color: 'var(--red)' }}>
               <Trash2 size={12} />
             </button>
@@ -87,38 +205,39 @@ function StepCard({ step, index, total, onChange, onRemove }) {
         </div>
       </div>
 
-      {/* Corpo da etapa */}
+      {/* Corpo */}
       <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
 
-        {/* Arquivo (para tipos não-texto) */}
+        {/* Arquivo com captura inline (para tipos não-texto) */}
         {!isText && (
           <div>
-            <label className="label">File ID do Telegram</label>
-            <input
-              className="input"
-              placeholder="Ex: BQACAgIAAxk..."
-              value={step.fileUrl}
-              onChange={e => set('fileUrl', e.target.value)}
+            <label className="label" style={{ marginBottom: 6 }}>
+              Arquivo <span style={{ color: 'var(--red)', fontWeight: 700 }}>*</span>
+            </label>
+            <FileCapture
+              step={step}
+              botId={botId}
+              bots={bots}
+              onCapture={fid => set('fileUrl', fid)}
+              onClear={() => set('fileUrl', '')}
             />
-            <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-              Capture o file_id enviando o arquivo via TestSender em Disparos
-            </div>
           </div>
         )}
 
-        {/* Mensagem ou legenda */}
+        {/* Mensagem (texto) ou Legenda (mídia) */}
         <div>
           <label className="label">
-            {isText ? 'Mensagem' : 'Legenda'}{' '}
-            <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>
-              {isText ? '(obrigatória)' : '(opcional)'}
-            </span>
+            {isText ? 'Mensagem' : 'Legenda'}
+            {isText && <span style={{ color: 'var(--red)', fontWeight: 700 }}> *</span>}
+            {!isText && <span style={{ color: 'var(--muted2)', fontWeight: 400 }}> (opcional)</span>}
           </label>
           <MsgEditor
             value={isText ? step.message : step.caption}
             onChange={v => set(isText ? 'message' : 'caption', v)}
-            placeholder={isText ? 'Texto da mensagem... Use {first_name} para personalizar' : 'Legenda opcional...'}
-            minHeight={90}
+            placeholder={isText
+              ? 'Texto da mensagem... Use {first_name} para personalizar'
+              : 'Legenda opcional...'}
+            minHeight={80}
           />
         </div>
       </div>
@@ -126,29 +245,23 @@ function StepCard({ step, index, total, onChange, onRemove }) {
   )
 }
 
-// ── Conector entre etapas (delay) ─────────────────────────────────────────────
+// ── Conector de delay entre etapas ────────────────────────────────────────────
 
 function StepConnector({ delay, onChange }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, margin: '4px 0' }}>
-      <ArrowDown size={14} color="var(--muted)" />
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, margin: '4px 0' }}>
+      <ArrowDown size={13} color="var(--muted)" />
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <input
-          type="number"
-          min="1"
-          max="300"
-          step="1"
-          value={delay}
+        <input type="number" min="1" max="300" step="1" value={delay}
           onChange={e => onChange(Math.max(1, Math.min(300, parseInt(e.target.value) || 1)))}
           style={{
-            width: 56, padding: '3px 6px', borderRadius: 6,
+            width: 52, padding: '3px 6px', borderRadius: 6,
             border: '1px solid var(--border)', background: 'var(--bg3)',
             color: 'var(--text)', fontSize: 12, textAlign: 'center',
-          }}
-        />
+          }} />
         <span style={{ fontSize: 11, color: 'var(--muted)' }}>seg de intervalo</span>
       </div>
-      <ArrowDown size={14} color="var(--muted)" />
+      <ArrowDown size={13} color="var(--muted)" />
     </div>
   )
 }
@@ -156,13 +269,13 @@ function StepConnector({ delay, onChange }) {
 // ── Página principal ──────────────────────────────────────────────────────────
 
 export function Sequences({ toast, registerNew }) {
-  const [steps, setSteps]           = useState([EMPTY_STEP(0)])
-  const [botId, setBotId]           = useState('')
-  const [bots, setBots]             = useState([])
-  const [lists, setLists]           = useState([])
+  const [steps, setSteps]             = useState([EMPTY_STEP(0)])
+  const [botId, setBotId]             = useState('')
+  const [bots, setBots]               = useState([])
+  const [lists, setLists]             = useState([])
   const [leadsSource, setLeadsSource] = useState('csv')
-  const [csvFile, setCsvFile]       = useState(null)
-  const [listId, setListId]         = useState('')
+  const [csvFile, setCsvFile]         = useState(null)
+  const [listId, setListId]           = useState('')
   const [contactStatus, setContactStatus] = useState('')
   const [ratePerSecond, setRatePerSecond] = useState(null)
   const [dispatching, setDispatching] = useState(false)
@@ -176,9 +289,7 @@ export function Sequences({ toast, registerNew }) {
     api.listLists().then(d => setLists(d.lists || [])).catch(() => {})
   }, [])
 
-  useEffect(() => {
-    if (registerNew) registerNew(() => resetForm())
-  }, [registerNew])
+  useEffect(() => { if (registerNew) registerNew(resetForm) }, [registerNew])
 
   function resetForm() {
     setSteps([EMPTY_STEP(0)])
@@ -204,25 +315,21 @@ export function Sequences({ toast, registerNew }) {
     setSteps(prev => prev.filter((_, i) => i !== idx))
   }
 
-  function updateDelay(stepIdx, delay) {
-    // O delay é do conector ANTES da etapa stepIdx+1
-    // Ou seja, step[stepIdx+1].delay = delay
-    setSteps(prev => prev.map((s, i) => i === stepIdx + 1 ? { ...s, delay } : s))
+  function updateDelay(afterIdx, delay) {
+    setSteps(prev => prev.map((s, i) => i === afterIdx + 1 ? { ...s, delay } : s))
   }
 
   async function dispatch() {
-    if (!botId)             { toast('Selecione um bot', 'err'); return }
-    if (leadsSource === 'csv' && !csvFile) { toast('Selecione um CSV', 'err'); return }
-    if (leadsSource === 'list' && !listId) { toast('Selecione uma lista', 'err'); return }
+    if (!botId) { toast('Selecione um bot', 'err'); return }
+    if (leadsSource === 'csv' && !csvFile)  { toast('Selecione um CSV', 'err'); return }
+    if (leadsSource === 'list' && !listId)  { toast('Selecione uma lista', 'err'); return }
 
+    // Validação frontend espelhando o servidor
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i]
-      if (s.fileType === 'text' && !s.message.trim()) {
-        toast(`Etapa ${i + 1}: mensagem obrigatória`, 'err'); return
-      }
-      if (s.fileType !== 'text' && !s.fileUrl.trim()) {
-        toast(`Etapa ${i + 1}: file_id obrigatório`, 'err'); return
-      }
+      const isText = !s.fileType || s.fileType === 'text'
+      if (isText && !s.message.trim())  { toast(`Etapa ${i + 1}: mensagem obrigatória`, 'err'); return }
+      if (!isText && !s.fileUrl.trim()) { toast(`Etapa ${i + 1}: capture o file_id do arquivo primeiro`, 'err'); return }
     }
 
     setDispatching(true)
@@ -231,21 +338,23 @@ export function Sequences({ toast, registerNew }) {
       fd.append('botId', botId)
       fd.append('leadsSource', leadsSource)
       fd.append('steps', JSON.stringify(steps.map(s => ({
-        fileType:  s.fileType,
-        message:   s.fileType === 'text' ? s.message : '',
-        fileUrl:   s.fileType !== 'text' ? s.fileUrl : '',
-        caption:   s.fileType !== 'text' ? s.caption : '',
+        fileType:  s.fileType  || 'text',
+        message:   s.fileType === 'text' || !s.fileType ? s.message  : '',
+        fileUrl:   s.fileType !== 'text' && s.fileType  ? s.fileUrl  : '',
+        caption:   s.fileType !== 'text' && s.fileType  ? s.caption  : '',
         parseMode: null,
         delay:     s.delay || 0,
       }))))
-
-      if (leadsSource === 'csv' && csvFile) fd.append('csv', csvFile)
-      if (leadsSource === 'list')           fd.append('listId', listId)
-      if (leadsSource === 'contacts')       fd.append('contactStatus', contactStatus)
-      if (ratePerSecond)                    fd.append('ratePerSecond', ratePerSecond)
+      if (leadsSource === 'csv' && csvFile)  fd.append('csv', csvFile)
+      if (leadsSource === 'list')            fd.append('listId', listId)
+      if (leadsSource === 'contacts')        fd.append('contactStatus', contactStatus)
+      if (ratePerSecond)                     fd.append('ratePerSecond', ratePerSecond)
 
       const r = await api.createSequence(fd)
-      toast(`Sequência criada! ${r.total?.toLocaleString('pt-BR')} leads × ${r.steps} etapas`, 'ok')
+      toast(
+        `Sequência disparada! ${r.total?.toLocaleString('pt-BR')} leads × ${r.steps} etapas = ${(r.total * r.steps)?.toLocaleString('pt-BR')} mensagens`,
+        'ok'
+      )
       resetForm()
     } catch (e) {
       toast(e.message, 'err')
@@ -255,7 +364,6 @@ export function Sequences({ toast, registerNew }) {
   }
 
   const defaultRate = getDefaultRate(steps[0]?.fileType)
-  const limits      = getLimits(steps[0]?.fileType)
 
   return (
     <div className="page">
@@ -268,24 +376,21 @@ export function Sequences({ toast, registerNew }) {
 
       <div className="campaigns-new-grid">
 
-        {/* Coluna esquerda — builder das etapas */}
+        {/* Coluna esquerda — builder */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
           <div className="card">
             <div className="card-title" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
               <GitBranch size={14} color="var(--accent)" />
               Etapas da sequência
-              <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400, marginLeft: 4 }}>
-                {steps.length}/3
-              </span>
+              <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>{steps.length}/3</span>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
               {steps.map((step, idx) => (
                 <div key={idx}>
                   <StepCard
-                    step={step}
-                    index={idx}
-                    total={steps.length}
+                    step={step} index={idx} total={steps.length}
+                    botId={botId} bots={bots}
                     onChange={updated => updateStep(idx, updated)}
                     onRemove={() => removeStep(idx)}
                   />
@@ -300,64 +405,41 @@ export function Sequences({ toast, registerNew }) {
             </div>
 
             {steps.length < 3 && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={addStep}
-                style={{ width: '100%', marginTop: 14, borderStyle: 'dashed' }}
-              >
+              <button type="button" className="btn btn-ghost" onClick={addStep}
+                style={{ width: '100%', marginTop: 14, borderStyle: 'dashed' }}>
                 <Plus size={13} /> Adicionar etapa
               </button>
             )}
           </div>
         </div>
 
-        {/* Coluna direita — leads + configuração */}
+        {/* Coluna direita — configuração + disparo */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
-          {/* Bot */}
           <div className="card">
             <div className="card-title">Configuração</div>
-
             <div style={{ marginBottom: 14 }}>
               <label className="label">Bot</label>
               <select className="select" value={botId} onChange={e => setBotId(e.target.value)}>
                 <option value="">Selecione um bot</option>
                 {bots.map(b => (
-                  <option key={b.id} value={b.id}>
-                    {b.username ? `@${b.username}` : b.name}
-                  </option>
+                  <option key={b.id} value={b.id}>{b.username ? `@${b.username}` : b.name}</option>
                 ))}
               </select>
             </div>
-
-            {/* Velocidade */}
             <div>
-              <label className="label">Velocidade de disparo</label>
-              <SpeedSlider
-                fileType={steps[0]?.fileType}
-                value={ratePerSecond ?? defaultRate}
-                onChange={setRatePerSecond}
-              />
+              <label className="label">Velocidade</label>
+              <SpeedSlider fileType={steps[0]?.fileType} value={ratePerSecond ?? defaultRate} onChange={setRatePerSecond} />
             </div>
           </div>
 
-          {/* Leads */}
           <div className="card">
             <div className="card-title" style={{ marginBottom: 12 }}>Leads</div>
-
-            {/* Fonte */}
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-              {[
-                ['csv',      'CSV'],
-                ['list',     'Lista'],
-                ['contacts', 'Contatos'],
-              ].map(([v, l]) => (
+              {[['csv', 'CSV'], ['list', 'Lista'], ['contacts', 'Contatos']].map(([v, l]) => (
                 <button key={v} type="button"
                   className={`btn ${leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                  onClick={() => setLeadsSource(v)}>
-                  {l}
-                </button>
+                  onClick={() => setLeadsSource(v)}>{l}</button>
               ))}
             </div>
 
@@ -366,11 +448,7 @@ export function Sequences({ toast, registerNew }) {
                 <input ref={csvRef} type="file" accept=".csv" style={{ display: 'none' }}
                   onChange={e => setCsvFile(e.target.files[0] || null)} />
                 {csvFile ? (
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 8,
-                    padding: '8px 12px', borderRadius: 8,
-                    background: 'var(--bg3)', border: '1px solid var(--border)',
-                  }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--bg3)', border: '1px solid var(--border)' }}>
                     <FileText size={13} color="var(--accent)" />
                     <span style={{ fontSize: 12, flex: 1 }}>{csvFile.name}</span>
                     <button type="button" onClick={() => setCsvFile(null)}
@@ -391,51 +469,44 @@ export function Sequences({ toast, registerNew }) {
               <select className="select" value={listId} onChange={e => setListId(e.target.value)}>
                 <option value="">Selecione uma lista</option>
                 {lists.map(l => (
-                  <option key={l.id} value={l.id}>
-                    {l.name} ({Number(l.leads_count).toLocaleString('pt-BR')} leads)
-                  </option>
+                  <option key={l.id} value={l.id}>{l.name} ({Number(l.leads_count).toLocaleString('pt-BR')} leads)</option>
                 ))}
               </select>
             )}
 
             {leadsSource === 'contacts' && (
-              <div>
-                {selectedBot?.workspace_id ? (
-                  <select className="select" value={contactStatus}
-                    onChange={e => setContactStatus(e.target.value)}>
-                    <option value="">Todos os contatos</option>
-                    <option value="frio">Frio</option>
-                    <option value="vip">VIP</option>
-                  </select>
-                ) : (
-                  <div style={{ fontSize: 12, color: 'var(--red)', padding: '8px 0' }}>
-                    Bot sem workspace vinculado. Edite o bot e defina o workspace.
-                  </div>
-                )}
-              </div>
+              selectedBot?.workspace_id ? (
+                <select className="select" value={contactStatus} onChange={e => setContactStatus(e.target.value)}>
+                  <option value="">Todos os contatos</option>
+                  <option value="frio">Frio</option>
+                  <option value="vip">VIP</option>
+                </select>
+              ) : (
+                <div style={{ fontSize: 12, color: 'var(--red)', padding: '8px 0' }}>
+                  Bot sem workspace vinculado. Edite o bot e defina o workspace.
+                </div>
+              )
             )}
           </div>
 
-          {/* Resumo + botão disparar */}
           <div className="card">
             {steps.length > 1 && (
               <div style={{
                 padding: '10px 12px', borderRadius: 8, marginBottom: 14,
-                background: 'rgba(99,179,237,.08)',
-                border: '1px solid rgba(99,179,237,.2)',
-                fontSize: 12, color: 'var(--accent)', lineHeight: 1.6,
+                background: 'rgba(99,179,237,.08)', border: '1px solid rgba(99,179,237,.2)',
+                fontSize: 12, color: 'var(--accent)', lineHeight: 1.7,
               }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Fluxo da sequência</div>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Fluxo</div>
                 {steps.map((s, i) => (
                   <div key={i}>
                     <span style={{ color: STEP_COLORS[i] }}>●</span>{' '}
                     Etapa {i + 1}: {FILE_TYPES.find(t => t.value === s.fileType)?.label}
                     {s.fileType === 'text' && s.message
-                      ? ` — "${s.message.replace(/<[^>]+>/g, '').slice(0, 30)}${s.message.length > 30 ? '…' : ''}"`
-                      : ''}
+                      ? ` — "${s.message.replace(/<[^>]+>/g, '').slice(0, 28)}${s.message.length > 28 ? '…' : ''}"`
+                      : s.fileUrl ? ' ✓ file_id' : ''}
                     {i < steps.length - 1 && (
                       <div style={{ color: 'var(--muted)', paddingLeft: 14, fontSize: 11 }}>
-                        ↓ {steps[i + 1].delay}s de intervalo
+                        ↓ {steps[i + 1].delay || 5}s
                       </div>
                     )}
                   </div>
@@ -443,13 +514,8 @@ export function Sequences({ toast, registerNew }) {
               </div>
             )}
 
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ width: '100%', gap: 8 }}
-              disabled={dispatching}
-              onClick={dispatch}
-            >
+            <button type="button" className="btn btn-primary" style={{ width: '100%', gap: 8 }}
+              disabled={dispatching} onClick={dispatch}>
               <Send size={14} />
               {dispatching
                 ? 'Disparando...'
