@@ -1720,11 +1720,15 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     if (!Array.isArray(steps) || steps.length === 0) return res.status(400).json({ ok: false, error: 'Sequência precisa de pelo menos 1 etapa' })
     if (steps.length > 3)                return res.status(400).json({ ok: false, error: 'Máximo de 3 etapas por sequência' })
 
-    // Valida HTML de cada etapa
+    // Valida cada etapa antes de qualquer lock
     for (let idx = 0; idx < steps.length; idx++) {
       const s = steps[idx]
-      if (!s.message && !s.fileUrl)
-        return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: precisa de mensagem ou arquivo` })
+      const isText = !s.fileType || s.fileType === 'text'
+      // Texto precisa de mensagem; mídia precisa de file_id
+      if (isText && !s.message)
+        return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: mensagem obrigatória` })
+      if (!isText && !s.fileUrl)
+        return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: file_id obrigatório para tipo ${s.fileType}` })
       const check = validateTelegramHtml(s.message || s.caption || '')
       if (!check.ok)
         return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: HTML inválido — ${check.error}` })
@@ -1817,6 +1821,17 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       sequenceSteps: normalizedSteps,
     })
 
+    // Confirma criação antes de enfileirar — se falhar (ex: migration não aplicada),
+    // libera o lock imediatamente em vez de enfileirar jobs órfãos
+    const createdCampaign = await db.getCampaign(campaignId)
+    if (!createdCampaign) {
+      await releaseBotLock(bot.token, campaignId).catch(() => {})
+      return res.status(500).json({
+        ok: false,
+        error: 'Falha ao criar campanha. Verifique se o SQL da migration foi aplicado no Supabase.',
+      })
+    }
+
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
         campaignId, leads, botToken: bot.token,
@@ -1845,6 +1860,8 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     })
   } catch (e) {
     const status = e.statusCode || 500
+    // Libera lock caso tenha sido adquirido antes do erro
+    if (bot?.token && campaignId) await releaseBotLock(bot.token, campaignId).catch(() => {})
     log.error('API', 'POST /api/sequences', { erro: e.message })
     return res.status(status).json({ ok: false, error: e.message })
   }
