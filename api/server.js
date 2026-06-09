@@ -424,9 +424,10 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
           },
           opts: {
             delay: baseDelay + cumulativeDelays[stepIdx],
-            // Mantém jobId original para single-step (sem quebrar campanhas em voo)
+            // Single-step: formato original com ":" (compatibilidade com campanhas em voo)
+            // Multi-step: usa "_" pois BullMQ rejeita ":" em custom IDs em versões recentes
             jobId: isMultiStep
-              ? `${campaignId}:${lead.id}:s${stepIdx}:${i}`
+              ? `${campaignId}_${lead.id}_${stepIdx}_${i}`
               : `${campaignId}:${lead.id}:${i}`,
           },
         })
