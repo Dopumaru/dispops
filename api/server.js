@@ -691,7 +691,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
             leadsSource, sheetsUrl, sheetsTag } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
-    const bot = await db.getBot(botId)
+    bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
     const lockOwner = await getBotLockOwner(bot.token)
@@ -1709,6 +1709,9 @@ app.post('/api/scheduled/:id/skip-occurrence', requireAuth, async (req, res) => 
 // Disparo com múltiplas etapas (até 3) para o mesmo lead, com delay entre elas.
 // Usa o mesmo enqueueCampaign das campanhas normais, passando steps[].
 app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_CAMPAIGN_MS), upload.single('csv'), async (req, res) => {
+  // Declarados fora do try para ficarem acessíveis no catch (lock release)
+  let bot = null
+  let campaignId = null
   try {
     const { botId, leadsSource, sheetsUrl, sheetsTag } = req.body
 
@@ -1734,7 +1737,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
         return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: HTML inválido — ${check.error}` })
     }
 
-    const bot = await db.getBot(botId)
+    bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
     // Verifica lock do bot (igual às campanhas normais)
@@ -1780,7 +1783,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
 
-    const campaignId = crypto.randomUUID()
+    campaignId = crypto.randomUUID()
     const ratePerSec = resolveRps(req.body.ratePerSecond, steps[0]?.fileType)
 
     const acquired = await acquireBotLock(bot.token, campaignId)
