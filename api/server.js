@@ -699,7 +699,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
             leadsSource, sheetsUrl, sheetsTag } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
-    bot = await db.getBot(botId)
+    const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
     const lockOwner = await getBotLockOwner(bot.token)
