@@ -42,6 +42,9 @@ export const api = {
   pauseCampaign:     (id)   => req('POST', `/api/campaigns/${id}/pause`),
   resumeCampaign:    (id)   => req('POST', `/api/campaigns/${id}/resume`),
 
+  // Sequências
+  createSequence: (form) => req('POST', '/api/sequences', form, true),
+
   // Admin
   drainQueue: () => req('POST', '/api/admin/queue/drain'),
 
