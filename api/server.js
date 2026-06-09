@@ -358,65 +358,98 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
 const ENQUEUE_CHUNK = parseInt(process.env.ENQUEUE_CHUNK || '10000')
 
 async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
-  message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0 }) {
+  message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0,
+  steps = null }) {
 
-  const rps = resolveRps(ratePerSecond, fileType)
+  // Normaliza para formato de steps — compatibilidade total com campanhas simples
+  const effectiveSteps = (steps && steps.length > 0)
+    ? steps
+    : [{ message: message || '', fileUrl: fileUrl || null, fileType: fileType || null,
+         caption: caption || null, buttons: buttons || [], parseMode: parseMode || null, delay: 0 }]
+
+  const rps = resolveRps(ratePerSecond, effectiveSteps[0]?.fileType || fileType)
   const delayBetween = Math.round(1000 / rps)
 
-  // Monta todos os jobs mantendo o delay global correto por índice absoluto,
-  // depois enfileira em chunks para evitar pressão de memória em bases grandes.
+  // Calcula delays cumulativos por etapa (ms) a partir da segunda etapa
+  // step.delay = segundos a aguardar após a etapa anterior para o MESMO lead
+  const cumulativeDelays = []
+  let cum = 0
+  for (const step of effectiveSteps) {
+    cumulativeDelays.push(cum)
+    cum += (step.delay || 0) * 1000
+  }
+
+  const isMultiStep = effectiveSteps.length > 1
+
   let queued = 0
   for (let offset = 0; offset < leads.length; offset += ENQUEUE_CHUNK) {
     const chunk = leads.slice(offset, offset + ENQUEUE_CHUNK)
-    const jobs  = chunk.map((lead, j) => {
-      const i    = offset + j
-      // Sanitiza variáveis quando parseMode=HTML para evitar quebra do parser do Telegram
-      // Ex: first_name="João <Jr>" quebraria sem escape
-      const escapeHtml = parseMode === 'HTML'
-        ? (s) => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        : (s) => s || ''
-      const firstName = escapeHtml(lead.first_name)
-      const name      = escapeHtml(lead.name || lead.first_name)
-      const tag       = escapeHtml(lead.tag)
-      const text = message
-        ? message
-            .replace(/\{first_name\}/gi, firstName)
-            .replace(/\{name\}/gi,       name)
-            .replace(/\{tag\}/gi,        tag)
-        : ''
-      return {
-        name: 'send',
-        data: {
-          campaignId, chatId: lead.id, botToken, text,
-          caption:   caption   || undefined,
-          fileUrl:   fileUrl   || undefined,
-          fileType:  fileType  || undefined,
-          buttons:   buttons   || [],
-          parseMode: parseMode || undefined,
-          startedAt: Date.now(),
-          maxRps:    rps,
-        },
-        opts: {
-          delay:  jitterMs + i * delayBetween,
-          jobId:  `${campaignId}:${lead.id}:${i}`,
-        },
+    const jobs  = []
+
+    for (let j = 0; j < chunk.length; j++) {
+      const lead      = chunk[j]
+      const i         = offset + j
+      const baseDelay = jitterMs + i * delayBetween
+
+      for (let stepIdx = 0; stepIdx < effectiveSteps.length; stepIdx++) {
+        const step = effectiveSteps[stepIdx]
+        const pm   = step.parseMode || null
+
+        const escHtml = pm === 'HTML'
+          ? (s) => (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          : (s) => s || ''
+
+        const firstName = escHtml(lead.first_name)
+        const name      = escHtml(lead.name || lead.first_name)
+        const tag       = escHtml(lead.tag)
+
+        const text = step.message
+          ? step.message
+              .replace(/\{first_name\}/gi, firstName)
+              .replace(/\{name\}/gi,       name)
+              .replace(/\{tag\}/gi,        tag)
+          : ''
+
+        jobs.push({
+          name: 'send',
+          data: {
+            campaignId, chatId: lead.id, botToken, text,
+            caption:   step.caption   || undefined,
+            fileUrl:   step.fileUrl   || undefined,
+            fileType:  step.fileType  || undefined,
+            buttons:   step.buttons   || [],
+            parseMode: pm             || undefined,
+            startedAt: Date.now(),
+            maxRps:    rps,
+          },
+          opts: {
+            delay: baseDelay + cumulativeDelays[stepIdx],
+            // Mantém jobId original para single-step (sem quebrar campanhas em voo)
+            jobId: isMultiStep
+              ? `${campaignId}:${lead.id}:s${stepIdx}:${i}`
+              : `${campaignId}:${lead.id}:${i}`,
+          },
+        })
       }
-    })
+    }
+
     await queue.addBulk(jobs)
     queued += jobs.length
     log.info('API', 'Lote enfileirado', {
       campanha:  campaignId.slice(0, 8) + '…',
       lote:      `${offset + 1}–${offset + chunk.length}`,
       total:     leads.length,
+      etapas:    effectiveSteps.length,
     })
   }
 
   const estimatedSeconds  = Math.ceil(leads.length / rps)
   const estimatedFinishAt = Date.now() + jitterMs + estimatedSeconds * 1000
+  const totalJobs         = leads.length * effectiveSteps.length
 
   await redis.set(
     `dispops:campaign:${campaignId}:eta_meta`,
-    JSON.stringify({ total: leads.length, rps, maxRps: rps, startedAt: Date.now(), tokenKey: botToken || '' }),
+    JSON.stringify({ total: totalJobs, rps, maxRps: rps, startedAt: Date.now(), tokenKey: botToken || '' }),
     'EX', 86400
   )
 
@@ -1669,6 +1702,151 @@ app.post('/api/scheduled/:id/skip-occurrence', requireAuth, async (req, res) => 
   } catch (e) {
     log.error('API', 'POST /api/scheduled/:id/skip-occurrence', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Sequências de mensagens ────────────────────────────────────────────────────────────────
+// Disparo com múltiplas etapas (até 3) para o mesmo lead, com delay entre elas.
+// Usa o mesmo enqueueCampaign das campanhas normais, passando steps[].
+app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_CAMPAIGN_MS), upload.single('csv'), async (req, res) => {
+  try {
+    const { botId, leadsSource, sheetsUrl, sheetsTag } = req.body
+
+    let steps
+    try { steps = JSON.parse(req.body.steps || '[]') }
+    catch { return res.status(400).json({ ok: false, error: 'steps: JSON inválido' }) }
+
+    if (!botId)                           return res.status(400).json({ ok: false, error: 'botId obrigatório' })
+    if (!Array.isArray(steps) || steps.length === 0) return res.status(400).json({ ok: false, error: 'Sequência precisa de pelo menos 1 etapa' })
+    if (steps.length > 3)                return res.status(400).json({ ok: false, error: 'Máximo de 3 etapas por sequência' })
+
+    // Valida HTML de cada etapa
+    for (let idx = 0; idx < steps.length; idx++) {
+      const s = steps[idx]
+      if (!s.message && !s.fileUrl)
+        return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: precisa de mensagem ou arquivo` })
+      const check = validateTelegramHtml(s.message || s.caption || '')
+      if (!check.ok)
+        return res.status(400).json({ ok: false, error: `Etapa ${idx + 1}: HTML inválido — ${check.error}` })
+    }
+
+    const bot = await db.getBot(botId)
+    if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
+
+    // Verifica lock do bot (igual às campanhas normais)
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      const ownerCampaign = await db.getCampaign(lockOwner)
+      const ownerFinished = ownerCampaign && ['completed', 'canceled', 'failed'].includes(ownerCampaign.status)
+      if (ownerFinished) {
+        await releaseBotLock(bot.token, lockOwner)
+      } else {
+        return res.status(409).json({
+          ok: false,
+          error: `Bot @${bot.username || bot.name} está sendo usado pela campanha ${lockOwner.slice(0, 8)}….`,
+          conflictCampaignId: lockOwner,
+        })
+      }
+    }
+
+    // Carrega leads (mesma lógica de /api/campaigns)
+    let leads = []
+    const source = leadsSource || (req.file ? 'csv' : 'sheets')
+
+    if (source === 'sheets') {
+      if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório para leadsSource=sheets' })
+      leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
+    } else if (source === 'list') {
+      const listId = req.body.listId
+      if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório para leadsSource=list' })
+      const list = await db.getList(listId)
+      if (!list) return res.status(400).json({ ok: false, error: 'Lista não encontrada' })
+      leads = await db.loadListLeads(listId)
+    } else if (source === 'contacts') {
+      if (!bot.workspace_id)
+        return res.status(400).json({ ok: false, error: 'Bot sem workspace_id vinculado. Edite o bot e defina o workspace.' })
+      const contactStatus = req.body.contactStatus || null
+      leads = await db.loadContactLeads(bot.workspace_id, contactStatus)
+      if (!leads.length)
+        return res.status(400).json({ ok: false, error: 'Nenhum contato encontrado para este workspace.' })
+    } else {
+      if (req.file)            leads = parseLeadsCsv(req.file.buffer)
+      else if (req.body.leads) leads = JSON.parse(req.body.leads)
+    }
+
+    if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
+
+    const campaignId = crypto.randomUUID()
+    const ratePerSec = resolveRps(req.body.ratePerSecond, steps[0]?.fileType)
+
+    const acquired = await acquireBotLock(bot.token, campaignId)
+    if (!acquired) {
+      const owner = await getBotLockOwner(bot.token)
+      return res.status(409).json({
+        ok: false,
+        error: `Bot @${bot.username || bot.name} acabou de ser bloqueado pela campanha ${(owner || '?').slice(0, 8)}….`,
+        conflictCampaignId: owner,
+      })
+    }
+
+    // Normaliza etapas
+    const normalizedSteps = steps.map((s, idx) => ({
+      message:   s.message   || '',
+      fileUrl:   s.fileUrl   || null,
+      fileType:  s.fileType  || null,
+      caption:   s.caption   || null,
+      buttons:   parseButtons(s.buttons),
+      parseMode: s.parseMode || null,
+      delay:     idx === 0 ? 0 : Math.max(0, Math.min(300, parseInt(s.delay) || 5)),
+    }))
+
+    // leads_count = total de mensagens (leads × etapas) para o monitor funcionar corretamente
+    await db.createCampaign({
+      id: campaignId, botId: bot.id, botToken: bot.token,
+      type:        normalizedSteps[0].fileType || 'text',
+      message:     normalizedSteps[0].message  || '',
+      caption:     normalizedSteps[0].caption  || null,
+      fileUrl:     normalizedSteps[0].fileUrl  || null,
+      fileType:    normalizedSteps[0].fileType  || null,
+      buttons:     normalizedSteps[0].buttons,
+      parseMode:   normalizedSteps[0].parseMode || null,
+      leadsSource: source,
+      leadsCount:  leads.length * normalizedSteps.length,
+      ratePerSec,
+      isSequence:    true,
+      sequenceSteps: normalizedSteps,
+    })
+
+    const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
+      await enqueueCampaign({
+        campaignId, leads, botToken: bot.token,
+        ratePerSecond: ratePerSec,
+        jitterMs: 0,
+        steps: normalizedSteps,
+      })
+
+    log.campaign('API', 'Sequência criada', {
+      id:     campaignId.slice(0, 8) + '…',
+      bot:    '@' + (bot.username || bot.name),
+      leads:  leads.length,
+      etapas: normalizedSteps.length,
+      total:  queued,
+      fonte:  source,
+      rate:   currentRate.toFixed(1) + 'msg/s',
+      eta:    formatEta(estimatedSeconds),
+    })
+
+    return res.json({
+      ok: true, campaignId,
+      total: leads.length,
+      steps: normalizedSteps.length,
+      queued,
+      eta: { estimatedSeconds, estimatedFinishAt, currentRate, formatted: formatEta(estimatedSeconds) },
+    })
+  } catch (e) {
+    const status = e.statusCode || 500
+    log.error('API', 'POST /api/sequences', { erro: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
   }
 })
 
