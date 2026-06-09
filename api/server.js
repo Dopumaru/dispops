@@ -445,7 +445,13 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
     })
   }
 
-  const estimatedSeconds  = Math.ceil(leads.length / rps)
+  // ETA correto para sequências:
+  // tempo total = (N leads / rps) + soma dos delays entre etapas
+  // Ex: 50k leads, 28 msg/s, delays [0,5,8] → 50000/28 + 13 ≈ 1799s
+  const totalStepDelaySec = effectiveSteps.length > 1
+    ? effectiveSteps.slice(1).reduce((acc, s) => acc + (s.delay || 0), 0)
+    : 0
+  const estimatedSeconds  = Math.ceil(leads.length / rps) + totalStepDelaySec
   const estimatedFinishAt = Date.now() + jitterMs + estimatedSeconds * 1000
   const totalJobs         = leads.length * effectiveSteps.length
 
