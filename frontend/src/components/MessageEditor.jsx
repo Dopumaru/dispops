@@ -1004,18 +1004,27 @@ const CAT_NAMES  = {
 
 // ── Emoji Picker ──────────────────────────────────────────────────────────────
 
-function EmojiPicker({ onSelect, onClose }) {
+function EmojiPicker({ anchorRef, onSelect, onClose }) {
   const [search, setSearch]   = useState('')
   const [cat, setCat]         = useState(EMOJI_CATS[0])
+  const [pos, setPos]         = useState({ top: 0, left: 0 })
   const pickerRef = useRef()
   const inputRef  = useRef()
 
   useEffect(() => {
+    // Posiciona o picker relativo ao botão âncora usando coordenadas da viewport
+    if (anchorRef?.current) {
+      const r = anchorRef.current.getBoundingClientRect()
+      setPos({ top: r.bottom + 4, left: r.left })
+    }
     inputRef.current?.focus()
-    function handler(e) { if (pickerRef.current && !pickerRef.current.contains(e.target)) onClose() }
+    function handler(e) {
+      if (pickerRef.current && !pickerRef.current.contains(e.target) &&
+          anchorRef?.current && !anchorRef.current.contains(e.target)) onClose()
+    }
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
-  }, [onClose])
+  }, [onClose, anchorRef])
 
   const q = search.toLowerCase().trim()
   const filtered = q
@@ -1024,12 +1033,12 @@ function EmojiPicker({ onSelect, onClose }) {
 
   const shown = filtered.slice(0, 200)
 
-  return (
+  return createPortal(
     <div ref={pickerRef} style={{
-      position: 'absolute', top: '100%', left: 0, zIndex: 9999,
+      position: 'fixed', top: pos.top, left: pos.left, zIndex: 99999,
       background: 'var(--bg2)', border: '1px solid var(--border)',
       borderRadius: 12, boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-      width: 320, marginTop: 4,
+      width: 320,
     }}>
       {/* Busca */}
       <div style={{ padding: '8px 8px 0' }}>
@@ -1086,7 +1095,8 @@ function EmojiPicker({ onSelect, onClose }) {
           >{emoji}</button>
         ))}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -1095,6 +1105,7 @@ function EmojiPicker({ onSelect, onClose }) {
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const ref               = useRef()
   const [showEmoji, setShowEmoji] = useState(false)
+  const emojiBtnRef = useRef()
 
   const htmlWarning = useMemo(() => {
     if (!value) return null
@@ -1142,13 +1153,13 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
 
           <div style={{ width: 1, background: 'var(--border)', margin: '2px 4px' }} />
 
-          <button type="button" title="Emojis"
+          <button ref={emojiBtnRef} type="button" title="Emojis"
             onMouseDown={e => { e.preventDefault(); setShowEmoji(v => !v) }}
             style={{ background: showEmoji ? 'var(--bg2)' : 'transparent', border: 'none', borderRadius: 6, padding: '2px 7px', cursor: 'pointer', fontSize: 15, lineHeight: 1, transition: 'all 0.1s' }}>
             😊
           </button>
 
-          {showEmoji && <EmojiPicker onSelect={insertEmoji} onClose={() => setShowEmoji(false)} />}
+          {showEmoji && <EmojiPicker anchorRef={emojiBtnRef} onSelect={insertEmoji} onClose={() => setShowEmoji(false)} />}
         </div>
         <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
           style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
