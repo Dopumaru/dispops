@@ -14,10 +14,97 @@ function renderTelegramHtml(t) {
     .replace(/\n/g, '<br/>')
 }
 
-export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
+// ── Emoji Picker ──────────────────────────────────────────────────────────────
+
+const EMOJI_CATEGORIES = [
+  {
+    label: '😀', title: 'Rostos',
+    emojis: ['😀','😃','😄','😁','😆','😅','😂','🤣','😊','😇','🥰','😍','🤩','😘','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','😐','😶','😏','😒','🙄','😬','😌','😔','😪','😴','😷','🤒','🤕','🤢','🤮','🥵','🥶','🥴','😵','🤯','🥳','😎','🤓','😕','🙁','😮','😲','🥺','😢','😭','😱','😖','😩','😫','😤','😡','😠','🤬','😈','👿','💀','🤡','👻'],
+  },
+  {
+    label: '👋', title: 'Gestos',
+    emojis: ['👋','🤚','🖐️','✋','🖖','👌','🤌','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','👍','👎','✊','👊','🤛','🤜','👏','🙌','🤝','🙏','💪','✍️','💅','🫶','❤️‍🔥','🫂','🤳','🦾','👀','👁️','👅','👄','🫀','🧠'],
+  },
+  {
+    label: '❤️', title: 'Corações',
+    emojis: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','♥️','🫀','❤️‍🩹','❤️‍🔥','💌','💋','💍','💎','👑','🏆','🥇','🎖️','🎗️','🎀','🎁','🎊','🎉','🎈','🎆','🎇','✨','⭐','🌟','💫','⚡','🔥','🌈','☀️','🌙','🌸'],
+  },
+  {
+    label: '🌿', title: 'Natureza',
+    emojis: ['🌸','🌺','🌻','🌹','🥀','🌷','🌱','🌿','🍀','🍃','🍂','🍁','🌾','🌵','🎋','🎍','🌴','🌳','🌲','🌞','🌝','🌛','🌜','🌚','🌕','🌖','🌗','🌘','🌑','🌒','🌓','🌔','🌙','🌟','⭐','🌈','⛅','🌤️','🌥️','🌦️','🌧️','⛈️','🌩️','🌨️','❄️','☃️','⛄','🌬️','💨','🌊','🌀','🌪️','🦋','🐝','🐛','🦗','🕷️','🦎','🐍','🦖','🦕','🐙','🦑','🦐','🦞','🦀','🐡','🐟','🐬','🐳','🦈'],
+  },
+  {
+    label: '🎉', title: 'Festas',
+    emojis: ['🎉','🎊','🎈','🎆','🎇','🧨','🎁','🎀','🎗️','🎟️','🎪','🎭','🎨','🎬','🎤','🎧','🎼','🎵','🎶','🎹','🥁','🎷','🎺','🎸','🎻','🎮','🕹️','🎲','🎯','🏆','🥇','🥈','🥉','🏅','🎖️','🏋️','⚽','🏀','🏈','⚾','🥎','🎾','🏐','🏉','🥏','🎱','🏓','🏸','🥊','🥋','🎿','⛷️','🏄','🚴','🏊'],
+  },
+  {
+    label: '💡', title: 'Símbolos',
+    emojis: ['✅','❌','⭕','🚫','💯','⚠️','🔔','🔕','💬','💭','🗯️','📢','📣','🔊','📱','💻','🖥️','⌨️','🖱️','🖨️','📷','📸','📹','🎥','📞','☎️','📟','📠','📺','📻','🎙️','🎚️','🎛️','💡','🔦','🕯️','📌','📍','🔑','🗝️','🔐','🔒','🔓','🔏','📝','✏️','🖊️','🖋️','📖','📚','📋','📊','📈','📉','🗓️','📅','📆','🕐','🕑','🕒','⏰','⏱️','⏲️','⌚','⏳','⌛','💰','💵','💴','💶','💷','💸','💳','🏦','💹','📦','🛒','🎯','🔎','🔍','📡','🌐','🔗','📎','📏','📐','✂️','🗑️'],
+  },
+]
+
+function EmojiPicker({ onSelect, onClose }) {
+  const [cat, setCat] = useState(0)
   const ref = useRef()
 
-  // Valida HTML em tempo real — avisa antes mesmo de tentar disparar
+  useEffect(() => {
+    function handler(e) { if (ref.current && !ref.current.contains(e.target)) onClose() }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [onClose])
+
+  return (
+    <div ref={ref} style={{
+      position: 'absolute', top: '100%', left: 0, zIndex: 1000,
+      background: 'var(--bg2)', border: '1px solid var(--border)',
+      borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+      width: 300, marginTop: 4,
+    }}>
+      {/* Abas de categoria */}
+      <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '4px 4px 0' }}>
+        {EMOJI_CATEGORIES.map((c, i) => (
+          <button key={i} type="button"
+            onMouseDown={e => { e.preventDefault(); setCat(i) }}
+            title={c.title}
+            style={{
+              flex: 1, background: 'none', border: 'none', cursor: 'pointer',
+              fontSize: 16, padding: '6px 4px',
+              borderRadius: '6px 6px 0 0',
+              borderBottom: cat === i ? '2px solid var(--accent)' : '2px solid transparent',
+              opacity: cat === i ? 1 : 0.5,
+              transition: 'opacity 0.1s',
+            }}>
+            {c.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Grid de emojis */}
+      <div style={{ padding: 6, display: 'grid', gridTemplateColumns: 'repeat(8, 1fr)', gap: 2, maxHeight: 200, overflowY: 'auto' }}>
+        {EMOJI_CATEGORIES[cat].emojis.map((emoji, i) => (
+          <button key={i} type="button"
+            onMouseDown={e => { e.preventDefault(); onSelect(emoji) }}
+            title={emoji}
+            style={{
+              background: 'none', border: 'none', cursor: 'pointer',
+              fontSize: 18, padding: '4px', borderRadius: 6,
+              lineHeight: 1, transition: 'background 0.1s',
+            }}
+            onMouseEnter={e => e.currentTarget.style.background = 'var(--bg3)'}
+            onMouseLeave={e => e.currentTarget.style.background = 'none'}
+          >{emoji}</button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ── MsgEditor ─────────────────────────────────────────────────────────────────
+
+export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
+  const ref               = useRef()
+  const [showEmoji, setShowEmoji] = useState(false)
+
   const htmlWarning = useMemo(() => {
     if (!value) return null
     const r = validateTelegramHtml(value)
@@ -30,6 +117,17 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
     onChange(el.value.slice(0, s) + open + sel + close + el.value.slice(e))
     setTimeout(() => { el.focus(); el.selectionStart = s + open.length; el.selectionEnd = s + open.length + sel.length }, 0)
   }
+
+  function insertEmoji(emoji) {
+    const el = ref.current
+    if (!el) { onChange((value || '') + emoji); return }
+    const s = el.selectionStart ?? (value || '').length
+    const v = value || ''
+    onChange(v.slice(0, s) + emoji + v.slice(s))
+    setTimeout(() => { el.focus(); el.selectionStart = el.selectionEnd = s + emoji.length }, 0)
+    setShowEmoji(false)
+  }
+
   const btns = [
     { l: 'B',  title: 'Negrito',    o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
     { l: 'I',  title: 'Itálico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
@@ -37,10 +135,11 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
     { l: 'S',  title: 'Tachado',    o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
     { l: '<>', title: 'Código',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
   ]
+
   return (
     <>
       <div style={{ borderRadius: htmlWarning ? '10px 10px 0 0' : 10, overflow: 'hidden', border: '1px solid var(--border)', borderBottom: htmlWarning ? 'none' : undefined }}>
-        <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)', position: 'relative' }}>
           {btns.map(b => (
             <button key={b.l} type="button" title={b.title}
               onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
@@ -49,6 +148,19 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
               onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
             >{b.l}</button>
           ))}
+
+          {/* Separador */}
+          <div style={{ width: 1, background: 'var(--border)', margin: '2px 4px' }} />
+
+          {/* Botão de emoji */}
+          <button type="button" title="Emojis"
+            onMouseDown={e => { e.preventDefault(); setShowEmoji(v => !v) }}
+            style={{ background: showEmoji ? 'var(--bg2)' : 'transparent', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer', fontSize: 15, lineHeight: 1, transition: 'all 0.1s' }}>
+            😊
+          </button>
+
+          {/* Picker */}
+          {showEmoji && <EmojiPicker onSelect={insertEmoji} onClose={() => setShowEmoji(false)} />}
         </div>
         <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
           style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
@@ -61,10 +173,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
           background: 'rgba(239,68,68,0.08)',
           border: '1px solid rgba(239,68,68,0.3)',
           borderRadius: '0 0 10px 10px',
-          fontSize: 12,
-          color: '#ef4444',
-          lineHeight: 1.5,
-          marginBottom: 4,
+          fontSize: 12, color: '#ef4444', lineHeight: 1.5, marginBottom: 4,
         }}>
           <span style={{ marginTop: 1, flexShrink: 0 }}>⚠</span>
           <span>{htmlWarning}</span>
@@ -73,6 +182,8 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
     </>
   )
 }
+
+// ── MessagePreviewModal ───────────────────────────────────────────────────────
 
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
@@ -185,6 +296,8 @@ export function MessagePreviewModal({ item, onClose }) {
     document.body
   )
 }
+
+// ── TestSender ────────────────────────────────────────────────────────────────
 
 export function TestSender({ botId, bots, fileType, fileUrl, onFileUrl, selectedFile, onSelectedFile, message, buttons, toast }) {
   const [telegramId, setTelegramId] = useState('')
