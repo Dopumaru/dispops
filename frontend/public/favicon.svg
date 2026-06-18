@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Fundo arredondado na cor do topbar do app -->
+  <rect width="32" height="32" rx="7" fill="#1a1f36"/>
+  <!-- Ícone Zap (lucide) centralizado, branco -->
+  <path d="M18 3L7 17h8l-1 12L25 15h-8l1-12z"
+    fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
