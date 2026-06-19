@@ -1075,8 +1075,9 @@ async function upsertContacts(rows) {
   let upserted = 0;
   for (let i = 0; i < rows.length; i += CHUNK) {
     const chunk = rows.slice(i, i + CHUNK);
+    // Supabase serializa o array para jsonb automaticamente — não usar JSON.stringify
     const { data, error } = await db().rpc("upsert_contacts_safe", {
-      p_contacts: JSON.stringify(chunk),
+      p_contacts: chunk,
     });
     if (error) {
       console.error(`❌ upsertContacts chunk ${i}–${i + chunk.length}:`, error.message);
