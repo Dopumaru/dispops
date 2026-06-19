@@ -579,7 +579,26 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   const lockKey = `dispops:reschedule_lock:${campaignId}`
   const lock    = await redis.set(lockKey, WORKER_NAME, 'NX', 'EX', 60).catch(() => null)
   if (lock === 'OK') {
-    await db.rescheduleIfRecurring(campaignId).catch(e => log.error('WORKER', 'rescheduleIfRecurring falhou', { erro: e.message, campaignId }))
+    const rescheduled = await db.rescheduleIfRecurring(campaignId).catch(e => {
+      log.error('WORKER', 'rescheduleIfRecurring falhou', { erro: e.message, campaignId })
+      return null
+    })
+
+    // FIX: se a campanha foi cancelada mid-dispatch (usuário cancelou o envio em andamento),
+    // rescheduleIfRecurring pula por causa do status 'canceled' — mas a série deve continuar.
+    // Usamos rescheduleFromCanceled como fallback para garantir a próxima ocorrência.
+    if (!rescheduled && status === 'canceled') {
+      try {
+        const sc = await db.getScheduledByCampaignId(campaignId)
+        if (sc && sc.is_recurring) {
+          await db.rescheduleFromCanceled(sc).catch(e =>
+            log.warn('WORKER', 'rescheduleFromCanceled falhou', { erro: e.message, id: campaignId.slice(0, 8) + '…' })
+          )
+        }
+      } catch (e) {
+        log.error('WORKER', 'Erro ao buscar agendamento para reagendar', { erro: e.message })
+      }
+    }
   }
 
   await redis.del(`dispops:campaign:${campaignId}:counters`)
@@ -929,6 +948,9 @@ if (CRON_ENABLED) {
   setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
   setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
   setInterval(runCampaignPurge, PURGE_INTERVAL_MS)
+  // FIX: roda periodicamente para finalizar campanhas que ficaram presas
+  // após o boot (race condition entre workers ou falha de rede)
+  setInterval(recoverZombieCampaigns, 15 * 60 * 1000)
 
   log.info('WORKER', 'CRON de agendamentos ativo', {
     intervalo: CRON_INTERVAL_MS / 1000 + 's',
