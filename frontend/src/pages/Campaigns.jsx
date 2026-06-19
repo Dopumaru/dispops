@@ -2,7 +2,6 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users } from 'lucide-react'
-import { MsgEditor } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -175,6 +174,40 @@ function renderTelegramHtml(t) {
     .replace(/<s>([\s\S]*?)<\/s>/g, '<s>$1</s>')
     .replace(/<code>([\s\S]*?)<\/code>/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
     .replace(/\n/g, '<br/>')
+}
+
+export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
+  const ref = useRef()
+  function wrap(open, close) {
+    const el = ref.current; if (!el) return
+    const s = el.selectionStart, e = el.selectionEnd, sel = el.value.slice(s, e)
+    onChange(el.value.slice(0, s) + open + sel + close + el.value.slice(e))
+    setTimeout(() => { el.focus(); el.selectionStart = s + open.length; el.selectionEnd = s + open.length + sel.length }, 0)
+  }
+  const btns = [
+    { l: 'B',  title: 'Negrito',    o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
+    { l: 'I',  title: 'Itálico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
+    { l: 'U',  title: 'Sublinhado', o: '<u>',    c: '</u>',    s: { textDecoration: 'underline' } },
+    { l: 'S',  title: 'Tachado',    o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
+    { l: '<>', title: 'Código',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
+  ]
+  return (
+    <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
+        {btns.map(b => (
+          <button key={b.l} type="button" title={b.title}
+            onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
+            style={{ ...b.s, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--muted)', fontSize: 12, transition: 'all 0.1s' }}
+            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
+          >{b.l}</button>
+        ))}
+      </div>
+      <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
+        style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
+      />
+    </div>
+  )
 }
 
 function MediaChip({ icon, label }) {
@@ -659,7 +692,8 @@ export function Campaigns({ toast, registerNew }) {
 
   // leads source: 'csv' | 'sheets' | 'list'
   const [leadsSource, setLeadsSource]   = useState('list')
-  const [contactStatus, setContactStatus] = useState('') // '' = todos, 'frio', 'vip'
+  const [contactStatuses, setContactStatuses]     = useState([])    // [] = todos
+  const [availableStatuses, setAvailableStatuses] = useState([])    // carregado da API
   const [contactsTotal, setContactsTotal] = useState(null)
   const [contactsLoading, setContactsLoading] = useState(false)
 
@@ -803,27 +837,37 @@ useEffect(() => {
   function setF(k, v) {
     setForm(f => ({ ...f, [k]: v }))
     if (k === 'botId' && leadsSource === 'contacts') {
-      fetchContactsTotal(contactStatus, v)
+      fetchContactsTotal(contactStatuses, v)
+      loadAvailableStatuses(v)
     }
   }
 
   function switchLeadsSource(src) {
     setLeadsSource(src)
-    if (src !== 'contacts') { setContactStatus(''); setContactsTotal(null) }
-    else fetchContactsTotal('', form.botId)
+    if (src !== 'contacts') { setContactStatuses([]); setAvailableStatuses([]); setContactsTotal(null) }
+    else { fetchContactsTotal([], form.botId); loadAvailableStatuses(form.botId) }
     setListId('')
     setLaunchEta(null)
   }
 
-  async function fetchContactsTotal(status, botId) {
+  async function fetchContactsTotal(statuses, botId) {
     const bot = bots.find(b => b.id === botId)
     if (!bot?.workspace_id) { setContactsTotal(null); return }
     setContactsLoading(true)
     try {
-      const d = await api.countContacts(bot.workspace_id, status || null)
+      const d = await api.countContacts(bot.workspace_id, statuses?.length ? statuses : null)
       setContactsTotal(d.ok ? d.count : null)
     } catch { setContactsTotal(null) }
     finally { setContactsLoading(false) }
+  }
+
+  async function loadAvailableStatuses(botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) return
+    try {
+      const d = await api.getContactStatuses(bot.workspace_id)
+      if (d.ok) setAvailableStatuses(d.statuses.map(s => s.status).filter(Boolean))
+    } catch {}
   }
 
   async function loadSheetsLeads() {
@@ -881,7 +925,7 @@ useEffect(() => {
 
       if (leadsSource === 'contacts') {
         fd.append('leadsSource', 'contacts')
-        if (contactStatus) fd.append('contactStatus', contactStatus)
+        if (contactStatuses.length > 0) fd.append('contactStatuses', JSON.stringify(contactStatuses))
       } else {
         fd.append('leadsSource', 'list')
         fd.append('listId', listId)
@@ -1104,16 +1148,39 @@ useEffect(() => {
                           </div>
                         </div>
                         <div>
-                          <label className="label">Filtrar por status <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span></label>
-                          <select className="input" value={contactStatus} onChange={e => {
-                            setContactStatus(e.target.value)
-                            fetchContactsTotal(e.target.value, form.botId)
-                            setLaunchEta(null)
-                          }}>
-                            <option value="">Todos (exceto bloqueados)</option>
-                            <option value="frio">Frio</option>
-                            <option value="vip">VIP</option>
-                          </select>
+                          <label className="label">
+                            Filtrar por status <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional — múltiplos)</span>
+                          </label>
+                          {availableStatuses.length > 0 ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {availableStatuses.map(s => {
+                                const active = contactStatuses.includes(s)
+                                return (
+                                  <button key={s} type="button"
+                                    className={`btn btn-sm ${active ? 'btn-primary' : 'btn-ghost'}`}
+                                    onClick={() => {
+                                      const next = active
+                                        ? contactStatuses.filter(x => x !== s)
+                                        : [...contactStatuses, s]
+                                      setContactStatuses(next)
+                                      fetchContactsTotal(next, form.botId)
+                                      setLaunchEta(null)
+                                    }}>
+                                    {s}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                              Selecione uma base primeiro para carregar os status disponíveis.
+                            </div>
+                          )}
+                          {contactStatuses.length === 0 && availableStatuses.length > 0 && (
+                            <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 4 }}>
+                              Nenhum selecionado = todos os contatos (exceto bloqueados)
+                            </div>
+                          )}
                         </div>
                       </div>
                     )
