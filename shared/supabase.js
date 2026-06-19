@@ -506,7 +506,23 @@ async function rescheduleFromCanceled(sc) {
   // Não agenda além do end_date
   if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) return null;
 
-  // Verifica se já existe ocorrência futura pending na série (excluindo o que acabou de ser cancelado)
+  // Verifica se a SÉRIE foi explicitamente cancelada via "Cancelar série"
+  // (cancelScheduledSeries marca todas as ocorrências futuras como 'canceled')
+  // Se houver ocorrências futuras canceladas, a série foi cancelada intencionalmente
+  const { data: canceledFuture } = await db()
+    .from("dops_scheduled")
+    .select("id")
+    .or(`id.eq.${rootId},recurring_parent_id.eq.${rootId}`)
+    .eq("status", "canceled")
+    .neq("id", sc.id)
+    .gt("scheduled_at", sc.scheduled_at)
+    .limit(1);
+  if (canceledFuture && canceledFuture.length > 0) {
+    console.log("ℹ️ rescheduleFromCanceled: série cancelada explicitamente — não reagendando");
+    return null;
+  }
+
+  // Verifica se já existe ocorrência futura pending na série (evita duplicata)
   const { data: existingFuture } = await db()
     .from("dops_scheduled")
     .select("id")
@@ -635,7 +651,9 @@ async function rescheduleIfRecurring(campaignId) {
     .limit(1);
   if (existing && existing.length > 0) return null;
 
-  const SCHEDULE_LIMIT = Number(process.env.SCHEDULE_LIMIT) || 20;
+  // FIX: usa 9999 como fallback para evitar que reagendamentos parem
+  // quando o worker não tem SCHEDULE_LIMIT definido no ambiente
+  const SCHEDULE_LIMIT = Number(process.env.SCHEDULE_LIMIT) || 9999;
   const activeCount = await countActiveSchedules();
   if (activeCount >= SCHEDULE_LIMIT) {
     console.warn(`⚠️ rescheduleIfRecurring: limite de ${SCHEDULE_LIMIT} atingido`);
