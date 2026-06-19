@@ -492,6 +492,19 @@ async function readCampaignCounters(campaignId) {
   }
 }
 
+
+// Parseia contactStatuses do form/body — aceita JSON array ou string legada
+function parseContactStatuses(raw) {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    return null
+  } catch {
+    return typeof raw === 'string' && raw.trim() ? [raw.trim()] : null
+  }
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────────────
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   const { password } = req.body
@@ -743,10 +756,10 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       // Disparo via tabela dops_contacts — filtra pelo workspace_id do bot
       if (!bot.workspace_id)
         return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado. Edite o bot e defina o workspace.' })
-      const contactStatus = req.body.contactStatus || null
-      leads = await db.loadContactLeads(bot.workspace_id, contactStatus)
+      const contactStatuses = parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)
+      leads = await db.loadContactLeads(bot.workspace_id, contactStatuses)
       if (!leads.length)
-        return res.status(400).json({ ok: false, error: `Nenhum contato${contactStatus ? ` com status "${contactStatus}"` : ''} encontrado para este workspace.` })
+        return res.status(400).json({ ok: false, error: `Nenhum contato${contactStatuses ? ` com status [${contactStatuses.join(', ')}]` : ''} encontrado para este workspace.` })
     } else {
       if (req.file)            leads = parseLeadsCsv(req.file.buffer)
       else if (req.body.leads) leads = JSON.parse(req.body.leads)
@@ -1105,13 +1118,13 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     let leadsJson = null, leadsCount = 0
     const source = leadsSource || (req.file ? 'csv' : 'sheets')
-    const contactStatus = req.body.contactStatus || null
+    const contactStatuses = parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)
 
     if (source === 'contacts') {
       // Agendamento via dops_contacts — filtra pelo workspace_id do bot
       if (!bot.workspace_id)
         return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado. Edite o bot e defina o workspace.' })
-      const previewLeads = await db.loadContactLeads(bot.workspace_id, contactStatus)
+      const previewLeads = await db.loadContactLeads(bot.workspace_id, contactStatuses)
       leadsCount = previewLeads.length
     } else if (source === 'list') {
       // Agendamento via lista persistida — não salva em dops_scheduled_leads
@@ -1138,7 +1151,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       leads_source: source,
       tag_filter: tagFilter || null, sheets_url: sheetsUrl || null, sheets_tag: sheetsTag || null,
       list_id: source === 'list' ? (req.body.listId || null) : null,
-      contact_status: source === 'contacts' ? (contactStatus || null) : null,
+      contact_status: source === 'contacts' ? (contactStatuses ? JSON.stringify(contactStatuses) : null) : null,
       leads_count: leadsCount, rate_per_sec: ratePerSec, status: 'pending',
       scheduled_at: new Date(scheduledAt).toISOString(), delay_minutes: delayMinutes,
       is_recurring: isRecurring === 'true' || isRecurring === true,
@@ -1514,7 +1527,8 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
         await releaseBotLock(effectiveToken, campaignId)
         return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado' })
       }
-      leads = await db.loadContactLeads(botRecord.workspace_id, sc.contact_status || null)
+      const dispatchStatuses = parseContactStatuses(sc.contact_status)
+      leads = await db.loadContactLeads(botRecord.workspace_id, dispatchStatuses)
     } else if (sc.leads_source === 'list' && sc.list_id) {
       // Carrega leads da lista persistida e remapeia user_id → id para o enqueueCampaign
       // loadListLeads já retorna { id, first_name } — não remapear com l.user_id (seria undefined)
@@ -1613,7 +1627,8 @@ app.get('/api/contacts/count', requireAuth, async (req, res) => {
     if (!workspace_id)
       return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
 
-    const count = await db.countContacts(workspace_id, status || null)
+    const statuses = parseContactStatuses(req.query.statuses || req.query.status)
+    const count = await db.countContacts(workspace_id, statuses)
     return res.json({ ok: true, count })
   } catch (e) {
     log.error('API', 'GET /api/contacts/count', { erro: e.message })
@@ -1630,13 +1645,16 @@ app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
     if (!Array.isArray(contacts) || contacts.length === 0)
       return res.status(400).json({ ok: false, error: 'contacts deve ser um array não vazio' })
 
-    const VALID_STATUS = new Set(['frio', 'vip', 'bloqueado'])
     const rows = contacts
-      .filter(c => c.user_id && /^\d+$/.test(String(c.user_id)))
+      .filter(c => {
+        // Aceita user_id numérico mesmo em formato float (ex: 123456.0)
+        const id = String(c.user_id || '').replace(/\.0+$/, '')
+        return id && /^\d+$/.test(id)
+      })
       .map(c => ({
-        user_id:      parseInt(c.user_id),
+        user_id:      parseInt(String(c.user_id).replace(/\.0+$/, '')),
         first_name:   c.first_name || null,
-        status:       VALID_STATUS.has(c.status) ? c.status : 'frio',
+        status:       c.status ? String(c.status).trim().slice(0, 50) : 'frio',
         workspace_id: parseInt(workspace_id),
       }))
 
@@ -1653,16 +1671,29 @@ app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
 app.patch('/api/contacts/status', requireInternal, async (req, res) => {
   try {
     const { workspace_id, user_id, status } = req.body
-    const VALID_STATUS = new Set(['frio', 'vip', 'bloqueado'])
     if (!workspace_id || !user_id)
       return res.status(400).json({ ok: false, error: 'workspace_id e user_id obrigatórios' })
-    if (!VALID_STATUS.has(status))
-      return res.status(400).json({ ok: false, error: 'status inválido — use: frio, vip ou bloqueado' })
+    if (!status || !String(status).trim())
+      return res.status(400).json({ ok: false, error: 'status obrigatório' })
 
     await db.updateContactStatus(workspace_id, user_id, status)
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/contacts/status', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// GET /api/contacts/statuses — retorna status distintos com contagem para o workspace
+app.get('/api/contacts/statuses', requireAuth, async (req, res) => {
+  try {
+    const { workspace_id } = req.query
+    if (!workspace_id)
+      return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
+    const statuses = await db.listContactStatuses(workspace_id)
+    return res.json({ ok: true, statuses })
+  } catch (e) {
+    log.error('API', 'GET /api/contacts/statuses', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
@@ -1780,8 +1811,8 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     } else if (source === 'contacts') {
       if (!bot.workspace_id)
         return res.status(400).json({ ok: false, error: 'Bot sem workspace_id vinculado. Edite o bot e defina o workspace.' })
-      const contactStatus = req.body.contactStatus || null
-      leads = await db.loadContactLeads(bot.workspace_id, contactStatus)
+      const contactStatuses = parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)
+      leads = await db.loadContactLeads(bot.workspace_id, contactStatuses)
       if (!leads.length)
         return res.status(400).json({ ok: false, error: 'Nenhum contato encontrado para este workspace.' })
     } else {
