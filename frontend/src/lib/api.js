@@ -69,8 +69,14 @@ export const api = {
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
 
   // Contatos
-  countContacts: (workspace_id, status) =>
-    req('GET', `/api/contacts/count?workspace_id=${workspace_id}${status ? `&status=${status}` : ''}`),
+  countContacts: (workspace_id, statuses) => {
+    const param = Array.isArray(statuses) && statuses.length > 0
+      ? `&statuses=${encodeURIComponent(JSON.stringify(statuses))}`
+      : statuses ? `&status=${encodeURIComponent(statuses)}` : ''
+    return req('GET', `/api/contacts/count?workspace_id=${workspace_id}${param}`)
+  },
+  getContactStatuses: (workspace_id) =>
+    req('GET', `/api/contacts/statuses?workspace_id=${workspace_id}`),
   listContacts: (workspace_id, { status, limit = 1, offset = 0 } = {}) =>
     req('GET', `/api/contacts?workspace_id=${workspace_id}${status ? `&status=${status}` : ''}&limit=${limit}&offset=${offset}`),
 
