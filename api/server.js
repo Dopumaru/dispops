@@ -1907,6 +1907,18 @@ app.get('/health', async (req, res) => {
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/dist/index.html')))
 
+// Handler de erro de JSON malformado — evita crash e stack trace nos logs
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') {
+    log.warn('API', 'JSON inválido na requisição', {
+      path:  req.path,
+      erro:  err.message,
+    })
+    return res.status(400).json({ ok: false, error: 'JSON inválido no corpo da requisição' })
+  }
+  next(err)
+})
+
 app.listen(PORT, () => {
   log.boot('API', `dispops-api rodando`, { porta: PORT, env: process.env.NODE_ENV || 'development' })
 })
