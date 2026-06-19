@@ -1280,7 +1280,13 @@ export function Scheduled({ toast, registerNew }) {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {[['list', 'Lista salva'], ['contacts', 'Contatos']].map(([v, l]) => (
                     <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                      onClick={() => { setF('leadsSource', v); if (v === 'contacts') fetchContactsTotal(form.contactStatuses || [], form.botId) }}>{l}</button>
+                      onClick={() => {
+                      setF('leadsSource', v)
+                      if (v === 'contacts') {
+                        fetchContactsTotal(form.contactStatuses || [], form.botId)
+                        loadAvailableStatuses(form.botId)
+                      }
+                    }}>{l}</button>
                   ))}
                 </div>
               </div>
