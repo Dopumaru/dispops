@@ -64,7 +64,11 @@ const queue = new Queue('dispops', {
 
 // ── Middlewares ───────────────────────────────────────────────────────────────────
 app.set('trust proxy', 1) // EasyPanel usa proxy reverso
-app.use(express.json({ limit: '50mb' }))
+app.use(express.json({
+  limit: '50mb',
+  // Captura o body bruto para diagnóstico quando o JSON falhar
+  verify: (req, res, buf) => { req.rawBody = buf.toString('utf8') }
+}))
 app.use(express.urlencoded({ extended: true, limit: '50mb' }))
 app.use(cookieParser())
 
@@ -1907,12 +1911,17 @@ app.get('/health', async (req, res) => {
 app.use(express.static(path.join(__dirname, '../frontend/dist')))
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '../frontend/dist/index.html')))
 
-// Handler de erro de JSON malformado — evita crash e stack trace nos logs
+// Handler de erro de JSON malformado — evita crash e loga workspace_id para diagnóstico
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
+    const raw = req.rawBody || ''
+    const wsMatch  = raw.match(/"workspace_id"\s*:\s*(\d+)/)
+    const workspace = wsMatch ? wsMatch[1] : 'desconhecido'
     log.warn('API', 'JSON inválido na requisição', {
-      path:  req.path,
-      erro:  err.message,
+      path:         req.path,
+      workspace_id: workspace,
+      posição:      err.message,
+      preview:      raw.slice(0, 80).replace(/\n/g, ' '),
     })
     return res.status(400).json({ ok: false, error: 'JSON inválido no corpo da requisição' })
   }
