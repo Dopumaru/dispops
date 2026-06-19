@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight, Users } from 'lucide-react'
-import { MsgEditor, TestSender } from '../components/MessageEditor'
+import { TestSender } from '../components/MessageEditor'
 import { MessagePreviewModal } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
@@ -20,6 +20,40 @@ function StatusBadge({ status }) {
   }
   const [cls, label] = map[status] || ['badge-gray', status]
   return <span className={`badge ${cls}`}>{label}</span>
+}
+
+function MsgEditor({ value, onChange, placeholder, minHeight = 90 }) {
+  const ref = useRef()
+  function wrap(open, close) {
+    const el = ref.current; if (!el) return
+    const s = el.selectionStart, e = el.selectionEnd, sel = el.value.slice(s, e)
+    onChange(el.value.slice(0, s) + open + sel + close + el.value.slice(e))
+    setTimeout(() => { el.focus(); el.selectionStart = s + open.length; el.selectionEnd = s + open.length + sel.length }, 0)
+  }
+  const btns = [
+    { l: 'B',  o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
+    { l: 'I',  o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
+    { l: 'U',  o: '<u>',    c: '</u>',    s: { textDecoration: 'underline' } },
+    { l: 'S',  o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
+    { l: '<>', o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
+  ]
+  return (
+    <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', gap: 2, padding: '5px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
+        {btns.map(b => (
+          <button key={b.l} type="button"
+            onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
+            style={{ ...b.s, background: 'transparent', border: 'none', borderRadius: 6, padding: '3px 7px', cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}
+            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
+          >{b.l}</button>
+        ))}
+      </div>
+      <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
+        style={{ width: '100%', minHeight, padding: '9px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
+      />
+    </div>
+  )
 }
 
 function renderTelegramHtml(t) {
@@ -960,7 +994,8 @@ export function Scheduled({ toast, registerNew }) {
   const [calView, setCalView]   = useState('month')
   const [calDate, setCalDate]   = useState(new Date())
   const [calSelected, setCalSelected] = useState(null)
-  const [contactsTotal, setContactsTotal]   = useState(null)
+  const [contactsTotal, setContactsTotal]     = useState(null)
+  const [availableStatuses, setAvailableStatuses] = useState([])
   const [contactsLoading, setContactsLoading] = useState(false)
   const fileRef    = useRef()
   const pollRef    = useRef()
@@ -968,7 +1003,7 @@ export function Scheduled({ toast, registerNew }) {
   const initForm = {
     botId: '', label: '', type: 'text', message: '', fileUrl: '',
     scheduledAt: '',
-    leadsSource: 'list', listId: '', contactStatus: '',
+    leadsSource: 'list', listId: '', contactStatuses: [],
     isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
     recurrenceDays: [], recurrenceEndDate: '',
   }
@@ -1037,12 +1072,21 @@ export function Scheduled({ toast, registerNew }) {
     toast(`Template "${tpl.name}" aplicado`, 'ok')
   }
 
-  async function fetchContactsTotal(status, botId) {
+  async function loadAvailableStatuses(botId) {
+    const bot = bots.find(b => b.id === botId)
+    if (!bot?.workspace_id) return
+    try {
+      const d = await api.getContactStatuses(bot.workspace_id)
+      if (d.ok) setAvailableStatuses(d.statuses.map(s => s.status).filter(Boolean))
+    } catch {}
+  }
+
+  async function fetchContactsTotal(statuses, botId) {
     const bot = bots.find(b => b.id === botId)
     if (!bot?.workspace_id) { setContactsTotal(null); return }
     setContactsLoading(true)
     try {
-      const d = await api.countContacts(bot.workspace_id, status || null)
+      const d = await api.countContacts(bot.workspace_id, statuses?.length ? statuses : null)
       setContactsTotal(d.ok ? d.count : null)
     } catch { setContactsTotal(null) }
     finally { setContactsLoading(false) }
@@ -1098,9 +1142,10 @@ export function Scheduled({ toast, registerNew }) {
       const fd = new FormData()
       Object.entries(form).forEach(([k, v]) => {
         if (k === 'recurrenceDays') fd.append(k, JSON.stringify(v))
+        else if (k === 'contactStatuses') { if (Array.isArray(v) && v.length > 0) fd.append('contactStatuses', JSON.stringify(v)) }
         else if (k === 'scheduledAt' && v) fd.append(k, new Date(v).toISOString())
         else if (typeof v === 'boolean') fd.append(k, String(v))
-        else if (v !== '') fd.append(k, v)
+        else if (v !== '' && !Array.isArray(v)) fd.append(k, v)
       })
       fd.append('ratePerSecond', String(ratePerSecond))
       if (csvFile) fd.append('csv', csvFile)
@@ -1235,7 +1280,7 @@ export function Scheduled({ toast, registerNew }) {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {[['list', 'Lista salva'], ['contacts', 'Contatos']].map(([v, l]) => (
                     <button key={v} type="button" className={`btn ${form.leadsSource === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
-                      onClick={() => { setF('leadsSource', v); if (v === 'contacts') fetchContactsTotal(form.contactStatus, form.botId) }}>{l}</button>
+                      onClick={() => { setF('leadsSource', v); if (v === 'contacts') fetchContactsTotal(form.contactStatuses || [], form.botId) }}>{l}</button>
                   ))}
                 </div>
               </div>
@@ -1334,18 +1379,36 @@ export function Scheduled({ toast, registerNew }) {
                             }
                           </div>
                         </div>
-                        <select
-                          className="select"
-                          value={form.contactStatus}
-                          onChange={e => {
-                            setF('contactStatus', e.target.value)
-                            fetchContactsTotal(e.target.value, form.botId)
-                          }}
-                        >
-                          <option value="">Todos os contatos (exceto bloqueados)</option>
-                          <option value="frio">Somente frios</option>
-                          <option value="vip">Somente VIP</option>
-                        </select>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {availableStatuses.length > 0 ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                              {availableStatuses.map(s => {
+                                const active = (form.contactStatuses || []).includes(s)
+                                return (
+                                  <button key={s} type="button"
+                                    className={`btn btn-sm ${active ? 'btn-primary' : 'btn-ghost'}`}
+                                    onClick={() => {
+                                      const prev = form.contactStatuses || []
+                                      const next = active ? prev.filter(x => x !== s) : [...prev, s]
+                                      setF('contactStatuses', next)
+                                      fetchContactsTotal(next, form.botId)
+                                    }}>
+                                    {s}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                              Carregando status disponíveis...
+                            </div>
+                          )}
+                          {!(form.contactStatuses?.length) && availableStatuses.length > 0 && (
+                            <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                              Nenhum selecionado = todos (exceto bloqueados)
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )
                   })()}
