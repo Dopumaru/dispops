@@ -1034,14 +1034,18 @@ async function listWorkspaces() {
     .filter(id => { if (seen.has(id)) return false; seen.add(id); return true; });
 }
 
-async function countContacts(workspaceId, status = null) {
+async function countContacts(workspaceId, statuses = null) {
   if (!enabled()) return 0;
+  // statuses: array de strings ou null (null = todos exceto bloqueado)
   let query = db()
     .from("dops_contacts")
     .select("id", { count: "exact", head: true })
-    .eq("workspace_id", parseInt(workspaceId))
-    .neq("status", "bloqueado");
-  if (status) query = query.eq("status", status);
+    .eq("workspace_id", parseInt(workspaceId));
+  if (statuses && statuses.length > 0) {
+    query = query.in("status", statuses);
+  } else {
+    query = query.neq("status", "bloqueado");
+  }
   const { count, error } = await query;
   if (error) throw new Error(error.message);
   return count || 0;
@@ -1049,15 +1053,18 @@ async function countContacts(workspaceId, status = null) {
 
 async function upsertContacts(rows) {
   if (!enabled()) return 0;
-  const CHUNK = 1000;
+  const CHUNK = 500; // menor para evitar timeout no RPC com payload grande
   let upserted = 0;
   for (let i = 0; i < rows.length; i += CHUNK) {
     const chunk = rows.slice(i, i + CHUNK);
-    const { error } = await db()
-      .from("dops_contacts")
-      .upsert(chunk, { onConflict: "user_id,workspace_id", ignoreDuplicates: false });
-    if (error) throw new Error(error.message);
-    upserted += chunk.length;
+    const { data, error } = await db().rpc("upsert_contacts_safe", {
+      p_contacts: JSON.stringify(chunk),
+    });
+    if (error) {
+      console.error(`❌ upsertContacts chunk ${i}–${i + chunk.length}:`, error.message);
+      throw new Error(error.message);
+    }
+    upserted += data || chunk.length;
   }
   return upserted;
 }
@@ -1092,7 +1099,7 @@ async function listContacts(workspaceId, { status, limit = 100, offset = 0 } = {
  * limite padrão do Supabase de 1000 linhas — causando disparos para no máximo 1000 leads.
  * Agora pagina corretamente até carregar todos os contatos disponíveis.
  */
-async function loadContactLeads(workspaceId, status = null) {
+async function loadContactLeads(workspaceId, statuses = null) {
   if (!enabled()) return [];
   if (!workspaceId) throw new Error("workspace_id obrigatório para carregar contatos");
 
@@ -1109,7 +1116,10 @@ async function loadContactLeads(workspaceId, status = null) {
       .range(page * PAGE, (page + 1) * PAGE - 1)
       .order("id", { ascending: true });
 
-    if (status) query = query.eq("status", status);
+    // statuses: array → usa .in(); null → exclui bloqueado (comportamento original)
+    if (statuses && statuses.length > 0) {
+      query = query.in("status", statuses);
+    }
 
     const { data, error } = await query;
     if (error) throw new Error(error.message);
@@ -1121,6 +1131,15 @@ async function loadContactLeads(workspaceId, status = null) {
   }
 
   return all;
+}
+
+async function listContactStatuses(workspaceId) {
+  if (!enabled()) return [];
+  const { data, error } = await db().rpc("list_contact_statuses", {
+    p_workspace_id: parseInt(workspaceId),
+  });
+  if (error) { console.error("❌ listContactStatuses:", error.message); return []; }
+  return (data || []).map(r => ({ status: r.status, total: Number(r.total) }));
 }
 
 module.exports = {
@@ -1152,5 +1171,5 @@ module.exports = {
   insertListLeads, loadListLeads, loadListLeadsPage,
   deleteList, countListLeads,
   // contatos
-  listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads,
+  listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads, listContactStatuses,
 };
