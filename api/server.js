@@ -1658,7 +1658,7 @@ app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
       .map(c => ({
         user_id:      parseInt(String(c.user_id).replace(/\.0+$/, '')),
         first_name:   c.first_name || null,
-        status:       c.status ? String(c.status).trim().slice(0, 50) : 'frio',
+        status:       c.status ? String(c.status).trim().toLowerCase().slice(0, 50) : 'frio',
         workspace_id: parseInt(workspace_id),
       }))
 
