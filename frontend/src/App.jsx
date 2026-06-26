@@ -6,14 +6,13 @@ import { Bots } from './pages/Bots'
 import { Campaigns } from './pages/Campaigns'
 import { Scheduled } from './pages/Scheduled'
 import { Sequences } from './pages/Sequences'
-import { Sheets } from './pages/Sheets'
 import { Templates } from './pages/Templates'
 import { Lists } from './pages/Lists'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
-  LayoutDashboard, Bot, Send, Calendar, FileSpreadsheet, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch
 } from 'lucide-react'
 
 const PAGES = [
@@ -23,11 +22,9 @@ const PAGES = [
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
   { id: 'lists',     label: 'Listas',       icon: Database },
   { id: 'bots',      label: 'Bots',         icon: Bot },
-  { id: 'sheets',    label: 'Planilhas',    icon: FileSpreadsheet },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
 ]
 
-// Páginas que suportam o atalho N → abre modal de criação
 const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates', 'sequences'])
 
 export default function App() {
@@ -155,7 +152,6 @@ export default function App() {
           {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'lists'     && <Lists toast={toast} />}
           {page === 'bots'      && <Bots toast={toast} />}
-          {page === 'sheets'    && <Sheets toast={toast} />}
           {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
         </div>
       </main>
