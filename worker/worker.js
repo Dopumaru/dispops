@@ -867,7 +867,7 @@ async function processSingleScheduled(sc) {
         'x-internal-key': INTERNAL_KEY,
       },
       body,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(120_000), // 2min — bases grandes com 40k+ contatos precisam de mais tempo
     })
 
     if (!res.ok) {
