@@ -387,7 +387,11 @@ export function Dashboard() {
                     <StatusBadge status={c.status} />
                     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="mono" style={{ fontSize: 10, color: 'var(--muted2)' }}>{c.id?.slice(0, 10)}…</span>
+                        <span style={{ fontSize: 12, color: 'var(--text)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                          {c.message
+                            ? c.message.replace(/<[^>]+>/g, '').slice(0, 55) + (c.message.replace(/<[^>]+>/g, '').length > 55 ? '…' : '')
+                            : c.id?.slice(0, 12) + '…'}
+                        </span>
                         <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
                           {fmtNum(c.sent)}/{fmtNum(c.leads_count)}
                         </span>
