@@ -1087,6 +1087,10 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
+    // Nota: NÃO verificamos o bot lock aqui — agendamentos futuros podem ser criados
+    // mesmo que o bot esteja disparando agora. O lock é verificado no momento do
+    // disparo real em /internal/schedule-dispatch.
+    // Aproveitamos para liberar locks órfãos silenciosamente se encontrarmos.
     const lockOwner = await getBotLockOwner(bot.token)
     if (lockOwner) {
       const ownerCampaign = await db.getCampaign(lockOwner)
@@ -1098,15 +1102,12 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
           owner:  lockOwner.slice(0, 8) + '…',
           status: ownerCampaign.status,
         })
-      } else {
-        log.warn('API', 'Agendamento bloqueado — bot com campanha em andamento', {
+      }
+      // Bot com campanha ativa: não bloqueia o agendamento futuro, apenas loga
+      else {
+        log.info('API', 'Bot com campanha ativa — agendamento futuro permitido', {
           bot:   '@' + (bot.username || bot.name),
           owner: lockOwner.slice(0, 8) + '…',
-        })
-        return res.status(409).json({
-          ok:    false,
-          error: `Bot @${bot.username || bot.name} está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde terminar antes de agendar.`,
-          conflictCampaignId: lockOwner,
         })
       }
     }
