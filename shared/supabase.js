@@ -757,7 +757,7 @@ async function getDashboardStats() {
       .select("id", { count: "exact", head: true }),
 
     db().from("dops_campaigns")
-      .select("id, sent, failed, status, created_at, type, duration_sec, leads_count")
+      .select("id, sent, failed, status, created_at, type, duration_sec, leads_count, message")
       .in("status", ["completed", "canceled", "failed"])
       .order("created_at", { ascending: false })
       .limit(5),
