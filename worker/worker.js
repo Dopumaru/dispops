@@ -191,10 +191,11 @@ function normalizeButtons(raw) {
     .slice(0, 4)
 }
 
-async function buildReplyMarkup(bot, tokenKey, buttons) {
+async function buildReplyMarkup(bot, tokenKey, buttons, botUsername = null) {
   const btns = normalizeButtons(buttons)
   if (!btns.length) return null
-  const username = await getBotUsername(bot, tokenKey)
+  // Usa username do job data primeiro — evita chamada à API do Telegram
+  const username = botUsername || await getBotUsername(bot, tokenKey)
   const row = []
   for (const b of btns) {
     if (b.type === 'url') {
@@ -374,7 +375,7 @@ async function sendTelegram(bot, tokenKey, payload) {
   }
 
   const reply_markup = caps.markup
-    ? await buildReplyMarkup(bot, tokenKey, payload.buttons)
+    ? await buildReplyMarkup(bot, tokenKey, payload.buttons, payload.botUsername || null)
     : null
 
   const baseOpts = {}
