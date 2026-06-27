@@ -1185,8 +1185,14 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       tipo:        resolvedFileType || 'text',
     })
 
+    // Retorna apenas campos essenciais — não serializa sc completo
+    // (pode conter leads_json grande que causa falha de serialização ou timeout)
     return res.json({
-      ok: true, scheduled: sc,
+      ok: true,
+      scheduledId:  sc.id,
+      label:        sc.label,
+      scheduled_at: sc.scheduled_at,
+      leads_count:  sc.leads_count,
       eta: estimatedSeconds ? {
         estimatedSeconds, estimatedFinishAt,
         currentRate: parseFloat(ratePerSec.toFixed(2)),
