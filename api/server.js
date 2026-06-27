@@ -361,7 +361,7 @@ async function fetchSheetsLeads(sheetsUrl, tagFilter = '') {
 // uso de memória estável mesmo em bases de 500k+ leads.
 const ENQUEUE_CHUNK = parseInt(process.env.ENQUEUE_CHUNK || '10000')
 
-async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
+async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0,
   steps = null }) {
 
@@ -419,6 +419,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, ratePerSecond,
           name: 'send',
           data: {
             campaignId, chatId: lead.id, botToken, text,
+            botUsername: botUsername || null,
             caption:   step.caption   || undefined,
             fileUrl:   step.fileUrl   || undefined,
             fileType:  step.fileType  || undefined,
@@ -798,7 +799,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
-        campaignId, leads, botToken: bot.token, ratePerSecond: ratePerSec,
+        campaignId, leads, botToken: bot.token, botUsername: bot.username || bot.name || null, ratePerSecond: ratePerSec,
         message: message || '', fileUrl: fileUrl || null, fileType: fileType || null,
         caption: caption || null, buttons, parseMode: parseMode || null,
       })
@@ -1870,7 +1871,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
-        campaignId, leads, botToken: bot.token,
+        campaignId, leads, botToken: bot.token, botUsername: bot.username || bot.name || null,
         ratePerSecond: ratePerSec,
         jitterMs: 0,
         steps: normalizedSteps,
