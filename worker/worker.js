@@ -588,6 +588,33 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
     log.error('WORKER', 'Erro ao processar blocked_users', { erro: e.message })
   }
 
+  // Reengajamento: contatos que estavam 'bloqueado' e receberam mensagem com
+  // sucesso nesta campanha voltam para 'frio' — sinal de que voltaram a
+  // interagir com o bot.
+  try {
+    const reengageFlagKey = `dispops:campaign:${campaignId}:reengage`
+    const reengagedKey    = `dispops:campaign:${campaignId}:reengaged_users`
+    const reengagedIds    = await redis.smembers(reengagedKey)
+    if (reengagedIds.length > 0) {
+      const bot = jobBotToken ? await db.getBotByToken(jobBotToken) : null
+      if (bot?.workspace_id) {
+        const validIds = reengagedIds.filter(id => /^\d+$/.test(id))
+        const restored = await db.restoreContactsFromBlocked(validIds, bot.workspace_id).catch(e => {
+          log.error('WORKER', 'Erro ao reverter contatos reengajados', { erro: e.message })
+          return 0
+        })
+        log.info('WORKER', 'Contatos reengajados (bloqueado → status anterior)', {
+          id:         campaignId.slice(0, 8) + '…',
+          quantidade: restored,
+        })
+      }
+      await redis.del(reengagedKey)
+    }
+    await redis.del(reengageFlagKey)
+  } catch (e) {
+    log.error('WORKER', 'Erro ao processar reengaged_users', { erro: e.message })
+  }
+
   if (status === 'completed') {
     log.ok('WORKER', 'Campanha concluída', {
       id:        campaignId.slice(0, 8) + '…',
@@ -715,6 +742,15 @@ const worker = new Worker(
       await incCampaign(campaignId, 'sent')
       await onSuccess(tokenKey)
       await logCampaignProgress(campaignId)
+
+      // Reengajamento: se esta campanha dispara só para 'bloqueado' e o envio
+      // teve sucesso, o lead voltou a receber mensagens — acumula para
+      // reverter o status para 'frio' em lote ao final da campanha.
+      const isReengage = await redis.get(`dispops:campaign:${campaignId}:reengage`)
+      if (isReengage) {
+        await redis.sadd(`dispops:campaign:${campaignId}:reengaged_users`, String(data.chatId))
+      }
+
       return r
 
     } catch (err) {
