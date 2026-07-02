@@ -1153,6 +1153,16 @@ async function loadContactLeads(workspaceId, statuses = null) {
   return all;
 }
 
+async function restoreContactsFromBlocked(userIds, workspaceId) {
+  if (!enabled() || !userIds.length) return 0;
+  const { data, error } = await db().rpc("restore_contacts_from_blocked", {
+    p_user_ids: userIds.map(id => parseInt(id)),
+    p_workspace_id: parseInt(workspaceId),
+  });
+  if (error) { console.error("❌ restoreContactsFromBlocked:", error.message); return 0; }
+  return data || 0;
+}
+
 async function listContactStatuses(workspaceId) {
   if (!enabled()) return [];
   const { data, error } = await db().rpc("list_contact_statuses", {
@@ -1191,5 +1201,5 @@ module.exports = {
   insertListLeads, loadListLeads, loadListLeadsPage,
   deleteList, countListLeads,
   // contatos
-  listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads, listContactStatuses,
+  listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads, listContactStatuses, restoreContactsFromBlocked,
 };
