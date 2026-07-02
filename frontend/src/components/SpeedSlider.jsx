@@ -1,23 +1,14 @@
 import { Zap } from 'lucide-react'
 
-/**
- * SpeedSlider — controle de velocidade com 3 ticks (mínimo, meio, máximo)
- *
- * Props:
- *  fileType   : string  — 'text' | 'photo' | 'video' | ...
- *  value      : number  — ratePerSecond atual
- *  onChange   : fn(number)
- */
-
 const LIMITS = {
-  text:       { min: 5,  max: 28 },
-  photo:      { min: 3,  max: 15 },
-  video:      { min: 2,  max: 15 },
-  audio:      { min: 2,  max: 15 },
-  voice:      { min: 2,  max: 15 },
-  document:   { min: 2,  max: 15 },
-  animation:  { min: 2,  max: 15 },
-  video_note: { min: 1,  max: 15 },
+  text:       { min: 5,  max: 30 },
+  photo:      { min: 3,  max: 25 },
+  video:      { min: 2,  max: 25 },
+  audio:      { min: 2,  max: 25 },
+  voice:      { min: 2,  max: 25 },
+  document:   { min: 2,  max: 25 },
+  animation:  { min: 2,  max: 25 },
+  video_note: { min: 1,  max: 25 },
 }
 
 export function getDefaultRate(fileType) {
@@ -67,7 +58,6 @@ export function SpeedSlider({ fileType = 'text', value, onChange }) {
         </div>
       </div>
 
-      {/* Slider */}
       <div style={{ position: 'relative', padding: '2px 0 18px' }}>
         <input
           type="range"
@@ -88,7 +78,6 @@ export function SpeedSlider({ fileType = 'text', value, onChange }) {
           }}
         />
 
-        {/* Ticks */}
         <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, display: 'flex', justifyContent: 'space-between' }}>
           {ticks.map(t => {
             const tickPct = ((t.val - min) / (max - min)) * 100
