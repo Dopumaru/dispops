@@ -806,7 +806,9 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
     })
 
-    if (source === 'contacts') await markReengageIfApplicable(campaignId, contactStatuses)
+    if (source === 'contacts') {
+      await markReengageIfApplicable(campaignId, parseContactStatuses(req.body.contactStatuses || req.body.contactStatus))
+    }
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
