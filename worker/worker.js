@@ -303,6 +303,23 @@ function resolveParseMode(payload, text, caption) {
 
 // ── Erros fatais do Telegram ──────────────────────────────────────────────────────────
 
+// Erros que indicam especificamente que o USUÁRIO bloqueou o bot ou desativou a conta
+// (subconjunto de FATAL_REGEX — usado para marcar status='bloqueado' no dops_contacts)
+const BLOCKED_USER_REGEX = new RegExp(
+  [
+    'blocked\\s+by\\s+the\\s+user',
+    'user\\s+is\\s+deactivated',
+    'bot\\s+was\\s+blocked',
+  ].join('|'),
+  'i'
+)
+
+function isBlockedUserError(err) {
+  const msg  = err?.message || ''
+  const desc = err?.response?.body?.description || err?.response?.description || ''
+  return BLOCKED_USER_REGEX.test(msg) || BLOCKED_USER_REGEX.test(desc)
+}
+
 const FATAL_REGEX = new RegExp(
   [
     'blocked\\s+by\\s+the\\s+user',
@@ -537,6 +554,40 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
   const total      = sent + failed + canceled
   const successPct = total > 0 ? Math.round((sent / total) * 100) : 0
 
+  // Marca como 'bloqueado' no dops_contacts todos os leads que bloquearam o bot
+  // ou desativaram a conta durante esta campanha — evita que sejam disparados
+  // novamente em campanhas futuras. Processado em lote ao final para não
+  // sobrecarregar o Supabase durante o dispatch.
+  try {
+    const blockedKey = `dispops:campaign:${campaignId}:blocked_users`
+    const blockedIds = await redis.smembers(blockedKey)
+    if (blockedIds.length > 0) {
+      const bot = jobBotToken ? await db.getBotByToken(jobBotToken) : null
+      if (bot?.workspace_id) {
+        const rows = blockedIds
+          .filter(id => /^\d+$/.test(id))
+          .map(id => ({
+            user_id:      parseInt(id),
+            workspace_id: parseInt(bot.workspace_id),
+            status:       'bloqueado',
+          }))
+        const CHUNK = 500
+        for (let i = 0; i < rows.length; i += CHUNK) {
+          await db.upsertContacts(rows.slice(i, i + CHUNK)).catch(e =>
+            log.error('WORKER', 'Erro ao marcar contatos bloqueados', { erro: e.message })
+          )
+        }
+        log.info('WORKER', 'Contatos marcados como bloqueados', {
+          id:         campaignId.slice(0, 8) + '…',
+          quantidade: rows.length,
+        })
+      }
+      await redis.del(blockedKey)
+    }
+  } catch (e) {
+    log.error('WORKER', 'Erro ao processar blocked_users', { erro: e.message })
+  }
+
   if (status === 'completed') {
     log.ok('WORKER', 'Campanha concluída', {
       id:        campaignId.slice(0, 8) + '…',
@@ -688,6 +739,12 @@ const worker = new Worker(
       if (err?._forceFatal || isFatalTelegramError(err)) {
         // Acumula falhas fatais silenciosamente — loga em batch a cada 500 para não spam
         await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId))
+        // Se o usuário bloqueou o bot ou desativou a conta, acumula separadamente
+        // para atualizar o status no dops_contacts ao final da campanha (evita
+        // que esses leads continuem sendo disparados em campanhas futuras)
+        if (isBlockedUserError(err)) {
+          await redis.sadd(`dispops:campaign:${campaignId}:blocked_users`, String(data.chatId))
+        }
         await incCampaign(campaignId, 'failed')
         const failCount = await redis.llen(`dispops:campaign:${campaignId}:failures`)
         const batchKey  = `dispops:campaign:${campaignId}:fatal_batch_log`
