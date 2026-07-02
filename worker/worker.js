@@ -52,7 +52,7 @@ const sharedQueue = new BullQueue('dispops', { connection: makeRedis() })
 // ── AIMD ────────────────────────────────────────────────────────────────────
 
 const AIMD_MIN            = 1
-const AIMD_MAX            = 28
+const AIMD_MAX            = 30
 const AIMD_STEP           = 1
 const AIMD_FACTOR         = 0.5
 const AIMD_INCREASE_EVERY = 10
