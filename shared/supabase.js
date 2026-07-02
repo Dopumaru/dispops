@@ -679,6 +679,7 @@ async function rescheduleIfRecurring(campaignId) {
       sheets_url:           sc.sheets_url,
       sheets_tag:           sc.sheets_tag,
       list_id:              sc.list_id || null,
+      contact_status:       sc.contact_status || null,
       leads_count:          sc.leads_count,
       rate_per_sec:         sc.rate_per_sec,
       status:               "pending",
