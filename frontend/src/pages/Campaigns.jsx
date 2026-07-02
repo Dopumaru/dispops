@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users } from 'lucide-react'
+import { MsgEditor } from '../components/MessageEditor'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -174,40 +175,6 @@ function renderTelegramHtml(t) {
     .replace(/<s>([\s\S]*?)<\/s>/g, '<s>$1</s>')
     .replace(/<code>([\s\S]*?)<\/code>/g, '<code style="background:rgba(255,255,255,0.08);padding:1px 6px;border-radius:4px;font-family:var(--mono);font-size:12px">$1</code>')
     .replace(/\n/g, '<br/>')
-}
-
-export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
-  const ref = useRef()
-  function wrap(open, close) {
-    const el = ref.current; if (!el) return
-    const s = el.selectionStart, e = el.selectionEnd, sel = el.value.slice(s, e)
-    onChange(el.value.slice(0, s) + open + sel + close + el.value.slice(e))
-    setTimeout(() => { el.focus(); el.selectionStart = s + open.length; el.selectionEnd = s + open.length + sel.length }, 0)
-  }
-  const btns = [
-    { l: 'B',  title: 'Negrito',    o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
-    { l: 'I',  title: 'Itálico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
-    { l: 'U',  title: 'Sublinhado', o: '<u>',    c: '</u>',    s: { textDecoration: 'underline' } },
-    { l: 'S',  title: 'Tachado',    o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
-    { l: '<>', title: 'Código',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
-  ]
-  return (
-    <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)' }}>
-      <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)' }}>
-        {btns.map(b => (
-          <button key={b.l} type="button" title={b.title}
-            onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
-            style={{ ...b.s, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--muted)', fontSize: 12, transition: 'all 0.1s' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
-          >{b.l}</button>
-        ))}
-      </div>
-      <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
-        style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
-      />
-    </div>
-  )
 }
 
 function MediaChip({ icon, label }) {
