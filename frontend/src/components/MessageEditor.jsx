@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { Eye, X, Image, Video, Mic, FileText, Send, Upload } from 'lucide-react'
 import { validateTelegramHtml } from '../lib/htmlValidator'
+import Picker from '@emoji-mart/react'
+import data from '@emoji-mart/data'
 
 function renderTelegramHtml(t) {
   if (!t) return ''
@@ -17,9 +19,6 @@ function renderTelegramHtml(t) {
 // ── Emoji Data (965 emojis com busca em português) ────────────────────────────
 // Formato: [emoji, categoria_icon, keywords]
 // Total: 965 emojis
-import Picker from '@emoji-mart/react'
-import data from '@emoji-mart/data'
-
 // ── EmojiPicker com emoji-mart (4000+ emojis, busca integrada) ─────────────
 function EmojiPicker({ anchorRef, onSelect, onClose }) {
   const [pos, setPos] = useState({ top: 0, left: 0 })
