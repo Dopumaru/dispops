@@ -510,6 +510,15 @@ function parseContactStatuses(raw) {
   }
 }
 
+// Marca no Redis que esta campanha é de reengajamento (disparo só para 'bloqueado').
+// O worker usa essa flag para, em caso de envio bem-sucedido, voltar o status
+// do contato para 'frio' — sinal de que ele voltou a receber mensagens do bot.
+async function markReengageIfApplicable(campaignId, contactStatuses) {
+  if (!contactStatuses || contactStatuses.length !== 1) return
+  if (contactStatuses[0].toLowerCase().trim() !== 'bloqueado') return
+  await redis.set(`dispops:campaign:${campaignId}:reengage`, '1', 'EX', 86400)
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────────────
 app.post('/api/auth/login', loginLimiter, async (req, res) => {
   const { password } = req.body
@@ -796,6 +805,8 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
     })
+
+    if (source === 'contacts') await markReengageIfApplicable(campaignId, contactStatuses)
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
@@ -1564,6 +1575,8 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
 
     await db.updateScheduledStatus(scheduleId, 'running', { leads_count: leads.length, campaign_id: campaignId })
 
+    if (sc.leads_source === 'contacts') await markReengageIfApplicable(campaignId, parseContactStatuses(sc.contact_status))
+
     const effectiveRps = resolveRps(sc.rate_per_sec, sc.file_type)
 
     // Cria o registro na tabela dops_campaigns para que o monitor e os
@@ -1867,6 +1880,10 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
         ok: false,
         error: 'Falha ao criar campanha. Verifique se o SQL da migration foi aplicado no Supabase.',
       })
+    }
+
+    if (source === 'contacts') {
+      await markReengageIfApplicable(campaignId, parseContactStatuses(req.body.contactStatuses || req.body.contactStatus))
     }
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
