@@ -666,6 +666,8 @@ export function Campaigns({ toast, registerNew }) {
 
   // CSV
   const [sheetsId, setSheetsId]         = useState('')
+  const [csvFile, setCsvFile]           = useState(null)
+  const [csvLeadsCount, setCsvLeadsCount] = useState(null)
 
   // Lista
   const [listId, setListId] = useState('')
@@ -1028,7 +1030,7 @@ useEffect(() => {
                   </button>
                 </div>
               </div>
-              <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" />
+              <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" botId={form.botId} />
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 10px' }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>Botões inline</span>
