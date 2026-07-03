@@ -63,6 +63,10 @@ export const api = {
   // Dashboard
   getDashboard: () => req('GET', '/api/dashboard'),
 
+  // IA — geração de copy
+  generateCopy: (prompt, botId) => req('POST', '/api/generate-copy', { prompt, botId }),
+  updateBotPersona: (id, ai_persona) => req('PATCH', `/api/bots/${id}`, { ai_persona }),
+
   // Templates
   listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),
