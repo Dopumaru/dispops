@@ -3,8 +3,13 @@ import { createPortal } from 'react-dom'
 import { Eye, X, Image, Video, Mic, FileText, Send, Upload, Sparkles, Loader } from 'lucide-react'
 import { validateTelegramHtml } from '../lib/htmlValidator'
 import { api } from '../lib/api'
-import Picker from '@emoji-mart/react'
-import data from '@emoji-mart/data'
+import { lazy, Suspense } from 'react'
+const Picker = lazy(() => import('@emoji-mart/react'))
+let emojiDataPromise = null
+function loadEmojiData() {
+  if (!emojiDataPromise) emojiDataPromise = import('@emoji-mart/data').then(m => m.default)
+  return emojiDataPromise
+}
 
 function renderTelegramHtml(t) {
   if (!t) return ''
@@ -23,7 +28,12 @@ function renderTelegramHtml(t) {
 // ── EmojiPicker com emoji-mart (4000+ emojis, busca integrada) ─────────────
 function EmojiPicker({ anchorRef, onSelect, onClose }) {
   const [pos, setPos] = useState({ top: 0, left: 0 })
+  const [emojiData, setEmojiData] = useState(null)
   const containerRef  = useRef()
+
+  useEffect(() => {
+    loadEmojiData().then(setEmojiData)
+  }, [])
 
   useEffect(() => {
     if (anchorRef?.current) {
@@ -41,8 +51,14 @@ function EmojiPicker({ anchorRef, onSelect, onClose }) {
 
   return createPortal(
     <div ref={containerRef} style={{ position: 'fixed', top: pos.top, left: pos.left, zIndex: 99999 }}>
+      {!emojiData ? (
+        <div style={{ width: 320, height: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, color: 'var(--muted)', fontSize: 12 }}>
+          Carregando emojis…
+        </div>
+      ) : (
+      <Suspense fallback={null}>
       <Picker
-        data={data}
+        data={emojiData}
         onEmojiSelect={emoji => { onSelect(emoji.native); onClose() }}
         locale="pt"
         theme="dark"
@@ -54,6 +70,8 @@ function EmojiPicker({ anchorRef, onSelect, onClose }) {
         emojiButtonSize={34}
         maxFrequentRows={2}
       />
+      </Suspense>
+      )}
     </div>,
     document.body
   )
