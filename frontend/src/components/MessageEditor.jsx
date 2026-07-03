@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import { Eye, X, Image, Video, Mic, FileText, Send, Upload } from 'lucide-react'
+import { Eye, X, Image, Video, Mic, FileText, Send, Upload, Sparkles, Loader } from 'lucide-react'
 import { validateTelegramHtml } from '../lib/htmlValidator'
+import { api } from '../lib/api'
 import Picker from '@emoji-mart/react'
 import data from '@emoji-mart/data'
 
@@ -58,11 +59,65 @@ function EmojiPicker({ anchorRef, onSelect, onClose }) {
   )
 }
 
+// ── AiCopyModal ───────────────────────────────────────────────────────────────
+function AiCopyModal({ onInsert, onClose, botId = null }) {
+  const [prompt, setPrompt]   = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError]     = useState(null)
+
+  async function handleGenerate() {
+    if (!prompt.trim() || loading) return
+    setLoading(true); setError(null)
+    try {
+      const r = await api.generateCopy(prompt.trim(), botId)
+      onInsert(r.text)
+      onClose()
+    } catch (e) {
+      setError(e.message || 'Erro ao gerar copy')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return createPortal(
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, width: '100%', maxWidth: 440, padding: 16, boxShadow: '0 12px 40px rgba(0,0,0,0.5)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
+            <Sparkles size={14} color="var(--accent)" /> Gerar copy com IA
+          </div>
+          <button type="button" onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
+            <X size={16} />
+          </button>
+        </div>
+        <textarea
+          value={prompt}
+          onChange={e => setPrompt(e.target.value)}
+          placeholder="Ex: mensagem chamando para live às 20h com bônus de boas-vindas, tom animado"
+          autoFocus
+          style={{ width: '100%', minHeight: 80, padding: '8px 10px', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontSize: 13, lineHeight: 1.5, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box' }}
+        />
+        {error && <div style={{ fontSize: 12, color: 'var(--danger, #f66)', marginTop: 6 }}>{error}</div>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          <button type="button" onClick={onClose} className="btn btn-ghost btn-sm">Cancelar</button>
+          <button type="button" onClick={handleGenerate} disabled={loading || !prompt.trim()} className="btn btn-primary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {loading ? <Loader size={13} className="spin" /> : <Sparkles size={13} />}
+            {loading ? 'Gerando...' : 'Gerar'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 // ── MsgEditor ─────────────────────────────────────────────────────────────────
 
-export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
+export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId = null }) {
   const ref               = useRef()
   const [showEmoji, setShowEmoji] = useState(false)
+  const [showAiModal, setShowAiModal] = useState(false)
   const emojiBtnRef = useRef()
 
   const htmlWarning = useMemo(() => {
@@ -118,6 +173,24 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
           </button>
 
           {showEmoji && <EmojiPicker anchorRef={emojiBtnRef} onSelect={insertEmoji} onClose={() => setShowEmoji(false)} />}
+
+          <div style={{ width: 1, background: 'var(--border)', margin: '2px 4px' }} />
+
+          <button type="button" title="Gerar copy com IA"
+            onMouseDown={e => { e.preventDefault(); setShowAiModal(true) }}
+            style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--accent)', fontSize: 11, fontWeight: 600, transition: 'all 0.1s' }}
+            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)' }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }}>
+            <Sparkles size={12} /> IA
+          </button>
+
+          {showAiModal && (
+            <AiCopyModal
+              botId={botId}
+              onInsert={text => onChange(text)}
+              onClose={() => setShowAiModal(false)}
+            />
+          )}
         </div>
         <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
           style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
