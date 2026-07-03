@@ -1369,6 +1369,53 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 })
 
 // ── Dashboard ──────────────────────────────────────────────────────────────────────────────
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
+const GEMINI_MODEL   = 'gemini-2.0-flash'
+
+app.post('/api/generate-copy', requireAuth, async (req, res) => {
+  try {
+    if (!GEMINI_API_KEY) return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY não configurada' })
+    const { prompt, botId } = req.body
+    if (!prompt || !prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt obrigatório' })
+
+    let persona = ''
+    if (botId) {
+      const bot = await db.getBot(botId)
+      if (bot?.ai_persona) persona = `\nPersona/tom obrigatório para este bot: ${bot.ai_persona}`
+    }
+
+    const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
+Regras: use apenas tags HTML suportadas pelo Telegram (<b>, <i>, <u>, <s>, <code>), use emojis com moderação,
+use {first_name} quando fizer sentido personalizar, seja direto e persuasivo, sem saudações genéricas tipo "Olá!".${persona}
+Responda APENAS com o texto da mensagem, sem explicações, sem markdown, sem aspas envolvendo o texto.`
+
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ parts: [{ text: prompt.trim() }] }],
+          generationConfig: { temperature: 0.9, maxOutputTokens: 400 },
+        }),
+        signal: AbortSignal.timeout(20_000),
+      }
+    )
+    const data = await r.json()
+    if (!r.ok) {
+      log.error('API', 'generate-copy Gemini erro', { erro: data?.error?.message || 'erro desconhecido' })
+      return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar copy' })
+    }
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || ''
+    if (!text) return res.status(502).json({ ok: false, error: 'IA não retornou texto' })
+    return res.json({ ok: true, text })
+  } catch (e) {
+    log.error('API', 'POST /api/generate-copy', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.get('/api/dashboard', requireAuth, async (req, res) => {
   try { return res.json({ ok: true, ...(await db.getDashboardStats()) }) }
   catch (e) {
