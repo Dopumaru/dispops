@@ -1376,11 +1376,25 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL   = 'gemini-flash-latest'
 
+const GEMINI_DAILY_LIMIT = 1500
+
+app.get('/api/generate-copy/usage', requireAuth, async (req, res) => {
+  try {
+    const key = `dispops:gemini_usage:${new Date().toISOString().slice(0, 10)}`
+    const used = parseInt(await redis.get(key)) || 0
+    return res.json({ ok: true, used, limit: GEMINI_DAILY_LIMIT })
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.post('/api/generate-copy', requireAuth, async (req, res) => {
   try {
     if (!GEMINI_API_KEY) return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY não configurada' })
     const { prompt, botId } = req.body
     if (!prompt || !prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt obrigatório' })
+
+    const usageKey = `dispops:gemini_usage:${new Date().toISOString().slice(0, 10)}`
 
     let persona = ''
     if (botId) {
@@ -1413,7 +1427,11 @@ Responda APENAS com o texto da mensagem, sem explicações, sem markdown, sem as
     }
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || ''
     if (!text) return res.status(502).json({ ok: false, error: 'IA não retornou texto' })
-    return res.json({ ok: true, text })
+
+    const used = await redis.incr(usageKey)
+    await redis.expire(usageKey, 172800) // 48h, cobre virada de dia com folga
+
+    return res.json({ ok: true, text, usage: { used, limit: GEMINI_DAILY_LIMIT } })
   } catch (e) {
     log.error('API', 'POST /api/generate-copy', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
