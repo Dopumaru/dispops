@@ -1370,7 +1370,7 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 
 // ── Dashboard ──────────────────────────────────────────────────────────────────────────────
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-const GEMINI_MODEL   = 'gemini-2.0-flash'
+const GEMINI_MODEL   = 'gemini-1.5-flash'
 
 app.post('/api/generate-copy', requireAuth, async (req, res) => {
   try {
