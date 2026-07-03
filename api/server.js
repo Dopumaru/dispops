@@ -638,7 +638,7 @@ app.get('/api/bots/workspaces', requireAuth, async (req, res) => {
 app.patch('/api/bots/:id', requireAuth, async (req, res) => {
   try {
     const { name, workspace_id } = req.body
-    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color })
+    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color, ai_persona: req.body.ai_persona })
     return res.json({ ok: true, bot })
   } catch (e) {
     log.error('API', 'PATCH /api/bots/:id', { erro: e.message })
