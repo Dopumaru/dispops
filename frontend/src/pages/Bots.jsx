@@ -12,6 +12,7 @@ export function Bots({ toast }) {
   const [name, setName]           = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
   const [color, setColor]             = useState('')
+  const [aiPersona, setAiPersona]     = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
 
@@ -26,7 +27,7 @@ export function Bots({ toast }) {
   }
 
   function openCreate() {
-    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setModal(true)
+    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setAiPersona(''); setModal(true)
   }
 
   function openEdit(bot) {
@@ -34,6 +35,7 @@ export function Bots({ toast }) {
     setName(bot.name || '')
     setWorkspaceId(bot.workspace_id ? String(bot.workspace_id) : '')
     setColor(bot.color || '')
+    setAiPersona(bot.ai_persona || '')
     setModal(true)
   }
 
@@ -53,7 +55,7 @@ export function Bots({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null })
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null })
       toast('Bot atualizado', 'ok')
       setModal(false); setEditTarget(null)
       load()
@@ -243,6 +245,23 @@ export function Bots({ toast }) {
                     Exibida no calendário de agendamentos
                   </div>
                 </div>
+                {editTarget && (
+                  <div className="form-group">
+                    <label className="label">
+                      Persona da IA <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                    </label>
+                    <textarea
+                      className="input"
+                      placeholder="Ex: tom animado, urgência, gírias de apostador, emojis de fogo e dinheiro"
+                      value={aiPersona}
+                      onChange={e => setAiPersona(e.target.value)}
+                      style={{ minHeight: 70, resize: 'vertical', fontFamily: 'var(--font)' }}
+                    />
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                      Define o tom/estilo que a IA usa ao gerar copy para este bot
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-ghost" onClick={() => setModal(false)}>Cancelar</button>
