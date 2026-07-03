@@ -1216,7 +1216,7 @@ export function Scheduled({ toast, registerNew }) {
                     <BookTemplate size={13} /> Templates
                   </button>
                 </div>
-                <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." />
+                <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." botId={form.botId} />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
