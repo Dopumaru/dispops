@@ -82,6 +82,11 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
   const [prompt, setPrompt]   = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState(null)
+  const [usage, setUsage]     = useState(null)
+
+  useEffect(() => {
+    api.getCopyUsage().then(setUsage).catch(() => {})
+  }, [])
 
   async function handleGenerate() {
     if (!prompt.trim() || loading) return
@@ -89,6 +94,7 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
     try {
       const r = await api.generateCopy(prompt.trim(), botId)
       onInsert(r.text)
+      if (r.usage) setUsage(r.usage)
       onClose()
     } catch (e) {
       setError(e.message || 'Erro ao gerar copy')
@@ -104,6 +110,11 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
             <Sparkles size={14} color="var(--accent)" /> Gerar copy com IA
+            {usage && (
+              <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', marginLeft: 4 }}>
+                ({usage.used}/{usage.limit} hoje)
+              </span>
+            )}
           </div>
           <button type="button" onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
             <X size={16} />
