@@ -1098,6 +1098,9 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     if (!botId || !scheduledAt)
       return res.status(400).json({ ok: false, error: 'botId e scheduledAt obrigatórios' })
 
+    if ((isRecurring === 'true' || isRecurring === true) && !recurrenceTime)
+      return res.status(400).json({ ok: false, error: 'recurrenceTime obrigatório para agendamentos recorrentes' })
+
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
 
