@@ -448,6 +448,10 @@ async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null
       total:     leads.length,
       etapas:    effectiveSteps.length,
     })
+
+    // Libera o event loop entre chunks — evita que o enqueue de campanhas
+    // grandes (100k+ leads) bloqueie outras requisições (polling de status, etc.)
+    await new Promise(resolve => setImmediate(resolve))
   }
 
   // ETA correto para sequências:
