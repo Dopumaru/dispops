@@ -1468,8 +1468,9 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
     }
 
     const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
-Regras: use apenas tags HTML suportadas pelo Telegram (<b>, <i>, <u>, <s>, <code>), use emojis com moderação,
-use {first_name} quando fizer sentido personalizar, seja direto e persuasivo, use o tamanho que a mensagem pedir sem enrolar,
+Regras: use tags HTML (<b>, <i>, <u>, <s>, <code>) para destacar valores/urgência sempre que fizer sentido — prefira usar a não usar.
+Use emojis relevantes com frequência (geralmente 1-3), sem exagerar. {first_name} quando fizer sentido personalizar.
+Seja direto e persuasivo, use o tamanho que a mensagem pedir sem enrolar,
 sem saudações genéricas tipo "Olá!", sem enumerar todos os fatos disponíveis, só o essencial para converter.${persona}
 
 Se o prompt pedir ou fizer sentido ter botão(ões) (chamada para ação, link, ir para algo), inclua um bloco por botão pedido
