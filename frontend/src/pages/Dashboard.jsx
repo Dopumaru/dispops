@@ -467,6 +467,9 @@ export function Dashboard() {
                       </td>
                       <td className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
                         {fmtNum(w.totalContacts)}
+                        {w.blockedCount > 0 && (
+                          <span style={{ color: 'var(--red)', marginLeft: 6 }}>({fmtNum(w.blockedCount)} bloq.)</span>
+                        )}
                       </td>
                     </tr>
                   )
