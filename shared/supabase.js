@@ -772,6 +772,7 @@ async function getWorkspaceHealth() {
       label:         w.label,
       successRate:   (w.sent + w.failed) > 0 ? Math.round((w.sent / (w.sent + w.failed)) * 100) : null,
       blockRate:     w.total > 0 ? Math.round((w.bloqueado / w.total) * 100) : null,
+      blockedCount:  w.bloqueado,
       sent:          w.sent,
       failed:        w.failed,
       totalContacts: w.total,
