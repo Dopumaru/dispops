@@ -14,6 +14,7 @@ export function Bots({ toast }) {
   const [color, setColor]             = useState('')
   const [aiPersona, setAiPersona]     = useState('')
   const [aiKnowledge, setAiKnowledge] = useState('')
+  const [aiMaxParagraphs, setAiMaxParagraphs] = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
 
@@ -38,6 +39,7 @@ export function Bots({ toast }) {
     setColor(bot.color || '')
     setAiPersona(bot.ai_persona || '')
     setAiKnowledge(bot.ai_knowledge || '')
+    setAiMaxParagraphs(bot.ai_max_paragraphs ? String(bot.ai_max_paragraphs) : '')
     setModal(true)
   }
 
@@ -57,7 +59,7 @@ export function Bots({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null, ai_knowledge: aiKnowledge || null })
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null, ai_knowledge: aiKnowledge || null, ai_max_paragraphs: aiMaxParagraphs ? parseInt(aiMaxParagraphs) : null })
       toast('Bot atualizado', 'ok')
       setModal(false); setEditTarget(null)
       load()
@@ -278,6 +280,26 @@ export function Bots({ toast }) {
                     />
                     <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
                       Fatos e informações que a IA deve usar corretamente (nomes, valores, regras) — evita invenções
+                    </div>
+                  </div>
+                )}
+                {editTarget && (
+                  <div className="form-group">
+                    <label className="label">
+                      Limite de parágrafos <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                    </label>
+                    <input
+                      className="input"
+                      type="number"
+                      min="1"
+                      max="10"
+                      placeholder="Ex: 2"
+                      value={aiMaxParagraphs}
+                      onChange={e => setAiMaxParagraphs(e.target.value)}
+                      style={{ maxWidth: 100 }}
+                    />
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                      Máximo de parágrafos que a IA pode usar ao gerar copy para este bot
                     </div>
                   </div>
                 )}
