@@ -36,7 +36,7 @@ export function DeskPet() {
           setVy(v => v + 0.0018 * dt)
           const ny = prev.y + vy * dt
           if (ny >= h - 40) {
-            setMode('floor'); setVy(0); setDir(1)
+            setMode('floor'); setVy(0); setDir(Math.random() < 0.5 ? 1 : -1)
             setDizzy(true)
             setTimeout(() => setDizzy(false), 1200)
             return { x: prev.x, y: h - 40 }
@@ -87,10 +87,10 @@ export function DeskPet() {
   useEffect(() => {
     function slipRandomly() {
       if (mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling') {
-        if (Math.random() < 0.4) { setMode('falling'); setVy(0.15) }
+        if (Math.random() < 0.15) { setMode('falling'); setVy(0.15) }
       }
     }
-    const t = setInterval(slipRandomly, 4000)
+    const t = setInterval(slipRandomly, 7000)
     return () => clearInterval(t)
   }, [mode])
 
@@ -156,7 +156,7 @@ export function DeskPet() {
 
   const isAirborne = mode === 'dragging' || mode === 'falling'
   // Rotação visual conforme a parede/teto em que está andando
-  const rotation = mode === 'wallLeft' ? 90 : mode === 'wallRight' ? -90 : mode === 'ceiling' ? 180 : 0
+  const rotation = mode === 'wallLeft' ? -90 : mode === 'wallRight' ? 90 : mode === 'ceiling' ? 180 : 0
   // scaleX aplicado no eixo de movimento local (antes da rotação) para não inverter o texto do balão
   const flip = dir
   // Ao rotacionar 90/-90/180, o sprite fica "de costas" pro movimento — corrige com scaleY extra
