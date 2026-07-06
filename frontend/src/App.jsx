@@ -7,12 +7,13 @@ import { Campaigns } from './pages/Campaigns'
 import { Scheduled } from './pages/Scheduled'
 import { Sequences } from './pages/Sequences'
 import { Templates } from './pages/Templates'
+import { ImageGen } from './pages/ImageGen'
 import { Lists } from './pages/Lists'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon
 } from 'lucide-react'
 
 const PAGES = [
@@ -23,6 +24,7 @@ const PAGES = [
   { id: 'lists',     label: 'Listas',       icon: Database },
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
+  { id: 'images',    label: 'Imagens',      icon: ImageIcon },
 ]
 
 const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates', 'sequences'])
@@ -153,6 +155,7 @@ export default function App() {
           {page === 'lists'     && <Lists toast={toast} />}
           {page === 'bots'      && <Bots toast={toast} />}
           {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+          {page === 'images'    && <ImageGen toast={toast} />}
         </div>
       </main>
 
