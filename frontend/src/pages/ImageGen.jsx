@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Image as ImageIcon, Wand2, Download, Loader, FlaskConical, Upload, X } from 'lucide-react'
 import { api } from '../lib/api'
 
@@ -8,7 +8,12 @@ export function ImageGen({ toast }) {
   const [refPreview, setRefPreview] = useState(null)
   const [loading, setLoading]   = useState(false)
   const [imageUrl, setImageUrl] = useState(null)
+  const [usage, setUsage]       = useState(null)
   const fileRef = useRef()
+
+  useEffect(() => {
+    api.getImageUsage().then(setUsage).catch(() => {})
+  }, [])
 
   function onPickFile(e) {
     const f = e.target.files?.[0]
@@ -32,6 +37,7 @@ export function ImageGen({ toast }) {
       if (refFile) fd.append('referenceImage', refFile)
       const r = await api.generateImage(fd)
       setImageUrl(`data:${r.mimeType};base64,${r.imageBase64}`)
+      if (r.usage) setUsage(r.usage)
     } catch (e) {
       toast(e.message || 'Erro ao gerar imagem', 'err')
     } finally {
@@ -51,6 +57,11 @@ export function ImageGen({ toast }) {
           </div>
           <div className="page-sub">Geração de imagens com IA — aceita imagem de referência</div>
         </div>
+        {usage && (
+          <span style={{ fontSize: 12, color: usage.used >= usage.limit ? 'var(--red)' : 'var(--muted)' }}>
+            {usage.used}/{usage.limit} hoje
+          </span>
+        )}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: 20, alignItems: 'start' }}>
