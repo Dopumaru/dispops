@@ -1400,13 +1400,21 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
     if (botId) {
       const bot = await db.getBot(botId)
       if (bot?.ai_persona)   persona += `\nPersona/tom obrigatório para este bot: ${bot.ai_persona}`
-      if (bot?.ai_knowledge) persona += `\nBase de conhecimento sobre este bot/oferta (use como fonte de fatos, não invente informação diferente): ${bot.ai_knowledge}`
+      if (bot?.ai_knowledge) persona += `\nBase de conhecimento (use SOMENTE se o pedido exigir citar algum desses fatos — NÃO precisa mencionar tudo, escolha só o que for relevante para este prompt específico): ${bot.ai_knowledge}`
     }
 
     const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
 Regras: use apenas tags HTML suportadas pelo Telegram (<b>, <i>, <u>, <s>, <code>), use emojis com moderação,
-use {first_name} quando fizer sentido personalizar, seja direto e persuasivo, sem saudações genéricas tipo "Olá!".${persona}
-Responda APENAS com o texto da mensagem, sem explicações, sem markdown, sem aspas envolvendo o texto.`
+use {first_name} quando fizer sentido personalizar, seja direto e persuasivo, use o tamanho que a mensagem pedir sem enrolar,
+sem saudações genéricas tipo "Olá!", sem enumerar todos os fatos disponíveis, só o essencial para converter.${persona}
+
+Se o prompt pedir ou fizer sentido ter um botão (chamada para ação, link, ir para algo), inclua também um bloco de botão
+no formato exato abaixo, em uma linha separada ao final do texto:
+[BUTTON: texto do botão | url ou start | valor]
+Exemplo: [BUTTON: Jogar agora | url | https://exemplo.com]
+Se não fizer sentido ter botão, não inclua esse bloco.
+
+Responda APENAS com o texto da mensagem (e o bloco de botão se aplicável), sem explicações, sem markdown, sem aspas envolvendo o texto.`
 
     const r = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
@@ -1427,16 +1435,25 @@ Responda APENAS com o texto da mensagem, sem explicações, sem markdown, sem as
       return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar copy' })
     }
     const candidate = data?.candidates?.[0]
-    const text = (candidate?.content?.parts || []).map(p => p.text || '').join('').trim()
+    const rawText = (candidate?.content?.parts || []).map(p => p.text || '').join('').trim()
     if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
       log.warn('API', 'generate-copy finishReason não-STOP', { finishReason: candidate.finishReason })
     }
-    if (!text) return res.status(502).json({ ok: false, error: 'IA não retornou texto' })
+    if (!rawText) return res.status(502).json({ ok: false, error: 'IA não retornou texto' })
+
+    // Extrai bloco [BUTTON: texto | tipo | valor] se a IA tiver incluído um
+    let text = rawText
+    let button = null
+    const btnMatch = rawText.match(/\[BUTTON:\s*(.+?)\s*\|\s*(url|start)\s*\|\s*(.+?)\]\s*$/im)
+    if (btnMatch) {
+      button = { text: btnMatch[1].trim(), type: btnMatch[2].trim(), value: btnMatch[3].trim() }
+      text = rawText.slice(0, btnMatch.index).trim()
+    }
 
     const used = await redis.incr(usageKey)
     await redis.expire(usageKey, 172800) // 48h, cobre virada de dia com folga
 
-    return res.json({ ok: true, text, usage: { used, limit: GEMINI_DAILY_LIMIT } })
+    return res.json({ ok: true, text, button, usage: { used, limit: GEMINI_DAILY_LIMIT } })
   } catch (e) {
     log.error('API', 'POST /api/generate-copy', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
