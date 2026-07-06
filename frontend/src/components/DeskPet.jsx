@@ -50,8 +50,8 @@ export function DeskPet() {
         switch (modeRef.current) {
           case 'floor': {
             let nx = prev.x + dir * SPEED
-            if (nx >= w - 60) { setMode('wallRight'); setDir(-1); return { x: w - 60, y: prev.y } }
-            if (nx <= 20)     { setMode('wallLeft');  setDir(1);  return { x: 20, y: prev.y } }
+            if (nx >= w - 60) { setMode('wallRight'); setDir(Math.random() < 0.5 ? 1 : -1); return { x: w - 60, y: prev.y } }
+            if (nx <= 20)     { setMode('wallLeft');  setDir(Math.random() < 0.5 ? 1 : -1);  return { x: 20, y: prev.y } }
             return { x: nx, y: prev.y }
           }
           case 'wallRight': {
