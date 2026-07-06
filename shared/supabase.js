@@ -734,13 +734,12 @@ async function deleteLeadsBatches(scheduleId) {
 async function getWorkspaceHealth() {
   if (!enabled()) return [];
 
-  const [{ data: bots }, { data: campaigns }, { data: contacts }] = await Promise.all([
+  const [{ data: bots }, { data: campaigns }] = await Promise.all([
     db().from("dops_bots").select("id, username, name, workspace_id").not("workspace_id", "is", null),
     db().from("dops_campaigns")
       .select("bot_id, sent, failed")
       .in("status", ["completed", "canceled", "failed"])
       .gte("created_at", new Date(Date.now() - 30 * 86400000).toISOString()),
-    db().from("dops_contacts").select("workspace_id, status"),
   ]);
 
   const botToWs = new Map((bots || []).map(b => [b.id, { workspace_id: b.workspace_id, label: b.username || b.name }]));
@@ -756,13 +755,16 @@ async function getWorkspaceHealth() {
     wsStats.set(key, cur);
   }
 
-  for (const c of contacts || []) {
-    const key = c.workspace_id;
-    const cur = wsStats.get(key);
-    if (!cur) continue;
-    cur.total += 1;
-    if (c.status === "bloqueado") cur.bloqueado += 1;
-  }
+  // Contagem por status via RPC (agrupada no banco) — evita o limite de 1000
+  // linhas do client do Supabase ao puxar dops_contacts inteira.
+  await Promise.all(
+    Array.from(wsStats.keys()).map(async wsId => {
+      const cur = wsStats.get(wsId);
+      const statuses = await listContactStatuses(wsId);
+      cur.total = statuses.reduce((s, r) => s + r.total, 0);
+      cur.bloqueado = statuses.find(r => r.status === "bloqueado")?.total || 0;
+    })
+  );
 
   return Array.from(wsStats.values())
     .map(w => ({
