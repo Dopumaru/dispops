@@ -642,7 +642,7 @@ app.get('/api/bots/workspaces', requireAuth, async (req, res) => {
 app.patch('/api/bots/:id', requireAuth, async (req, res) => {
   try {
     const { name, workspace_id } = req.body
-    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color, ai_persona: req.body.ai_persona })
+    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color, ai_persona: req.body.ai_persona, ai_knowledge: req.body.ai_knowledge })
     return res.json({ ok: true, bot })
   } catch (e) {
     log.error('API', 'PATCH /api/bots/:id', { erro: e.message })
@@ -1399,7 +1399,8 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
     let persona = ''
     if (botId) {
       const bot = await db.getBot(botId)
-      if (bot?.ai_persona) persona = `\nPersona/tom obrigatório para este bot: ${bot.ai_persona}`
+      if (bot?.ai_persona)   persona += `\nPersona/tom obrigatório para este bot: ${bot.ai_persona}`
+      if (bot?.ai_knowledge) persona += `\nBase de conhecimento sobre este bot/oferta (use como fonte de fatos, não invente informação diferente): ${bot.ai_knowledge}`
     }
 
     const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
