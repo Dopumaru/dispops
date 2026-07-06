@@ -1375,7 +1375,7 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 // ── Dashboard ──────────────────────────────────────────────────────────────────────────────
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL   = 'gemini-flash-latest'
-const GEMINI_IMAGE_MODEL = 'gemini-2.0-flash-exp-image-generation'
+const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image'
 
 const GEMINI_IMAGE_DAILY_LIMIT = 100
 
