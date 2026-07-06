@@ -1425,7 +1425,11 @@ Responda APENAS com o texto da mensagem, sem explicações, sem markdown, sem as
       log.error('API', 'generate-copy Gemini erro', { erro: data?.error?.message || 'erro desconhecido' })
       return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar copy' })
     }
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || ''
+    const candidate = data?.candidates?.[0]
+    const text = (candidate?.content?.parts || []).map(p => p.text || '').join('').trim()
+    if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
+      log.warn('API', 'generate-copy finishReason não-STOP', { finishReason: candidate.finishReason })
+    }
     if (!text) return res.status(502).json({ ok: false, error: 'IA não retornou texto' })
 
     const used = await redis.incr(usageKey)
