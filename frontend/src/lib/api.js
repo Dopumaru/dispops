@@ -62,6 +62,7 @@ export const api = {
 
   // Dashboard
   getDashboard: () => req('GET', '/api/dashboard'),
+  getWorkspaceHealth: () => req('GET', '/api/dashboard/workspace-health'),
 
   // IA — geração de copy
   generateCopy: (prompt, botId) => req('POST', '/api/generate-copy', { prompt, botId }),
