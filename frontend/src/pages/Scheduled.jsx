@@ -748,33 +748,33 @@ function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onD
   )
   const isActive = s.status === 'running' || s.status === 'paused' || s.status === 'fetching_leads'
   return (
-    <div style={{ marginTop: 10, background: 'var(--surface, var(--bg2))', border: '1px solid var(--border)', borderRadius: 10, padding: '14px 16px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{s.label || '—'}</span>
-          <div style={{ display: 'flex', gap: 6 }}>
+    <div style={{ marginTop: 16, background: 'var(--surface, var(--bg2))', border: '1px solid var(--border)', borderRadius: 14, padding: '20px 22px', boxShadow: '0 4px 16px rgba(0,0,0,0.25)' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={{ fontWeight: 700, fontSize: 17, color: 'var(--text)' }}>{s.label || '—'}</span>
+          <div style={{ display: 'flex', gap: 8 }}>
             <StatusBadge status={s.status} />
             {s.is_recurring && <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>}
           </div>
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={13} /></button>
+        <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={15} /></button>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 20px', fontSize: 12, color: 'var(--muted)', marginBottom: 14 }}>
-        <div><span style={{ marginRight: 6 }}>🤖</span><span style={{ color: 'var(--accent)' }}>{s.bot_username ? `@${s.bot_username}` : '—'}</span></div>
-        <div><span style={{ marginRight: 6 }}>🕐</span>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</div>
-        <div><span style={{ marginRight: 6 }}>📎</span><span className="badge badge-gray" style={{ fontSize: 11 }}>{s.type}</span></div>
-        {s.delay_minutes > 0 && <div><span style={{ marginRight: 6 }}>⏱</span>atraso +{s.delay_minutes}min</div>}
-        {s.delay_minutes < 0 && <div><span style={{ marginRight: 6 }}>⚡</span>adiantado {Math.abs(s.delay_minutes)}min</div>}
-        {s.leads_count > 0 && <div><span style={{ marginRight: 6 }}>👥</span>{Number(s.leads_count).toLocaleString('pt-BR')} leads</div>}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 24px', fontSize: 13, color: 'var(--muted)', marginBottom: 18 }}>
+        <div><span style={{ marginRight: 7 }}>🤖</span><span style={{ color: 'var(--accent)' }}>{s.bot_username ? `@${s.bot_username}` : '—'}</span></div>
+        <div><span style={{ marginRight: 7 }}>🕐</span>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</div>
+        <div><span style={{ marginRight: 7 }}>📎</span><span className="badge badge-gray" style={{ fontSize: 12 }}>{s.type}</span></div>
+        {s.delay_minutes > 0 && <div><span style={{ marginRight: 7 }}>⏱</span>atraso +{s.delay_minutes}min</div>}
+        {s.delay_minutes < 0 && <div><span style={{ marginRight: 7 }}>⚡</span>adiantado {Math.abs(s.delay_minutes)}min</div>}
+        {s.leads_count > 0 && <div><span style={{ marginRight: 7 }}>👥</span>{Number(s.leads_count).toLocaleString('pt-BR')} leads</div>}
       </div>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {isActive && <button className="btn btn-ghost btn-sm" onClick={() => onMonitor(s)} style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}><BarChart2 size={12} /> Monitor</button>}
-        <button className="btn btn-ghost btn-sm" onClick={() => onPreview(s)}><Eye size={12} /> Prévia</button>
-        {s.status === 'pending' && <button className="btn btn-ghost btn-sm" onClick={() => onEdit(s)}><Pencil size={12} /> Editar</button>}
-        <button className="btn btn-ghost btn-sm" onClick={() => onDelay(s)}><Clock size={12} /> Horário</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => onDuplicate(s)}><Copy size={12} /> Duplicar</button>
-        {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => onCancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={11} /> Cancelar série</button>}
-        <button className="btn btn-danger btn-sm" onClick={() => onCancelOne(s.id)}><Trash2 size={11} /> Cancelar</button>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {isActive && <button className="btn btn-ghost btn-sm" onClick={() => onMonitor(s)} style={{ color: s.status === 'paused' ? 'var(--warning, #f59e0b)' : 'var(--accent)' }}><BarChart2 size={13} /> Monitor</button>}
+        <button className="btn btn-ghost btn-sm" onClick={() => onPreview(s)}><Eye size={13} /> Prévia</button>
+        {s.status === 'pending' && <button className="btn btn-ghost btn-sm" onClick={() => onEdit(s)}><Pencil size={13} /> Editar</button>}
+        <button className="btn btn-ghost btn-sm" onClick={() => onDelay(s)}><Clock size={13} /> Horário</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => onDuplicate(s)}><Copy size={13} /> Duplicar</button>
+        {s.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => onCancelSeries(s.recurring_parent_id || s.id)}><RefreshCw size={12} /> Cancelar série</button>}
+        <button className="btn btn-danger btn-sm" onClick={() => onCancelOne(s.id)}><Trash2 size={12} /> Cancelar</button>
       </div>
     </div>
   )
@@ -853,16 +853,16 @@ function ScheduleCalendar({
           </div>
         </div>
         {/* Navegação */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button className="btn btn-ghost btn-sm" onClick={navPrev}><ChevronLeft size={13} /></button>
-          <span style={{ fontSize: 13, fontWeight: 500, minWidth: 180, textAlign: 'center', color: 'var(--text)' }}>{weekLabel}</span>
-          <button className="btn btn-ghost btn-sm" onClick={navNext}><ChevronRight size={13} /></button>
-          <button className="btn btn-ghost btn-sm" onClick={goToday} style={{ fontSize: 11 }}>Hoje</button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button className="btn btn-ghost btn-sm" onClick={navPrev}><ChevronLeft size={15} /></button>
+          <span style={{ fontSize: 15, fontWeight: 600, minWidth: 190, textAlign: 'center', color: 'var(--text)' }}>{weekLabel}</span>
+          <button className="btn btn-ghost btn-sm" onClick={navNext}><ChevronRight size={15} /></button>
+          <button className="btn btn-ghost btn-sm" onClick={goToday} style={{ fontSize: 12 }}>Hoje</button>
         </div>
       </div>
 
       {/* Grid de dias */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 10 }}>
         {days.map((day, di) => {
           const isToday  = calSameDay(day, today)
           const isPast   = day < today && !isToday
@@ -871,49 +871,53 @@ function ScheduleCalendar({
 
           return (
             <div key={di} style={{
-              background: isToday ? 'rgba(59,130,246,0.06)' : 'var(--bg1)',
-              border: isToday ? '1px solid rgba(59,130,246,0.3)' : '1px solid var(--border)',
-              borderRadius: 10,
-              padding: 10,
-              minHeight: 80,
-              opacity: isPast ? 0.6 : 1,
+              background: isToday ? 'rgba(59,130,246,0.08)' : 'var(--bg1)',
+              border: isToday ? '1px solid rgba(59,130,246,0.35)' : '1px solid var(--border)',
+              borderRadius: 14,
+              padding: 14,
+              minHeight: 120,
+              opacity: isPast ? 0.55 : 1,
+              transition: 'opacity 0.15s',
             }}>
               {/* Header do dia */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                 <div style={{
-                  width: 24, height: 24, borderRadius: '50%',
+                  width: 30, height: 30, borderRadius: '50%',
                   background: isToday ? 'var(--accent)' : 'transparent',
-                  color: isToday ? '#fff' : 'var(--muted)',
+                  color: isToday ? '#fff' : 'var(--text)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 13, fontWeight: 700,
+                  fontSize: 15, fontWeight: 700,
                 }}>{day.getDate()}</div>
-                <span style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.05em' }}>
+                <span style={{ fontSize: 12, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 600 }}>
                   {CAL_DOWS[day.getDay()]}
                 </span>
               </div>
 
               {/* Eventos do dia */}
               {dayEvs.length === 0
-                ? <div style={{ fontSize: 11, color: 'var(--muted2)', textAlign: 'center', paddingTop: 8 }}>—</div>
+                ? <div style={{ fontSize: 12, color: 'var(--muted2)', textAlign: 'center', paddingTop: 12 }}>—</div>
                 : dayEvs.map(s => (
                   <div
                     key={s.id}
                     onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
                     style={{
                       ...calChipStyle(s),
-                      borderRadius: 6,
-                      padding: '5px 8px',
-                      marginBottom: 5,
+                      borderRadius: 9,
+                      padding: '8px 10px',
+                      marginBottom: 7,
                       cursor: 'pointer',
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: s._projected ? 400 : 700,
                       outline: calSelected === s.id ? '2px solid white' : 'none',
                       outlineOffset: 1,
-                      boxShadow: s._projected ? 'none' : '0 2px 6px rgba(0,0,0,0.5)',
+                      boxShadow: s._projected ? 'none' : '0 3px 8px rgba(0,0,0,0.45)',
+                      transition: 'transform 0.1s',
                     }}
+                    onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)' }}
+                    onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)' }}
                     title={s._projected ? `${s.label} (previsto)` : s.label}
                   >
-                    <div style={{ fontSize: 11, fontWeight: 700, marginBottom: 1 }}>{fmt2(s.scheduled_at)}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 2, opacity: 0.85 }}>{fmt2(s.scheduled_at)}</div>
                     <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
                   </div>
                 ))
