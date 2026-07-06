@@ -1,118 +1,134 @@
 import { useState, useEffect, useRef } from 'react'
 
+const REACTIONS = ['text', '⚡', '🔥', '👀', '✨', '💪']
+
 export function DeskPet() {
-  const [x, setX] = useState(40)
-  const [y, setY] = useState(null) // null = no chão (bottom fixo)
-  const [vy, setVy] = useState(0)  // velocidade de queda
-  const [dir, setDir] = useState(1)
+  // pos: coordenadas absolutas em tela (top/left). null = ainda não inicializado
+  const [pos, setPos] = useState(null)
+  const [dir, setDir] = useState(1) // 1 = direita/baixo, -1 = esquerda/cima (relativo ao eixo de movimento)
+  const [mode, setMode] = useState('floor') // floor | wallLeft | wallRight | ceiling | falling | dragging
   const [walking, setWalking] = useState(true)
   const [jumping, setJumping] = useState(false)
-  const [dragging, setDragging] = useState(false)
-  const [falling, setFalling] = useState(false)
-  const [reaction, setReaction] = useState(false)
+  const [vy, setVy] = useState(0)
+  const [reaction, setReaction] = useState(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
+  const modeRef = useRef(mode)
+  modeRef.current = mode
 
-  const GROUND = () => window.innerHeight - 40
+  useEffect(() => {
+    setPos({ x: 40, y: window.innerHeight - 40 })
+  }, [])
 
-  // Caminhada + queda física
   useEffect(() => {
     let last = performance.now()
     function tick(now) {
       const dt = now - last
       last = now
-      const w = window.innerWidth
+      const w = window.innerWidth, h = window.innerHeight
 
-      if (dragging) { rafRef.current = requestAnimationFrame(tick); return }
+      setPos(prev => {
+        if (!prev) return prev
+        if (modeRef.current === 'dragging') return prev
 
-      if (falling) {
-        setVy(v => v + 0.0018 * dt)
-        setY(prev => {
-          const ny = (prev ?? GROUND()) + vy * dt
-          if (ny >= GROUND()) {
-            setFalling(false)
-            setVy(0)
-            return null // volta a andar no chão
+        if (modeRef.current === 'falling') {
+          setVy(v => v + 0.0018 * dt)
+          const ny = prev.y + vy * dt
+          if (ny >= h - 40) {
+            setMode('floor'); setVy(0); setDir(1)
+            return { x: prev.x, y: h - 40 }
           }
-          return ny
-        })
-      } else if (walking && y === null) {
-        setX(prev => {
-          let next = prev + dir * 0.035 * dt
-          if (next > w - 60) { setDir(-1); next = w - 60 }
-          if (next < 20) { setDir(1); next = 20 }
-          return next
-        })
-      }
+          return { ...prev, y: ny }
+        }
+
+        if (!walking) return prev
+
+        const SPEED = 0.035 * dt
+        switch (modeRef.current) {
+          case 'floor': {
+            let nx = prev.x + dir * SPEED
+            if (nx >= w - 60) { setMode('wallRight'); setDir(-1); return { x: w - 60, y: prev.y } }
+            if (nx <= 20)     { setMode('wallLeft');  setDir(1);  return { x: 20, y: prev.y } }
+            return { x: nx, y: prev.y }
+          }
+          case 'wallRight': {
+            let ny = prev.y + dir * SPEED
+            if (ny <= 20) { setMode('ceiling'); setDir(-1); return { x: prev.x, y: 20 } }
+            if (ny >= h - 40) { setMode('floor'); setDir(-1); return { x: prev.x, y: h - 40 } }
+            return { x: prev.x, y: ny }
+          }
+          case 'wallLeft': {
+            let ny = prev.y + dir * SPEED
+            if (ny <= 20) { setMode('ceiling'); setDir(1); return { x: prev.x, y: 20 } }
+            if (ny >= h - 40) { setMode('floor'); setDir(1); return { x: prev.x, y: h - 40 } }
+            return { x: prev.x, y: ny }
+          }
+          case 'ceiling': {
+            let nx = prev.x + dir * SPEED
+            if (nx >= w - 60) { setMode('wallRight'); setDir(1); return { x: w - 60, y: prev.y } }
+            if (nx <= 20)     { setMode('wallLeft');  setDir(-1); return { x: 20, y: prev.y } }
+            return { x: nx, y: prev.y }
+          }
+          default:
+            return prev
+        }
+      })
+
       rafRef.current = requestAnimationFrame(tick)
     }
     rafRef.current = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafRef.current)
-  }, [dir, walking, dragging, falling, vy, y])
+  }, [dir, walking, vy])
 
-  // Pausa aleatória
+  // Pausa aleatória (só no chão/paredes/teto, não durante queda ou arrasto)
   useEffect(() => {
     function pauseRandomly() {
-      if (dragging || falling || y !== null) return
+      if (mode === 'falling' || mode === 'dragging') return
       setWalking(false)
-      setTimeout(() => setWalking(true), 1500 + Math.random() * 3000)
+      setTimeout(() => setWalking(true), 1200 + Math.random() * 2500)
     }
     const t = setInterval(pauseRandomly, 6000 + Math.random() * 4000)
     return () => clearInterval(t)
-  }, [dragging, falling, y])
+  }, [mode])
 
-  // Sobe pelas paredes sozinho (anda até uma borda lateral, sobe, anda no teto, desce)
-  useEffect(() => {
-    function climbRandomly() {
-      if (dragging || falling || jumping) return
-      const goLeft = Math.random() < 0.5
-      setDir(goLeft ? -1 : 1)
-      setX(goLeft ? 20 : window.innerWidth - 60)
-    }
-    const t = setInterval(climbRandomly, 18000 + Math.random() * 8000)
-    return () => clearInterval(t)
-  }, [dragging, falling, jumping])
-
-  // Pula às vezes
+  // Pula às vezes (só quando está no chão)
   useEffect(() => {
     function jumpRandomly() {
-      if (dragging || falling) return
+      if (mode !== 'floor') return
       setJumping(true)
       setTimeout(() => setJumping(false), 400)
     }
     const t = setInterval(jumpRandomly, 8000 + Math.random() * 6000)
     return () => clearInterval(t)
-  }, [dragging, falling])
+  }, [mode])
 
   function handleClick() {
-    if (dragging) return
-    setReaction(true)
-    setTimeout(() => setReaction(false), 1400)
+    if (mode === 'dragging') return
+    const r = REACTIONS[Math.floor(Math.random() * REACTIONS.length)]
+    setReaction(r)
+    setTimeout(() => setReaction(null), 1400)
     setJumping(true)
     setTimeout(() => setJumping(false), 400)
   }
 
   function handleMouseDown(e) {
     e.preventDefault()
-    setDragging(true)
+    if (!pos) return
+    setMode('dragging')
     setWalking(false)
-    setFalling(false)
     const rect = e.currentTarget.getBoundingClientRect()
     dragOffset.current = { x: e.clientX - rect.left, y: e.clientY - rect.top }
-    if (y === null) setY(rect.top)
   }
 
   useEffect(() => {
-    if (!dragging) return
+    if (mode !== 'dragging') return
     function onMove(e) {
-      setX(e.clientX - dragOffset.current.x)
-      setY(e.clientY - dragOffset.current.y)
+      setPos({ x: e.clientX - dragOffset.current.x, y: e.clientY - dragOffset.current.y })
     }
     function onUp() {
-      setDragging(false)
-      setWalking(true)
+      setMode('falling')
       setVy(0)
-      setFalling(true) // cai com física até achar o chão
+      setWalking(true)
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
@@ -120,48 +136,72 @@ export function DeskPet() {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
-  }, [dragging])
+  }, [mode])
 
-  const displayY = y === null ? undefined : y
-  const isAirborne = dragging || falling
+  if (!pos) return null
+
+  const isAirborne = mode === 'dragging' || mode === 'falling'
+  // Rotação visual conforme a parede/teto em que está andando
+  const rotation = mode === 'wallLeft' ? 90 : mode === 'wallRight' ? -90 : mode === 'ceiling' ? 180 : 0
+  // scaleX aplicado no eixo de movimento local (antes da rotação) para não inverter o texto do balão
+  const flip = (mode === 'floor' || mode === 'ceiling') ? dir : (mode === 'wallLeft' || mode === 'wallRight' ? dir : 1)
 
   return (
     <div
-      onClick={handleClick}
-      onMouseDown={handleMouseDown}
-      title="clique ou arraste"
       style={{
         position: 'fixed',
-        ...(displayY === undefined ? { bottom: 6 } : { top: displayY }),
-        left: x,
+        top: pos.y,
+        left: pos.x,
         width: 40,
         height: 34,
-        cursor: dragging ? 'grabbing' : 'grab',
         zIndex: 9999,
-        pointerEvents: 'auto',
-        transform: `scaleX(${dir}) translateY(${jumping ? -14 : 0}px)`,
-        transition: dragging ? 'none' : 'transform 0.18s ease-out',
+        pointerEvents: 'none',
+        transform: `rotate(${rotation}deg)`,
+        transition: mode === 'dragging' ? 'none' : 'transform 0.25s ease-out',
       }}
     >
-      {reaction && (
-        <div style={{
-          position: 'absolute', top: -30, left: '50%', transform: `translateX(-50%) scaleX(${dir})`,
-          fontSize: 12, fontWeight: 700, color: '#3b82f6', background: '#0b0e1a',
-          border: '1px solid #3b82f6', borderRadius: 6, padding: '3px 7px',
-          whiteSpace: 'nowrap', animation: 'dpPop 1.4s ease-out',
-        }}>Trampo forte sem pino</div>
-      )}
+      <div
+        onClick={handleClick}
+        onMouseDown={handleMouseDown}
+        title="clique ou arraste"
+        style={{
+          width: '100%', height: '100%',
+          cursor: mode === 'dragging' ? 'grabbing' : 'grab',
+          pointerEvents: 'auto',
+          transform: `scaleX(${flip}) translateY(${jumping ? -14 : 0}px)`,
+          transition: mode === 'dragging' ? 'none' : 'transform 0.18s ease-out',
+        }}
+      >
+        {reaction && (
+          <div style={{
+            position: 'absolute', top: -30, left: '50%',
+            transform: `translateX(-50%) scaleX(${flip}) rotate(${-rotation}deg)`,
+            animation: 'dpPop 1.4s ease-out',
+          }}>
+            <div style={{
+              transform: `scaleX(${flip})`,
+              fontSize: reaction === 'text' ? 12 : 16, fontWeight: 700,
+              color: '#3b82f6', background: reaction === 'text' ? '#0b0e1a' : 'transparent',
+              border: reaction === 'text' ? '1px solid #3b82f6' : 'none',
+              borderRadius: 6, padding: reaction === 'text' ? '3px 7px' : 0,
+              whiteSpace: 'nowrap',
+            }}>
+              {reaction === 'text' ? 'Trampo forte sem pino' : reaction}
+            </div>
+          </div>
+        )}
 
-      <svg viewBox="0 0 40 34" width="40" height="34" style={{ overflow: 'visible' }}>
-        <rect className={isAirborne ? 'dp-leg dp-leg-panic-a' : (walking && !jumping ? 'dp-leg dp-leg-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-        <rect className={isAirborne ? 'dp-leg dp-leg-panic-b' : (walking && !jumping ? 'dp-leg dp-leg-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-        <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
-        <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
-        <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
-        <circle cx="27" cy="17" r="3.2" fill="#fff" />
-        <circle cx="28" cy="17" r="1.6" fill="#3b82f6" />
-        <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
-      </svg>
+        <svg viewBox="0 0 40 34" width="40" height="34" style={{ overflow: 'visible' }}>
+          <rect className={isAirborne ? 'dp-leg dp-leg-panic-a' : (walking && !jumping ? 'dp-leg dp-leg-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+          <rect className={isAirborne ? 'dp-leg dp-leg-panic-b' : (walking && !jumping ? 'dp-leg dp-leg-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+          <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
+          <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
+          <circle cx="27" cy="17" r="3.2" fill="#fff" />
+          <circle cx="28" cy="17" r="1.6" fill="#3b82f6" />
+          <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
+        </svg>
+      </div>
 
       <style>{`
         .dp-leg { transform-origin: center top; }
