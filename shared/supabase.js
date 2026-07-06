@@ -731,6 +731,53 @@ async function deleteLeadsBatches(scheduleId) {
 
 // ── Métricas do Dashboard ─────────────────────────────────────────────────────────────────
 
+async function getWorkspaceHealth() {
+  if (!enabled()) return [];
+
+  const [{ data: bots }, { data: campaigns }, { data: contacts }] = await Promise.all([
+    db().from("dops_bots").select("id, username, name, workspace_id").not("workspace_id", "is", null),
+    db().from("dops_campaigns")
+      .select("bot_id, sent, failed")
+      .in("status", ["completed", "canceled", "failed"])
+      .gte("created_at", new Date(Date.now() - 30 * 86400000).toISOString()),
+    db().from("dops_contacts").select("workspace_id, status"),
+  ]);
+
+  const botToWs = new Map((bots || []).map(b => [b.id, { workspace_id: b.workspace_id, label: b.username || b.name }]));
+  const wsStats = new Map();
+
+  for (const c of campaigns || []) {
+    const info = botToWs.get(c.bot_id);
+    if (!info) continue;
+    const key = info.workspace_id;
+    const cur = wsStats.get(key) || { workspace_id: key, label: info.label, sent: 0, failed: 0, total: 0, bloqueado: 0 };
+    cur.sent   += c.sent   || 0;
+    cur.failed += c.failed || 0;
+    wsStats.set(key, cur);
+  }
+
+  for (const c of contacts || []) {
+    const key = c.workspace_id;
+    const cur = wsStats.get(key);
+    if (!cur) continue;
+    cur.total += 1;
+    if (c.status === "bloqueado") cur.bloqueado += 1;
+  }
+
+  return Array.from(wsStats.values())
+    .map(w => ({
+      workspace_id:  w.workspace_id,
+      label:         w.label,
+      successRate:   (w.sent + w.failed) > 0 ? Math.round((w.sent / (w.sent + w.failed)) * 100) : null,
+      blockRate:     w.total > 0 ? Math.round((w.bloqueado / w.total) * 100) : null,
+      sent:          w.sent,
+      failed:        w.failed,
+      totalContacts: w.total,
+    }))
+    .filter(w => w.successRate !== null || w.blockRate !== null)
+    .sort((a, b) => (b.successRate || 0) - (a.successRate || 0));
+}
+
 async function getDashboardStats() {
   if (!enabled()) return {};
   // BRT = UTC-3 — "hoje" começa às 03:00 UTC (00:00 BRT)
@@ -1194,7 +1241,7 @@ module.exports = {
   // leads de agendamento (temporários)
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
   // métricas
-  getDashboardStats,
+  getDashboardStats, getWorkspaceHealth,
   // templates
   listTemplates, saveTemplate, deleteTemplate,
   // listas (bases persistidas)
