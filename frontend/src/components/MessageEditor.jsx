@@ -93,7 +93,7 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
     setLoading(true); setError(null)
     try {
       const r = await api.generateCopy(prompt.trim(), botId)
-      onInsert(r.text, r.button || null)
+      onInsert(r.text, r.buttons || [])
       if (r.usage) setUsage(r.usage)
       onClose()
     } catch (e) {
@@ -216,7 +216,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
           {showAiModal && (
             <AiCopyModal
               botId={botId}
-              onInsert={(text, button) => { onChange(text); if (button && onSuggestButton) onSuggestButton(button) }}
+              onInsert={(text, buttons) => { onChange(text); if (buttons?.length && onSuggestButton) buttons.forEach(onSuggestButton) }}
               onClose={() => setShowAiModal(false)}
             />
           )}
