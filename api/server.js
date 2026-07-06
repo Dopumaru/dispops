@@ -1415,7 +1415,7 @@ Responda APENAS com o texto da mensagem, sem explicações, sem markdown, sem as
         body: JSON.stringify({
           system_instruction: { parts: [{ text: systemInstruction }] },
           contents: [{ parts: [{ text: prompt.trim() }] }],
-          generationConfig: { temperature: 0.9, maxOutputTokens: 800 },
+          generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
         }),
         signal: AbortSignal.timeout(20_000),
       }
