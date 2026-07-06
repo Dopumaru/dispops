@@ -33,7 +33,7 @@ async function listBots() {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_bots")
-    .select("id, name, token, username, workspace_id, color, created_at")
+    .select("id, name, token, username, workspace_id, color, ai_persona, created_at")
     .order("created_at", { ascending: true });
   if (error) throw error;
   return data || [];
