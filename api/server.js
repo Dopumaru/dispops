@@ -1375,13 +1375,27 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 // ── Dashboard ──────────────────────────────────────────────────────────────────────────────
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL   = 'gemini-flash-latest'
-const GEMINI_IMAGE_MODEL = 'gemini-2.0-flash-preview-image-generation'
+const GEMINI_IMAGE_MODEL = 'gemini-2.0-flash-exp-image-generation'
+
+const GEMINI_IMAGE_DAILY_LIMIT = 100
+
+app.get('/api/generate-image/usage', requireAuth, async (req, res) => {
+  try {
+    const key = `dispops:gemini_image_usage:${new Date().toISOString().slice(0, 10)}`
+    const used = parseInt(await redis.get(key)) || 0
+    return res.json({ ok: true, used, limit: GEMINI_IMAGE_DAILY_LIMIT })
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
 
 app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), async (req, res) => {
   try {
     if (!GEMINI_API_KEY) return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY não configurada' })
     const { prompt } = req.body
     if (!prompt || !prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt obrigatório' })
+
+    const usageKey = `dispops:gemini_image_usage:${new Date().toISOString().slice(0, 10)}`
 
     const parts = [{ text: prompt.trim() }]
     if (req.file) {
@@ -1415,7 +1429,10 @@ app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), as
     const inline  = imgPart?.inlineData || imgPart?.inline_data
     if (!inline?.data) return res.status(502).json({ ok: false, error: 'IA não retornou imagem' })
 
-    return res.json({ ok: true, imageBase64: inline.data, mimeType: inline.mimeType || inline.mime_type || 'image/png' })
+    const used = await redis.incr(usageKey)
+    await redis.expire(usageKey, 172800)
+
+    return res.json({ ok: true, imageBase64: inline.data, mimeType: inline.mimeType || inline.mime_type || 'image/png', usage: { used, limit: GEMINI_IMAGE_DAILY_LIMIT } })
   } catch (e) {
     log.error('API', 'POST /api/generate-image', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
