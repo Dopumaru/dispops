@@ -230,6 +230,7 @@ export function Dashboard() {
   const [campaigns, setCampaigns] = useState([])
   const [bots, setBots]           = useState([])
   const [loading, setLoading]     = useState(true)
+  const [wsHealth, setWsHealth]   = useState(null)
 
   const refresh = useCallback(() => {
     Promise.all([
@@ -242,6 +243,10 @@ export function Dashboard() {
       setBots(b?.bots || [])
       setLoading(false)
     })
+  }, [])
+
+  useEffect(() => {
+    api.getWorkspaceHealth().then(d => setWsHealth(d.workspaces || [])).catch(() => setWsHealth([]))
   }, [])
 
   useEffect(() => {
@@ -412,6 +417,64 @@ export function Dashboard() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Saúde por workspace */}
+      <div className="card" style={{ marginTop: 16 }}>
+        <div className="card-title" style={{ marginBottom: 16 }}>
+          Saúde por workspace <span style={{ fontWeight: 400, color: 'var(--muted)', fontSize: 12 }}>(últimos 30 dias)</span>
+        </div>
+        {wsHealth === null ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {Array.from({ length: 3 }).map((_, i) => <CardRowSkeleton key={i} />)}
+          </div>
+        ) : wsHealth.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)', fontSize: 13 }}>
+            Sem dados suficientes ainda
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Workspace</th>
+                  <th>Taxa de sucesso</th>
+                  <th>Taxa de bloqueio</th>
+                  <th>Enviados/Falhas</th>
+                  <th>Contatos</th>
+                </tr>
+              </thead>
+              <tbody>
+                {wsHealth.map(w => {
+                  const scColor = w.successRate == null ? 'var(--muted)'
+                    : w.successRate >= 90 ? 'var(--green)' : w.successRate >= 70 ? 'var(--yellow)' : 'var(--red)'
+                  const bkColor = w.blockRate == null ? 'var(--muted)'
+                    : w.blockRate <= 5 ? 'var(--green)' : w.blockRate <= 15 ? 'var(--yellow)' : 'var(--red)'
+                  return (
+                    <tr key={w.workspace_id}>
+                      <td style={{ fontWeight: 600 }}>
+                        {w.label ? `@${w.label}` : w.workspace_id}
+                        <div style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>{w.workspace_id}</div>
+                      </td>
+                      <td style={{ color: scColor, fontWeight: 600 }}>
+                        {w.successRate != null ? `${w.successRate}%` : '—'}
+                      </td>
+                      <td style={{ color: bkColor, fontWeight: 600 }}>
+                        {w.blockRate != null ? `${w.blockRate}%` : '—'}
+                      </td>
+                      <td className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
+                        {fmtNum(w.sent)}/{fmtNum(w.failed)}
+                      </td>
+                      <td className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
+                        {fmtNum(w.totalContacts)}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )
