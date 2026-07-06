@@ -1053,7 +1053,13 @@ useEffect(() => {
                   </button>
                 </div>
               </div>
-              <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Digite a mensagem... Use {first_name} para variáveis" botId={form.botId} />
+              <MsgEditor
+                value={form.message}
+                onChange={v => setF('message', v)}
+                placeholder="Digite a mensagem... Use {first_name} para variáveis"
+                botId={form.botId}
+                onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
+              />
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 10px' }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>Botões inline</span>
