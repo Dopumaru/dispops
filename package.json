@@ -20,5 +20,6 @@
     "node-fetch": "^2.7.0",
     "node-telegram-bot-api": "^0.64.0",
     "uuid": "^9.0.0"
+    "google-auth-library": "^9.14.1",
   }
 }
