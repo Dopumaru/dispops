@@ -1375,6 +1375,52 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 // ── Dashboard ──────────────────────────────────────────────────────────────────────────────
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL   = 'gemini-flash-latest'
+const GEMINI_IMAGE_MODEL = 'gemini-2.0-flash-preview-image-generation'
+
+app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), async (req, res) => {
+  try {
+    if (!GEMINI_API_KEY) return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY não configurada' })
+    const { prompt } = req.body
+    if (!prompt || !prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt obrigatório' })
+
+    const parts = [{ text: prompt.trim() }]
+    if (req.file) {
+      parts.push({
+        inline_data: {
+          mime_type: req.file.mimetype,
+          data: req.file.buffer.toString('base64'),
+        },
+      })
+    }
+
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_IMAGE_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+        }),
+        signal: AbortSignal.timeout(30_000),
+      }
+    )
+    const data = await r.json()
+    if (!r.ok) {
+      log.error('API', 'generate-image Gemini erro', { erro: data?.error?.message || 'erro desconhecido' })
+      return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar imagem' })
+    }
+
+    const imgPart = (data?.candidates?.[0]?.content?.parts || []).find(p => p.inlineData || p.inline_data)
+    const inline  = imgPart?.inlineData || imgPart?.inline_data
+    if (!inline?.data) return res.status(502).json({ ok: false, error: 'IA não retornou imagem' })
+
+    return res.json({ ok: true, imageBase64: inline.data, mimeType: inline.mimeType || inline.mime_type || 'image/png' })
+  } catch (e) {
+    log.error('API', 'POST /api/generate-image', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
 
 const GEMINI_DAILY_LIMIT = 1500
 
