@@ -1373,6 +1373,39 @@ app.get('/api/sheets-leads', requireAuth, async (req, res) => {
 })
 
 // ── Dashboard ──────────────────────────────────────────────────────────────────────────────
+// ── Vertex AI (usa créditos do Google Cloud, se configurado) ──────────────────
+const { GoogleAuth } = require('google-auth-library')
+const GCP_PROJECT  = process.env.GOOGLE_CLOUD_PROJECT || ''
+const GCP_LOCATION = process.env.GOOGLE_CLOUD_LOCATION || 'us-central1'
+const GCP_SA_JSON   = process.env.GOOGLE_SERVICE_ACCOUNT_JSON || ''
+const USE_VERTEX    = !!(GCP_PROJECT && GCP_SA_JSON)
+
+let vertexAuthClient = null
+function getVertexAuth() {
+  if (!vertexAuthClient) {
+    vertexAuthClient = new GoogleAuth({
+      credentials: JSON.parse(GCP_SA_JSON),
+      scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+    })
+  }
+  return vertexAuthClient
+}
+
+async function vertexGenerateContent(model, body) {
+  const auth = getVertexAuth()
+  const client = await auth.getClient()
+  const token = (await client.getAccessToken()).token
+  const url = `https://${GCP_LOCATION}-aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/${GCP_LOCATION}/publishers/google/models/${model}:generateContent`
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  })
+  const data = await r.json()
+  return { ok: r.ok, data }
+}
+
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL   = 'gemini-flash-latest'
 const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image'
@@ -1391,7 +1424,7 @@ app.get('/api/generate-image/usage', requireAuth, async (req, res) => {
 
 app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), async (req, res) => {
   try {
-    if (!GEMINI_API_KEY) return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY não configurada' })
+    if (!GEMINI_API_KEY && !USE_VERTEX) return res.status(500).json({ ok: false, error: 'Nenhuma credencial de IA configurada (GEMINI_API_KEY ou Vertex AI)' })
     const { prompt } = req.body
     if (!prompt || !prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt obrigatório' })
 
@@ -1407,19 +1440,27 @@ app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), as
       })
     }
 
-    const r = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_IMAGE_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
-        }),
-        signal: AbortSignal.timeout(30_000),
-      }
-    )
-    const data = await r.json()
+    const imgRequestBody = {
+      contents: [{ parts }],
+      generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+    }
+
+    let r, data
+    if (USE_VERTEX) {
+      const res = await vertexGenerateContent(GEMINI_IMAGE_MODEL, imgRequestBody)
+      r = { ok: res.ok }; data = res.data
+    } else {
+      const httpRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_IMAGE_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(imgRequestBody),
+          signal: AbortSignal.timeout(30_000),
+        }
+      )
+      r = httpRes; data = await httpRes.json()
+    }
     if (!r.ok) {
       log.error('API', 'generate-image Gemini erro', { erro: data?.error?.message || 'erro desconhecido' })
       return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar imagem' })
@@ -1453,7 +1494,7 @@ app.get('/api/generate-copy/usage', requireAuth, async (req, res) => {
 
 app.post('/api/generate-copy', requireAuth, async (req, res) => {
   try {
-    if (!GEMINI_API_KEY) return res.status(500).json({ ok: false, error: 'GEMINI_API_KEY não configurada' })
+    if (!GEMINI_API_KEY && !USE_VERTEX) return res.status(500).json({ ok: false, error: 'Nenhuma credencial de IA configurada (GEMINI_API_KEY ou Vertex AI)' })
     const { prompt, botId } = req.body
     if (!prompt || !prompt.trim()) return res.status(400).json({ ok: false, error: 'prompt obrigatório' })
 
@@ -1481,20 +1522,28 @@ Se o prompt pedir "dois botões", inclua exatamente dois blocos, um para cada. S
 
 Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), sem explicações, sem markdown, sem aspas envolvendo o texto.`
 
-    const r = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ parts: [{ text: prompt.trim() }] }],
-          generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
-        }),
-        signal: AbortSignal.timeout(20_000),
-      }
-    )
-    const data = await r.json()
+    const requestBody = {
+      system_instruction: { parts: [{ text: systemInstruction }] },
+      contents: [{ parts: [{ text: prompt.trim() }] }],
+      generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
+    }
+
+    let r, data
+    if (USE_VERTEX) {
+      const res = await vertexGenerateContent(GEMINI_MODEL, requestBody)
+      r = { ok: res.ok }; data = res.data
+    } else {
+      const httpRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+          signal: AbortSignal.timeout(20_000),
+        }
+      )
+      r = httpRes; data = await httpRes.json()
+    }
     if (!r.ok) {
       log.error('API', 'generate-copy Gemini erro', { erro: data?.error?.message || 'erro desconhecido' })
       return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar copy' })
