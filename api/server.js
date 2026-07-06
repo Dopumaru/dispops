@@ -1450,6 +1450,14 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 })
 
+app.get('/api/dashboard/workspace-health', requireAuth, async (req, res) => {
+  try { return res.json({ ok: true, workspaces: await db.getWorkspaceHealth() }) }
+  catch (e) {
+    log.error('API', 'GET /api/dashboard/workspace-health', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
 app.get('/api/templates', requireAuth, async (req, res) => {
   try {
