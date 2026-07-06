@@ -11,6 +11,7 @@ export function DeskPet() {
   const [jumping, setJumping] = useState(false)
   const [vy, setVy] = useState(0)
   const [reaction, setReaction] = useState(null)
+  const [dizzy, setDizzy] = useState(false)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
   const modeRef = useRef(mode)
@@ -36,12 +37,14 @@ export function DeskPet() {
           const ny = prev.y + vy * dt
           if (ny >= h - 40) {
             setMode('floor'); setVy(0); setDir(1)
+            setDizzy(true)
+            setTimeout(() => setDizzy(false), 1200)
             return { x: prev.x, y: h - 40 }
           }
           return { ...prev, y: ny }
         }
 
-        if (!walking) return prev
+        if (!walking || dizzy) return prev
 
         const SPEED = 0.035 * dt
         switch (modeRef.current) {
@@ -78,7 +81,18 @@ export function DeskPet() {
     }
     rafRef.current = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafRef.current)
-  }, [dir, walking, vy])
+  }, [dir, walking, vy, dizzy])
+
+  // Escorrega da parede/teto às vezes — cai com física até o chão
+  useEffect(() => {
+    function slipRandomly() {
+      if (mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling') {
+        if (Math.random() < 0.4) { setMode('falling'); setVy(0.15) }
+      }
+    }
+    const t = setInterval(slipRandomly, 4000)
+    return () => clearInterval(t)
+  }, [mode])
 
   // Pausa aleatória (só no chão/paredes/teto, não durante queda ou arrasto)
   useEffect(() => {
@@ -144,7 +158,9 @@ export function DeskPet() {
   // Rotação visual conforme a parede/teto em que está andando
   const rotation = mode === 'wallLeft' ? 90 : mode === 'wallRight' ? -90 : mode === 'ceiling' ? 180 : 0
   // scaleX aplicado no eixo de movimento local (antes da rotação) para não inverter o texto do balão
-  const flip = (mode === 'floor' || mode === 'ceiling') ? dir : (mode === 'wallLeft' || mode === 'wallRight' ? dir : 1)
+  const flip = dir
+  // Ao rotacionar 90/-90/180, o sprite fica "de costas" pro movimento — corrige com scaleY extra
+  const flipY = (mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling') ? -1 : 1
 
   return (
     <div
@@ -168,10 +184,17 @@ export function DeskPet() {
           width: '100%', height: '100%',
           cursor: mode === 'dragging' ? 'grabbing' : 'grab',
           pointerEvents: 'auto',
-          transform: `scaleX(${flip}) translateY(${jumping ? -14 : 0}px)`,
+          transform: `scaleX(${flip}) scaleY(${flipY}) translateY(${jumping ? -14 : 0}px)`,
           transition: mode === 'dragging' ? 'none' : 'transform 0.18s ease-out',
         }}
       >
+        {dizzy && (
+          <div style={{
+            position: 'absolute', top: -22, left: '50%',
+            transform: `translateX(-50%) scaleX(${flip})`,
+            fontSize: 14, animation: 'dpSpin 1.2s linear',
+          }}>💫</div>
+        )}
         {reaction && (
           <div style={{
             position: 'absolute', top: -30, left: '50%',
@@ -215,6 +238,10 @@ export function DeskPet() {
         @keyframes dpPanicB { 0%,100% { transform: rotate(-35deg); } 50% { transform: rotate(35deg); } }
         .dp-blink { animation: dpBlink 1s infinite; }
         @keyframes dpBlink { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+        @keyframes dpSpin {
+          0%   { transform: translateX(-50%) rotate(0deg); }
+          100% { transform: translateX(-50%) rotate(360deg); }
+        }
         @keyframes dpPop {
           0%   { opacity: 0; transform: translateX(-50%) translateY(4px) scale(0.6); }
           15%  { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
