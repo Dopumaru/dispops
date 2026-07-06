@@ -8,6 +8,7 @@ import { Scheduled } from './pages/Scheduled'
 import { Sequences } from './pages/Sequences'
 import { Templates } from './pages/Templates'
 import { ImageGen } from './pages/ImageGen'
+import { DeskPet } from './components/DeskPet'
 import { Lists } from './pages/Lists'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
@@ -160,6 +161,7 @@ export default function App() {
       </main>
 
       <ToastList toasts={toasts} />
+      <DeskPet />
     </div>
   )
 }
