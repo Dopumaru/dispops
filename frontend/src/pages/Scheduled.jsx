@@ -554,6 +554,8 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
                 onChange={setMessage}
                 placeholder="Texto da mensagem..."
                 minHeight={140}
+                botId={schedule.bot_id}
+                onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
               />
             </div>
 
@@ -1220,7 +1222,13 @@ export function Scheduled({ toast, registerNew }) {
                     <BookTemplate size={13} /> Templates
                   </button>
                 </div>
-                <MsgEditor value={form.message} onChange={v => setF('message', v)} placeholder="Texto da mensagem..." botId={form.botId} />
+                <MsgEditor
+                  value={form.message}
+                  onChange={v => setF('message', v)}
+                  placeholder="Texto da mensagem..."
+                  botId={form.botId}
+                  onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
+                />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
