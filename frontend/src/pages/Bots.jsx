@@ -13,6 +13,7 @@ export function Bots({ toast }) {
   const [workspaceId, setWorkspaceId] = useState('')
   const [color, setColor]             = useState('')
   const [aiPersona, setAiPersona]     = useState('')
+  const [aiKnowledge, setAiKnowledge] = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
 
@@ -36,6 +37,7 @@ export function Bots({ toast }) {
     setWorkspaceId(bot.workspace_id ? String(bot.workspace_id) : '')
     setColor(bot.color || '')
     setAiPersona(bot.ai_persona || '')
+    setAiKnowledge(bot.ai_knowledge || '')
     setModal(true)
   }
 
@@ -55,7 +57,7 @@ export function Bots({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null })
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null, ai_knowledge: aiKnowledge || null })
       toast('Bot atualizado', 'ok')
       setModal(false); setEditTarget(null)
       load()
@@ -259,6 +261,23 @@ export function Bots({ toast }) {
                     />
                     <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
                       Define o tom/estilo que a IA usa ao gerar copy para este bot
+                    </div>
+                  </div>
+                )}
+                {editTarget && (
+                  <div className="form-group">
+                    <label className="label">
+                      Base de conhecimento <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                    </label>
+                    <textarea
+                      className="input"
+                      placeholder="Ex: nome do jogo é Aviator, bônus de boas-vindas 100% até R$500, saque mínimo R$50, site oficial X"
+                      value={aiKnowledge}
+                      onChange={e => setAiKnowledge(e.target.value)}
+                      style={{ minHeight: 100, resize: 'vertical', fontFamily: 'var(--font)' }}
+                    />
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                      Fatos e informações que a IA deve usar corretamente (nomes, valores, regras) — evita invenções
                     </div>
                   </div>
                 )}
