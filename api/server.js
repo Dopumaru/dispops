@@ -642,7 +642,7 @@ app.get('/api/bots/workspaces', requireAuth, async (req, res) => {
 app.patch('/api/bots/:id', requireAuth, async (req, res) => {
   try {
     const { name, workspace_id } = req.body
-    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color, ai_persona: req.body.ai_persona, ai_knowledge: req.body.ai_knowledge })
+    const bot = await db.updateBot(req.params.id, { name, workspace_id, color: req.body.color, ai_persona: req.body.ai_persona, ai_knowledge: req.body.ai_knowledge, ai_max_paragraphs: req.body.ai_max_paragraphs })
     return res.json({ ok: true, bot })
   } catch (e) {
     log.error('API', 'PATCH /api/bots/:id', { erro: e.message })
@@ -1464,6 +1464,7 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
       const bot = await db.getBot(botId)
       if (bot?.ai_persona)   persona += `\nPersona/tom obrigatório para este bot: ${bot.ai_persona}`
       if (bot?.ai_knowledge) persona += `\nBase de conhecimento (use SOMENTE se o pedido exigir citar algum desses fatos — NÃO precisa mencionar tudo, escolha só o que for relevante para este prompt específico): ${bot.ai_knowledge}`
+      if (bot?.ai_max_paragraphs) persona += `\nLimite rígido: no máximo ${bot.ai_max_paragraphs} parágrafo(s) curto(s) no texto — não ultrapasse isso de forma alguma.`
     }
 
     const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
@@ -1471,13 +1472,13 @@ Regras: use apenas tags HTML suportadas pelo Telegram (<b>, <i>, <u>, <s>, <code
 use {first_name} quando fizer sentido personalizar, seja direto e persuasivo, use o tamanho que a mensagem pedir sem enrolar,
 sem saudações genéricas tipo "Olá!", sem enumerar todos os fatos disponíveis, só o essencial para converter.${persona}
 
-Se o prompt pedir ou fizer sentido ter um botão (chamada para ação, link, ir para algo), inclua também um bloco de botão
-no formato exato abaixo, em uma linha separada ao final do texto:
+Se o prompt pedir ou fizer sentido ter botão(ões) (chamada para ação, link, ir para algo), inclua um bloco por botão pedido
+(até 3 no total), cada um em uma linha separada ao final do texto, no formato exato:
 [BUTTON: texto do botão | url ou start | valor]
 Exemplo: [BUTTON: Jogar agora | url | https://exemplo.com]
-Se não fizer sentido ter botão, não inclua esse bloco.
+Se o prompt pedir "dois botões", inclua exatamente dois blocos, um para cada. Se não pedir botão, não inclua nenhum bloco.
 
-Responda APENAS com o texto da mensagem (e o bloco de botão se aplicável), sem explicações, sem markdown, sem aspas envolvendo o texto.`
+Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), sem explicações, sem markdown, sem aspas envolvendo o texto.`
 
     const r = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
@@ -1504,19 +1505,19 @@ Responda APENAS com o texto da mensagem (e o bloco de botão se aplicável), sem
     }
     if (!rawText) return res.status(502).json({ ok: false, error: 'IA não retornou texto' })
 
-    // Extrai bloco [BUTTON: texto | tipo | valor] se a IA tiver incluído um
-    let text = rawText
-    let button = null
-    const btnMatch = rawText.match(/\[BUTTON:\s*(.+?)\s*\|\s*(url|start)\s*\|\s*(.+?)\]\s*$/im)
-    if (btnMatch) {
-      button = { text: btnMatch[1].trim(), type: btnMatch[2].trim(), value: btnMatch[3].trim() }
-      text = rawText.slice(0, btnMatch.index).trim()
+    // Extrai todos os blocos [BUTTON: texto | tipo | valor] (até 3)
+    const btnRegex = /\[BUTTON:\s*(.+?)\s*\|\s*(url|start)\s*\|\s*(.+?)\]/gim
+    const buttons = []
+    let m
+    while ((m = btnRegex.exec(rawText)) && buttons.length < 3) {
+      buttons.push({ text: m[1].trim(), type: m[2].trim(), value: m[3].trim() })
     }
+    const text = rawText.replace(btnRegex, '').trim()
 
     const used = await redis.incr(usageKey)
     await redis.expire(usageKey, 172800) // 48h, cobre virada de dia com folga
 
-    return res.json({ ok: true, text, button, usage: { used, limit: GEMINI_DAILY_LIMIT } })
+    return res.json({ ok: true, text, buttons, usage: { used, limit: GEMINI_DAILY_LIMIT } })
   } catch (e) {
     log.error('API', 'POST /api/generate-copy', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
