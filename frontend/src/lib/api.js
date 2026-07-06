@@ -67,6 +67,7 @@ export const api = {
   // IA — geração de copy
   generateCopy: (prompt, botId) => req('POST', '/api/generate-copy', { prompt, botId }),
   getCopyUsage: () => req('GET', '/api/generate-copy/usage'),
+  generateImage: (form) => req('POST', '/api/generate-image', form, true),
   updateBotPersona: (id, ai_persona) => req('PATCH', `/api/bots/${id}`, { ai_persona }),
 
   // Templates
