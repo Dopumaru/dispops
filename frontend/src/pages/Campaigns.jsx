@@ -663,6 +663,7 @@ export function Campaigns({ toast, registerNew }) {
   const [availableStatuses, setAvailableStatuses] = useState([])    // carregado da API
   const [contactsTotal, setContactsTotal] = useState(null)
   const [contactsLoading, setContactsLoading] = useState(false)
+  const [blockedCount, setBlockedCount] = useState(null)
 
   // CSV
   const [sheetsId, setSheetsId]         = useState('')
@@ -832,11 +833,20 @@ useEffect(() => {
 
   async function loadAvailableStatuses(botId) {
     const bot = bots.find(b => b.id === botId)
-    if (!bot?.workspace_id) return
+    if (!bot?.workspace_id) { setBlockedCount(null); return }
     try {
       const d = await api.getContactStatuses(bot.workspace_id)
-      if (d.ok) setAvailableStatuses(d.statuses.map(s => s.status).filter(Boolean))
+      if (d.ok) {
+        setAvailableStatuses(d.statuses.map(s => s.status).filter(Boolean))
+        setBlockedCount(d.statuses.find(s => s.status === 'bloqueado')?.total || 0)
+      }
     } catch {}
+  }
+
+  function startReengageDraft() {
+    setLeadsSource('contacts')
+    setContactStatuses(['bloqueado'])
+    fetchContactsTotal(['bloqueado'], form.botId)
   }
 
   async function loadSheetsLeads() {
@@ -1012,6 +1022,19 @@ useEffect(() => {
                   </select>
                 </div>
               </div>
+              {blockedCount > 0 && (
+                <div style={{
+                  marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  padding: '10px 12px', borderRadius: 8, background: 'var(--bg2)', border: '1px solid var(--border)',
+                }}>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    <strong style={{ color: 'var(--text)' }}>{blockedCount.toLocaleString('pt-BR')}</strong> contatos bloqueados
+                  </span>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={startReengageDraft}>
+                    Montar disparo de reengajamento
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="card">
