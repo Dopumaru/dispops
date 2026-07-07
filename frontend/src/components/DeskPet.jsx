@@ -14,11 +14,11 @@ const ACCESSORIES = [
 ]
 
 const VEHICLES = [
-  { value: 'skating',    weight: 22, speed: 0.11,  minMs: 3500, maxMs: 6000 },
-  { value: 'biking',     weight: 16, speed: 0.085, minMs: 4000, maxMs: 7000 },
-  { value: 'scootering', weight: 16, speed: 0.13,  minMs: 3000, maxMs: 5000 },
-  { value: 'cart',       weight: 10, speed: 0.15,  minMs: 2500, maxMs: 4000 },
-  { value: 'flying',     weight: 6,  speed: 0.06,  minMs: 2500, maxMs: 4000 },
+  { value: 'skating',    weight: 22, speed: 0.11,  minMs: 8000, maxMs: 14000 },
+  { value: 'biking',     weight: 16, speed: 0.085, minMs: 9000, maxMs: 16000 },
+  { value: 'scootering', weight: 16, speed: 0.13,  minMs: 7000, maxMs: 12000 },
+  { value: 'cart',       weight: 10, speed: 0.15,  minMs: 6000, maxMs: 10000 },
+  { value: 'flying',     weight: 6,  speed: 0.06,  minMs: 6000, maxMs: 10000 },
 ]
 
 function weightedPick(items) {
@@ -46,6 +46,8 @@ export function DeskPet() {
   const dragOffset = useRef({ x: 0, y: 0 })
   const modeRef = useRef(mode)
   modeRef.current = mode
+  const posRef = useRef(pos)
+  const swingRef = useRef(null)
 
   const VEHICLE_MODES = ['skating', 'biking', 'scootering', 'cart']
   const isVehicleMode = m => VEHICLE_MODES.includes(m)
@@ -53,6 +55,8 @@ export function DeskPet() {
   useEffect(() => {
     setPos({ x: 40, y: window.innerHeight - 40 })
   }, [])
+
+  useEffect(() => { posRef.current = pos }, [pos])
 
   useEffect(() => {
     let last = performance.now()
@@ -75,6 +79,19 @@ export function DeskPet() {
             return { x: prev.x, y: h - 40 }
           }
           return { ...prev, y: ny }
+        }
+
+        if (modeRef.current === 'swinging') {
+          const sw = swingRef.current
+          if (!sw) return prev
+          const t = Math.min(1, (now - sw.startTime) / sw.duration)
+          const nx = sw.startX + (sw.targetX - sw.startX) * t
+          const dipArc = Math.sin(Math.PI * t) * sw.dip
+          const ny = Math.min(sw.startY + dipArc, h - 40)
+          if (t >= 1) {
+            setMode('falling'); setVy(0.05)
+          }
+          return { x: nx, y: ny }
         }
 
         if (!walking || dizzy) return prev
@@ -135,21 +152,36 @@ export function DeskPet() {
     return () => cancelAnimationFrame(rafRef.current)
   }, [dir, walking, vy, dizzy])
 
-  // Escorrega da parede/teto às vezes — cai com física até o chão
+  // Na parede/teto: maioria das vezes continua subindo normal.
+  // Às vezes dá uma de homem-aranha e se balança com teia; raramente escorrega e cai.
   useEffect(() => {
-    function slipRandomly() {
-      if (mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling') {
-        if (Math.random() < 0.15) { setMode('falling'); setVy(0.15) }
+    function wallEventRandomly() {
+      if (!(mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling')) return
+      const roll = Math.random()
+      if (roll < 0.05) {
+        setMode('falling'); setVy(0.15)
+        return
+      }
+      if (roll < 0.16) {
+        const p = posRef.current
+        if (!p) return
+        const goingRight = Math.random() < 0.5
+        const targetX = goingRight ? window.innerWidth - 60 : 20
+        const duration = 1800 + Math.random() * 1400
+        const dip = 80 + Math.random() * 80
+        swingRef.current = { startX: p.x, startY: p.y, targetX, dip, startTime: performance.now(), duration }
+        setDir(goingRight ? 1 : -1)
+        setMode('swinging')
       }
     }
-    const t = setInterval(slipRandomly, 7000)
+    const t = setInterval(wallEventRandomly, 9000)
     return () => clearInterval(t)
   }, [mode])
 
-  // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto ou veículo/voo)
+  // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto, veículo/voo ou swing)
   useEffect(() => {
     function pauseRandomly() {
-      if (mode === 'falling' || mode === 'dragging' || isVehicleMode(mode) || mode === 'flying') return
+      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || isVehicleMode(mode) || mode === 'flying') return
       setWalking(false)
       setTimeout(() => setWalking(true), 1200 + Math.random() * 2500)
     }
@@ -194,7 +226,7 @@ export function DeskPet() {
     function swapAccessory() {
       setAccessory(weightedPick(ACCESSORIES).value)
     }
-    const t = setInterval(swapAccessory, 25000 + Math.random() * 20000)
+    const t = setInterval(swapAccessory, 45000 + Math.random() * 45000)
     return () => clearInterval(t)
   }, [])
 
@@ -239,6 +271,7 @@ export function DeskPet() {
   const isAirborne = mode === 'dragging' || mode === 'falling'
   const isRiding = isVehicleMode(mode)
   const isFlying = mode === 'flying'
+  const isSwinging = mode === 'swinging'
   // Rotação visual conforme a parede/teto em que está andando
   const rotation = mode === 'wallLeft' ? -90 : mode === 'wallRight' ? 90 : mode === 'ceiling' ? 180 : 0
   // scaleX aplicado no eixo de movimento local (antes da rotação) para não inverter o texto do balão
@@ -248,177 +281,193 @@ export function DeskPet() {
   const tilt = mode === 'skating' ? -6 : mode === 'scootering' ? -8 : mode === 'cart' ? -4 : mode === 'biking' ? -3 : 0
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: pos.y,
-        left: pos.x,
-        width: 40,
-        height: 34,
-        zIndex: 9999,
-        pointerEvents: 'none',
-        transform: `rotate(${rotation}deg)`,
-        transition: mode === 'dragging' ? 'none' : 'transform 0.25s ease-out',
-      }}
-    >
+    <>
+      {isSwinging && swingRef.current && (
+        <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
+          <circle cx={(swingRef.current.startX + swingRef.current.targetX) / 2 + 20} cy={15} r="3" fill="#3b82f6" />
+          <line
+            x1={(swingRef.current.startX + swingRef.current.targetX) / 2 + 20}
+            y1={15}
+            x2={pos.x + 20}
+            y2={pos.y + 17}
+            stroke="#3b82f6"
+            strokeWidth="1.5"
+            strokeDasharray="4 3"
+          />
+        </svg>
+      )}
       <div
-        onClick={handleClick}
-        onMouseDown={handleMouseDown}
-        title="clique ou arraste"
         style={{
-          width: '100%', height: '100%',
-          cursor: mode === 'dragging' ? 'grabbing' : 'grab',
-          pointerEvents: 'auto',
-          transform: `scaleX(${flip}) scaleY(${flipY}) translateY(${jumping ? -14 : 0}px) rotate(${tilt}deg)`,
-          transition: mode === 'dragging' ? 'none' : 'transform 0.18s ease-out',
+          position: 'fixed',
+          top: pos.y,
+          left: pos.x,
+          width: 40,
+          height: 34,
+          zIndex: 9999,
+          pointerEvents: 'none',
+          transform: `rotate(${rotation}deg)`,
+          transition: mode === 'dragging' ? 'none' : 'transform 0.25s ease-out',
         }}
       >
-        {dizzy && (
-          <div style={{
-            position: 'absolute', top: -22, left: '50%',
-            transform: `translateX(-50%) scaleX(${flip})`,
-            fontSize: 14, animation: 'dpSpin 1.2s linear',
-          }}>💫</div>
-        )}
-        {isFlying && (
-          <div style={{
-            position: 'absolute', top: 4, left: '50%',
-            transform: `translateX(-50%) scaleX(${flip})`,
-            fontSize: 12,
-          }}>💨</div>
-        )}
-        {reaction && (
-          <div style={{
-            position: 'absolute', top: -30, left: '50%',
-            transform: `translateX(-50%) scaleX(${flip}) rotate(${-rotation}deg)`,
-            animation: 'dpPop 1.4s ease-out',
-          }}>
+        <div
+          onClick={handleClick}
+          onMouseDown={handleMouseDown}
+          title="clique ou arraste"
+          style={{
+            width: '100%', height: '100%',
+            cursor: mode === 'dragging' ? 'grabbing' : 'grab',
+            pointerEvents: 'auto',
+            transform: `scaleX(${flip}) scaleY(${flipY}) translateY(${jumping ? -14 : 0}px) rotate(${tilt}deg)`,
+            transition: mode === 'dragging' ? 'none' : 'transform 0.18s ease-out',
+          }}
+        >
+          {dizzy && (
             <div style={{
-              transform: `scaleX(${flip})`,
-              fontSize: reaction === 'text' ? 12 : 16, fontWeight: 700,
-              color: '#3b82f6', background: reaction === 'text' ? '#0b0e1a' : 'transparent',
-              border: reaction === 'text' ? '1px solid #3b82f6' : 'none',
-              borderRadius: 6, padding: reaction === 'text' ? '3px 7px' : 0,
-              whiteSpace: 'nowrap',
+              position: 'absolute', top: -22, left: '50%',
+              transform: `translateX(-50%) scaleX(${flip})`,
+              fontSize: 14, animation: 'dpSpin 1.2s linear',
+            }}>💫</div>
+          )}
+          {isFlying && (
+            <div style={{
+              position: 'absolute', top: 4, left: '50%',
+              transform: `translateX(-50%) scaleX(${flip})`,
+              fontSize: 12,
+            }}>💨</div>
+          )}
+          {reaction && (
+            <div style={{
+              position: 'absolute', top: -30, left: '50%',
+              transform: `translateX(-50%) scaleX(${flip}) rotate(${-rotation}deg)`,
+              animation: 'dpPop 1.4s ease-out',
             }}>
-              {reaction === 'text' ? 'Trampo forte sem pino' : reaction}
+              <div style={{
+                transform: `scaleX(${flip})`,
+                fontSize: reaction === 'text' ? 12 : 16, fontWeight: 700,
+                color: '#3b82f6', background: reaction === 'text' ? '#0b0e1a' : 'transparent',
+                border: reaction === 'text' ? '1px solid #3b82f6' : 'none',
+                borderRadius: 6, padding: reaction === 'text' ? '3px 7px' : 0,
+                whiteSpace: 'nowrap',
+              }}>
+                {reaction === 'text' ? 'Trampo forte sem pino' : reaction}
+              </div>
             </div>
-          </div>
-        )}
-
-        <svg viewBox="0 0 40 34" width="40" height="34" style={{ overflow: 'visible' }}>
-          {/* ── Veículos (desenhados atrás do corpo) ── */}
-          {mode === 'skating' && (
-            <g>
-              <rect x="2" y="30" width="36" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
-              <circle cx="9"  cy="34" r="2.4" fill="#3b82f6" />
-              <circle cx="31" cy="34" r="2.4" fill="#3b82f6" />
-            </g>
-          )}
-          {mode === 'scootering' && (
-            <g>
-              <rect x="4" y="29" width="28" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
-              <line x1="6" y1="29" x2="6" y2="10" stroke="#3b82f6" strokeWidth="2" />
-              <line x1="1" y1="9" x2="11" y2="9" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
-              <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
-              <circle cx="30" cy="34" r="2.6" fill="#3b82f6" />
-            </g>
-          )}
-          {mode === 'biking' && (
-            <g>
-              <circle cx="8"  cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
-              <circle cx="32" cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
-              <line x1="8" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
-              <line x1="32" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
-              <line x1="20" y1="18" x2="20" y2="30" stroke="#3b82f6" strokeWidth="2" />
-            </g>
-          )}
-          {mode === 'cart' && (
-            <g>
-              <rect x="1" y="24" width="38" height="8" rx="2" fill="#0f1424" stroke="#3b82f6" strokeWidth="1.5" />
-              <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
-              <circle cx="32" cy="34" r="2.6" fill="#3b82f6" />
-            </g>
           )}
 
-          <rect className={(!isAirborne && !isRiding && !isFlying && walking && !jumping) ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-          <rect className={(!isAirborne && !isRiding && !isFlying && walking && !jumping) ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-          <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
-          <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
-          <circle cx="27" cy="17" r="3.2" fill="#fff" />
-          <circle cx="28" cy="17" r="1.6" fill="#3b82f6" />
-          <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
+          <svg viewBox="0 0 40 34" width="40" height="34" style={{ overflow: 'visible' }}>
+            {/* ── Veículos (desenhados atrás do corpo) ── */}
+            {mode === 'skating' && (
+              <g>
+                <rect x="2" y="30" width="36" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
+                <circle cx="9"  cy="34" r="2.4" fill="#3b82f6" />
+                <circle cx="31" cy="34" r="2.4" fill="#3b82f6" />
+              </g>
+            )}
+            {mode === 'scootering' && (
+              <g>
+                <rect x="4" y="29" width="28" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
+                <line x1="6" y1="29" x2="6" y2="10" stroke="#3b82f6" strokeWidth="2" />
+                <line x1="1" y1="9" x2="11" y2="9" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
+                <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
+                <circle cx="30" cy="34" r="2.6" fill="#3b82f6" />
+              </g>
+            )}
+            {mode === 'biking' && (
+              <g>
+                <circle cx="8"  cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
+                <circle cx="32" cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
+                <line x1="8" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
+                <line x1="32" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
+                <line x1="20" y1="18" x2="20" y2="30" stroke="#3b82f6" strokeWidth="2" />
+              </g>
+            )}
+            {mode === 'cart' && (
+              <g>
+                <rect x="1" y="24" width="38" height="8" rx="2" fill="#0f1424" stroke="#3b82f6" strokeWidth="1.5" />
+                <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
+                <circle cx="32" cy="34" r="2.6" fill="#3b82f6" />
+              </g>
+            )}
 
-          {/* ── Acessórios ── */}
-          {accessory === 'cap' && (
-            <g>
-              <path d="M6 8 Q20 -2 34 8 L34 11 L6 11 Z" fill="#e63946" />
-              <rect x="2" y="9" width="10" height="3" rx="1.5" fill="#e63946" />
-            </g>
-          )}
-          {accessory === 'scarf' && (
-            <g>
-              <rect x="8" y="22" width="24" height="4" rx="2" fill="#e63946" />
-              <rect x="10" y="25" width="4" height="8" rx="1.5" fill="#e63946" />
-            </g>
-          )}
-          {accessory === 'sunglasses' && (
-            <g>
-              <ellipse cx="24" cy="17" rx="5.5" ry="3.4" fill="#0b0e1a" stroke="#111" strokeWidth="0.5" />
-              <ellipse cx="33" cy="17" rx="2.5" ry="3.2" fill="#0b0e1a" />
-              <line x1="18.5" y1="16" x2="30" y2="16" stroke="#0b0e1a" strokeWidth="1.4" />
-            </g>
-          )}
-          {accessory === 'tie' && (
-            <g>
-              <path d="M19 22 L22 22 L21.5 28 L20.5 30 L19.5 28 Z" fill="#e63946" />
-            </g>
-          )}
-          {accessory === 'crown' && (
-            <g>
-              <path d="M8 6 L12 -1 L16 4 L20 -2 L24 4 L28 -1 L32 6 Z" fill="#facc15" stroke="#ca8a04" strokeWidth="0.5" />
-            </g>
-          )}
-          {accessory === 'headphones' && (
-            <g>
-              <path d="M6 10 Q20 -6 34 10" fill="none" stroke="#e63946" strokeWidth="2.2" />
-              <rect x="2" y="9"  width="6" height="9" rx="2.5" fill="#e63946" />
-              <rect x="32" y="9" width="6" height="9" rx="2.5" fill="#e63946" />
-            </g>
-          )}
-          {accessory === 'backpack' && (
-            <g>
-              <rect x="0" y="11" width="7" height="14" rx="3" fill="#e63946" />
-              <rect x="1.5" y="14" width="4" height="3" rx="1" fill="#0b0e1a" />
-            </g>
-          )}
-        </svg>
+            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && walking && !jumping) ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && walking && !jumping) ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+            <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
+            <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
+            <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
+            <circle cx="27" cy="17" r="3.2" fill="#fff" />
+            <circle cx="28" cy="17" r="1.6" fill="#3b82f6" />
+            <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
+
+            {/* ── Acessórios ── */}
+            {accessory === 'cap' && (
+              <g>
+                <path d="M6 8 Q20 -2 34 8 L34 11 L6 11 Z" fill="#e63946" />
+                <rect x="2" y="9" width="10" height="3" rx="1.5" fill="#e63946" />
+              </g>
+            )}
+            {accessory === 'scarf' && (
+              <g>
+                <rect x="8" y="22" width="24" height="4" rx="2" fill="#e63946" />
+                <rect x="10" y="25" width="4" height="8" rx="1.5" fill="#e63946" />
+              </g>
+            )}
+            {accessory === 'sunglasses' && (
+              <g>
+                <ellipse cx="24" cy="17" rx="5.5" ry="3.4" fill="#0b0e1a" stroke="#111" strokeWidth="0.5" />
+                <ellipse cx="33" cy="17" rx="2.5" ry="3.2" fill="#0b0e1a" />
+                <line x1="18.5" y1="16" x2="30" y2="16" stroke="#0b0e1a" strokeWidth="1.4" />
+              </g>
+            )}
+            {accessory === 'tie' && (
+              <g>
+                <path d="M19 22 L22 22 L21.5 28 L20.5 30 L19.5 28 Z" fill="#e63946" />
+              </g>
+            )}
+            {accessory === 'crown' && (
+              <g>
+                <path d="M8 6 L12 -1 L16 4 L20 -2 L24 4 L28 -1 L32 6 Z" fill="#facc15" stroke="#ca8a04" strokeWidth="0.5" />
+              </g>
+            )}
+            {accessory === 'headphones' && (
+              <g>
+                <path d="M6 10 Q20 -6 34 10" fill="none" stroke="#e63946" strokeWidth="2.2" />
+                <rect x="2" y="9"  width="6" height="9" rx="2.5" fill="#e63946" />
+                <rect x="32" y="9" width="6" height="9" rx="2.5" fill="#e63946" />
+              </g>
+            )}
+            {accessory === 'backpack' && (
+              <g>
+                <rect x="0" y="11" width="7" height="14" rx="3" fill="#e63946" />
+                <rect x="1.5" y="14" width="4" height="3" rx="1" fill="#0b0e1a" />
+              </g>
+            )}
+          </svg>
+        </div>
+
+        <style>{`
+          .dp-leg { transform-origin: center top; }
+          .dp-leg-a { animation: dpLegA 0.3s infinite ease-in-out; }
+          .dp-leg-b { animation: dpLegB 0.3s infinite ease-in-out; }
+          @keyframes dpLegA { 0%,100% { transform: rotate(18deg); } 50% { transform: rotate(-18deg); } }
+          @keyframes dpLegB { 0%,100% { transform: rotate(-18deg); } 50% { transform: rotate(18deg); } }
+          .dp-leg-panic-a { animation: dpPanicA 0.1s infinite ease-in-out; }
+          .dp-leg-panic-b { animation: dpPanicB 0.1s infinite ease-in-out; }
+          @keyframes dpPanicA { 0%,100% { transform: rotate(35deg); } 50% { transform: rotate(-35deg); } }
+          @keyframes dpPanicB { 0%,100% { transform: rotate(-35deg); } 50% { transform: rotate(35deg); } }
+          .dp-blink { animation: dpBlink 1s infinite; }
+          @keyframes dpBlink { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+          @keyframes dpSpin {
+            0%   { transform: translateX(-50%) rotate(0deg); }
+            100% { transform: translateX(-50%) rotate(360deg); }
+          }
+          @keyframes dpPop {
+            0%   { opacity: 0; transform: translateX(-50%) translateY(4px) scale(0.6); }
+            15%  { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+            85%  { opacity: 1; }
+            100% { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.9); }
+          }
+        `}</style>
       </div>
-
-      <style>{`
-        .dp-leg { transform-origin: center top; }
-        .dp-leg-a { animation: dpLegA 0.3s infinite ease-in-out; }
-        .dp-leg-b { animation: dpLegB 0.3s infinite ease-in-out; }
-        @keyframes dpLegA { 0%,100% { transform: rotate(18deg); } 50% { transform: rotate(-18deg); } }
-        @keyframes dpLegB { 0%,100% { transform: rotate(-18deg); } 50% { transform: rotate(18deg); } }
-        .dp-leg-panic-a { animation: dpPanicA 0.1s infinite ease-in-out; }
-        .dp-leg-panic-b { animation: dpPanicB 0.1s infinite ease-in-out; }
-        @keyframes dpPanicA { 0%,100% { transform: rotate(35deg); } 50% { transform: rotate(-35deg); } }
-        @keyframes dpPanicB { 0%,100% { transform: rotate(-35deg); } 50% { transform: rotate(35deg); } }
-        .dp-blink { animation: dpBlink 1s infinite; }
-        @keyframes dpBlink { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
-        @keyframes dpSpin {
-          0%   { transform: translateX(-50%) rotate(0deg); }
-          100% { transform: translateX(-50%) rotate(360deg); }
-        }
-        @keyframes dpPop {
-          0%   { opacity: 0; transform: translateX(-50%) translateY(4px) scale(0.6); }
-          15%  { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-          85%  { opacity: 1; }
-          100% { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.9); }
-        }
-      `}</style>
-    </div>
+    </>
   )
 }
