@@ -23,6 +23,17 @@ function StatusBadge({ status }) {
   return <span className={`badge ${cls}`}>{label}</span>
 }
 
+function ReengageBadge() {
+  return (
+    <span className="badge" style={{
+      background: 'rgba(168,85,247,0.12)', color: '#a855f7',
+      display: 'inline-flex', alignItems: 'center', gap: 4,
+    }} title="Disparo de reengajamento — não entra nas métricas de sucesso">
+      🔁 Reengajamento
+    </span>
+  )
+}
+
 function fmtDur(sec) {
   if (!sec) return '—'
   if (sec < 60) return `${sec}s`
@@ -1261,6 +1272,9 @@ useEffect(() => {
                         </div>
                         <StatusBadge status={c.status} />
                       </div>
+                      {c.is_reengage && (
+                        <div style={{ marginBottom: 8 }}><ReengageBadge /></div>
+                      )}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                         <div className="progress" style={{ flex: 1 }}><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
                         <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>{pct}%</span>
@@ -1319,7 +1333,12 @@ useEffect(() => {
                               : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span>
                           })()}
                         </td>
-                        <td><StatusBadge status={c.status} /></td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <StatusBadge status={c.status} />
+                            {c.is_reengage && <ReengageBadge />}
+                          </div>
+                        </td>
                         <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
                         <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
                         <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
