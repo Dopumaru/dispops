@@ -225,7 +225,7 @@ function Chip({ icon, label, color }) {
   )
 }
 
-export function Dashboard() {
+export function Dashboard({ settings } = {}) {
   const [stats, setStats]         = useState(null)
   const [campaigns, setCampaigns] = useState([])
   const [bots, setBots]           = useState([])
@@ -251,9 +251,11 @@ export function Dashboard() {
 
   useEffect(() => {
     refresh()
-    const t = setInterval(refresh, 10000)
+    if (settings?.autoRefreshActive === false) return
+    const pollMs = settings?.autoRefreshInterval ? settings.autoRefreshInterval * 1000 : 10000
+    const t = setInterval(refresh, pollMs)
     return () => clearInterval(t)
-  }, [refresh])
+  }, [refresh, settings?.autoRefreshActive, settings?.autoRefreshInterval])
 
   const successRate = stats?.successRate
   const rateColor   = successRate == null ? 'var(--muted)'
@@ -437,7 +439,7 @@ export function Dashboard() {
             Sem dados suficientes ainda
           </div>
         ) : (
-          <div className="table-wrap">
+          <div className={`table-wrap${settings?.tableDensity === 'compact' ? ' density-compact' : ''}`}>
             <table>
               <thead>
                 <tr>
