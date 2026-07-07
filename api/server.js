@@ -1524,7 +1524,7 @@ Se o prompt pedir "dois botões", inclua exatamente dois blocos, um para cada. S
 Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), sem explicações, sem markdown, sem aspas envolvendo o texto.`
 
     const requestBody = {
-      system_instruction: { parts: [{ text: systemInstruction }] },
+      systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: 'user', parts: [{ text: prompt.trim() }] }],
       generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
     }
