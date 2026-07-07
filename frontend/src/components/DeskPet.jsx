@@ -31,7 +31,11 @@ function weightedPick(items) {
   return items[items.length - 1]
 }
 
-export function DeskPet() {
+export function DeskPet({ frequency = 'normal' } = {}) {
+  // Multiplicador aplicado aos intervalos de troca de veículo/acessório/homem-aranha.
+  // >1 = eventos mais espaçados (raro), <1 = mais frequentes.
+  const FREQ_MULTIPLIER = { raro: 1.8, normal: 1, frequente: 0.5 }
+  const freqMult = FREQ_MULTIPLIER[frequency] ?? 1
   // pos: coordenadas absolutas em tela (top/left). null = ainda não inicializado
   const [pos, setPos] = useState(null)
   const [dir, setDir] = useState(1) // 1 = direita/baixo, -1 = esquerda/cima (relativo ao eixo de movimento)
@@ -174,9 +178,9 @@ export function DeskPet() {
         setMode('swinging')
       }
     }
-    const t = setInterval(wallEventRandomly, 9000)
+    const t = setInterval(wallEventRandomly, 9000 * freqMult)
     return () => clearInterval(t)
-  }, [mode])
+  }, [mode, freqMult])
 
   // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto, veículo/voo ou swing)
   useEffect(() => {
@@ -217,18 +221,18 @@ export function DeskPet() {
         setTimeout(() => setMode(m => (m === picked.value ? 'floor' : m)), duration)
       }
     }
-    const t = setInterval(vehicleRandomly, 14000 + Math.random() * 9000)
+    const t = setInterval(vehicleRandomly, (14000 + Math.random() * 9000) * freqMult)
     return () => clearInterval(t)
-  }, [mode])
+  }, [mode, freqMult])
 
   // Troca de acessório aleatoriamente de tempos em tempos
   useEffect(() => {
     function swapAccessory() {
       setAccessory(weightedPick(ACCESSORIES).value)
     }
-    const t = setInterval(swapAccessory, 45000 + Math.random() * 45000)
+    const t = setInterval(swapAccessory, (45000 + Math.random() * 45000) * freqMult)
     return () => clearInterval(t)
-  }, [])
+  }, [freqMult])
 
   function handleClick() {
     if (mode === 'dragging') return
