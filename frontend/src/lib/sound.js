@@ -28,6 +28,21 @@ function getCtx() {
   return ctx
 }
 
+// Navegadores só deixam o AudioContext tocar de verdade se ele foi criado/retomado
+// dentro de um gesto direto do usuário (clique, tecla). Como os sons do sistema
+// tocam depois de uma resposta assíncrona da API, "destravamos" o áudio assim que
+// a pessoa interage pela primeira vez com a página — assim, quando o som
+// realmente precisar tocar, o contexto já está rodando.
+if (typeof window !== 'undefined') {
+  const unlock = () => {
+    getCtx()
+    window.removeEventListener('pointerdown', unlock)
+    window.removeEventListener('keydown', unlock)
+  }
+  window.addEventListener('pointerdown', unlock, { once: true })
+  window.addEventListener('keydown', unlock, { once: true })
+}
+
 // Toca uma nota curta com envelope suave (evita cliques de áudio)
 function tone(freq, startOffset, duration, volume = 0.08, type = 'sine') {
   const audioCtx = getCtx()
