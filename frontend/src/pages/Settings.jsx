@@ -1,4 +1,7 @@
-import { Volume2, VolumeX, Video, VideoOff, Bot as PetIcon } from 'lucide-react'
+import {
+  Volume2, VolumeX, Video, VideoOff, Bot as PetIcon, BellRing,
+  StopCircle, Gauge, RefreshCw, Table2, Zap,
+} from 'lucide-react'
 
 function Toggle({ checked, onChange }) {
   return (
@@ -20,55 +23,187 @@ function Toggle({ checked, onChange }) {
   )
 }
 
-function SettingRow({ icon: Icon, title, description, checked, onChange }) {
+function Select({ value, onChange, options }) {
+  return (
+    <select
+      className="input"
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      style={{ width: 'auto', minWidth: 110, fontSize: 12.5, padding: '6px 10px', flexShrink: 0 }}
+    >
+      {options.map(o => (
+        <option key={o.value} value={o.value}>{o.label}</option>
+      ))}
+    </select>
+  )
+}
+
+function SettingCard({ icon: Icon, title, description, control }) {
   return (
     <div style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-      padding: '14px 16px', borderRadius: 10, background: 'var(--bg2)',
-      border: '1px solid var(--border)', marginBottom: 10,
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+      padding: '16px 18px', borderRadius: 10, background: 'var(--bg2)',
+      border: '1px solid var(--border)', minHeight: 76,
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Icon size={17} style={{ color: 'var(--muted)', flexShrink: 0 }} />
-        <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <div style={{
+          width: 34, height: 34, borderRadius: 8, background: 'var(--bg3)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+        }}>
+          <Icon size={16} style={{ color: 'var(--muted)' }} />
+        </div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 13, fontWeight: 600 }}>{title}</div>
           {description && (
             <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{description}</div>
           )}
         </div>
       </div>
-      <Toggle checked={checked} onChange={onChange} />
+      {control}
     </div>
   )
 }
 
+function SectionTitle({ children }) {
+  return (
+    <div style={{
+      fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase',
+      color: 'var(--muted2)', margin: '28px 0 12px', ':first-child': { marginTop: 0 },
+    }}>
+      {children}
+    </div>
+  )
+}
+
+const GRID_STYLE = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+  gap: 12,
+}
+
 export function Settings({ settings, updateSetting }) {
   return (
-    <div style={{ maxWidth: 560 }}>
+    <div>
       <div className="section-header">
         <div className="section-title">Configurações do sistema</div>
       </div>
 
-      <SettingRow
-        icon={PetIcon}
-        title="DeskPet"
-        description="Bichinho decorativo que anda pela tela"
-        checked={settings.deskpetEnabled}
-        onChange={v => updateSetting('deskpetEnabled', v)}
-      />
-      <SettingRow
-        icon={settings.soundEnabled ? Volume2 : VolumeX}
-        title="Sons do sistema"
-        description="Alertas sonoros de notificações e ações"
-        checked={settings.soundEnabled}
-        onChange={v => updateSetting('soundEnabled', v)}
-      />
-      <SettingRow
-        icon={settings.videoPreviewEnabled ? Video : VideoOff}
-        title="Prévia de vídeo"
-        description="Carrega automaticamente preview de vídeos anexados"
-        checked={settings.videoPreviewEnabled}
-        onChange={v => updateSetting('videoPreviewEnabled', v)}
-      />
+      <div style={{ marginTop: 4 }}>
+        <SectionTitle>Geral</SectionTitle>
+        <div style={GRID_STYLE}>
+          <SettingCard
+            icon={PetIcon}
+            title="DeskPet"
+            description="Bichinho decorativo que anda pela tela"
+            control={<Toggle checked={settings.deskpetEnabled} onChange={v => updateSetting('deskpetEnabled', v)} />}
+          />
+          <SettingCard
+            icon={Zap}
+            title="Frequência do DeskPet"
+            description="Com que frequência ele troca de veículo/acessório"
+            control={
+              <Select
+                value={settings.deskpetFrequency}
+                onChange={v => updateSetting('deskpetFrequency', v)}
+                options={[
+                  { value: 'raro', label: 'Raro' },
+                  { value: 'normal', label: 'Normal' },
+                  { value: 'frequente', label: 'Frequente' },
+                ]}
+              />
+            }
+          />
+          <SettingCard
+            icon={settings.soundEnabled ? Volume2 : VolumeX}
+            title="Sons do sistema"
+            description="Alertas sonoros de notificações e ações"
+            control={<Toggle checked={settings.soundEnabled} onChange={v => updateSetting('soundEnabled', v)} />}
+          />
+          <SettingCard
+            icon={settings.videoPreviewEnabled ? Video : VideoOff}
+            title="Prévia de vídeo"
+            description="Carrega automaticamente preview de vídeos anexados"
+            control={<Toggle checked={settings.videoPreviewEnabled} onChange={v => updateSetting('videoPreviewEnabled', v)} />}
+          />
+          <SettingCard
+            icon={BellRing}
+            title="Notificações do navegador"
+            description="Avisa quando um disparo termina, mesmo com a aba em segundo plano"
+            control={<Toggle checked={settings.browserNotifications} onChange={v => updateSetting('browserNotifications', v)} />}
+          />
+        </div>
+
+        <SectionTitle>Disparos</SectionTitle>
+        <div style={GRID_STYLE}>
+          <SettingCard
+            icon={StopCircle}
+            title="Confirmar antes de cancelar"
+            description="Pede confirmação ao cancelar um disparo em andamento"
+            control={<Toggle checked={settings.confirmBeforeCancel} onChange={v => updateSetting('confirmBeforeCancel', v)} />}
+          />
+          <SettingCard
+            icon={Gauge}
+            title="Velocidade padrão de envio"
+            description="Usada ao criar um novo disparo, quando não ajustada"
+            control={
+              <Select
+                value={String(settings.defaultRatePerSecond)}
+                onChange={v => updateSetting('defaultRatePerSecond', parseInt(v))}
+                options={[
+                  { value: '5', label: '5 msg/s' },
+                  { value: '10', label: '10 msg/s' },
+                  { value: '20', label: '20 msg/s' },
+                  { value: '30', label: '30 msg/s' },
+                ]}
+              />
+            }
+          />
+          <SettingCard
+            icon={RefreshCw}
+            title="Atualização automática"
+            description="Atualiza campanhas ativas e dashboard sozinho"
+            control={<Toggle checked={settings.autoRefreshActive} onChange={v => updateSetting('autoRefreshActive', v)} />}
+          />
+          {settings.autoRefreshActive && (
+            <SettingCard
+              icon={RefreshCw}
+              title="Intervalo de atualização"
+              description="De quanto em quanto tempo os dados são atualizados"
+              control={
+                <Select
+                  value={String(settings.autoRefreshInterval)}
+                  onChange={v => updateSetting('autoRefreshInterval', parseInt(v))}
+                  options={[
+                    { value: '5', label: '5s' },
+                    { value: '8', label: '8s' },
+                    { value: '15', label: '15s' },
+                    { value: '30', label: '30s' },
+                  ]}
+                />
+              }
+            />
+          )}
+        </div>
+
+        <SectionTitle>Interface</SectionTitle>
+        <div style={GRID_STYLE}>
+          <SettingCard
+            icon={Table2}
+            title="Densidade das tabelas"
+            description="Espaçamento das linhas em listas e históricos"
+            control={
+              <Select
+                value={settings.tableDensity}
+                onChange={v => updateSetting('tableDensity', v)}
+                options={[
+                  { value: 'comfortable', label: 'Confortável' },
+                  { value: 'compact', label: 'Compacta' },
+                ]}
+              />
+            }
+          />
+        </div>
+      </div>
     </div>
   )
 }
