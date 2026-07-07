@@ -1185,13 +1185,15 @@ async function loadContactLeads(workspaceId, statuses = null) {
       .from("dops_contacts")
       .select("user_id, first_name")
       .eq("workspace_id", parseInt(workspaceId))
-      .neq("status", "bloqueado")
       .range(page * PAGE, (page + 1) * PAGE - 1)
       .order("id", { ascending: true });
 
-    // statuses: array → usa .in(); null → exclui bloqueado (comportamento original)
+    // statuses: array → usa .in() (permite buscar até "bloqueado" explicitamente);
+    // null → comportamento original, exclui bloqueado
     if (statuses && statuses.length > 0) {
       query = query.in("status", statuses);
+    } else {
+      query = query.neq("status", "bloqueado");
     }
 
     const { data, error } = await query;
