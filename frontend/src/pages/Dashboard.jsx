@@ -90,9 +90,9 @@ function CardRowSkeleton() {
   )
 }
 
-function StatCard({ icon, label, value, sub, color }) {
+function StatCard({ icon, label, value, sub, color, tooltip }) {
   return (
-    <div className="stat-card">
+    <div className="stat-card" title={tooltip}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12, color }}>
         {icon}
         <span className="stat-label" style={{ margin: 0 }}>{label}</span>
@@ -280,7 +280,8 @@ export function Dashboard() {
               sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null} color="var(--green)" />
             <StatCard icon={<XCircle size={15} />} label="Falhas hoje" value={stats?.todayFailed ?? null} color="var(--red)" />
             <StatCard icon={<TrendingUp size={15} />} label="Taxa de sucesso" value={successRate != null ? `${successRate}%` : '—'}
-              sub={successRate != null ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico') : 'Nenhum envio hoje'} color={rateColor} />
+              sub={successRate != null ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico') : 'Nenhum envio hoje'} color={rateColor}
+              tooltip="% de envios de hoje que chegaram com sucesso (enviados / (enviados + falhas)). Campanhas de reengajamento não entram nessa conta." />
             <StatCard icon={<Activity size={15} />} label="Campanhas hoje" value={stats?.todayCampaigns ?? null} color="var(--accent)" />
             <StatCard icon={<Calendar size={15} />} label="Agendamentos ativos" value={stats?.activeSchedules ?? null} color="var(--yellow)" />
             <StatCard icon={<Bot size={15} />} label="Bots cadastrados" value={stats?.totalBots ?? null} color="var(--muted)" />
@@ -421,8 +422,11 @@ export function Dashboard() {
 
       {/* Saúde por workspace */}
       <div className="card" style={{ marginTop: 16 }}>
-        <div className="card-title" style={{ marginBottom: 16 }}>
+        <div className="card-title" style={{ marginBottom: 4 }}>
           Saúde por workspace <span style={{ fontWeight: 400, color: 'var(--muted)', fontSize: 12 }}>(últimos 30 dias)</span>
+        </div>
+        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 16 }}>
+          "Sucesso nos envios" mede as campanhas recentes. "Base bloqueada" mede a base de contatos como um todo — são métricas independentes.
         </div>
         {wsHealth === null ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -438,8 +442,12 @@ export function Dashboard() {
               <thead>
                 <tr>
                   <th>Workspace</th>
-                  <th>Taxa de sucesso</th>
-                  <th>Taxa de bloqueio</th>
+                  <th title="% de mensagens enviadas nos últimos 30 dias que chegaram com sucesso. Baseado em envios recentes — não inclui campanhas de reengajamento.">
+                    Sucesso nos envios ⓘ
+                  </th>
+                  <th title="% da base de contatos deste workspace que já bloqueou o bot. Não tem relação com os envios recentes — é sobre a base toda.">
+                    Base bloqueada ⓘ
+                  </th>
                   <th>Enviados/Falhas</th>
                   <th>Contatos</th>
                 </tr>
