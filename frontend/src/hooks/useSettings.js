@@ -3,9 +3,21 @@ import { useState, useEffect, useCallback } from 'react'
 const STORAGE_KEY = 'dispops:settings'
 
 const DEFAULTS = {
+  // Geral
   deskpetEnabled: true,
+  deskpetFrequency: 'normal',   // raro | normal | frequente
   soundEnabled: true,
   videoPreviewEnabled: true,
+  browserNotifications: false,
+
+  // Disparos
+  confirmBeforeCancel: true,
+  defaultRatePerSecond: 10,
+  autoRefreshActive: true,
+  autoRefreshInterval: 8,       // segundos
+
+  // Interface
+  tableDensity: 'comfortable',  // comfortable | compact
 }
 
 function load() {
