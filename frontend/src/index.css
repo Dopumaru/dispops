@@ -707,6 +707,11 @@ tbody td {
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
+/* Densidade compacta — aplicada via classe .density-compact no container pai
+   quando a preferência "Densidade das tabelas" está em "Compacta" */
+.density-compact thead th { padding: 6px 12px; }
+.density-compact tbody td { padding: 7px 12px; font-size: 12.5px; }
+
 /* ═══════════════════════════════════════
    BADGES
 ═══════════════════════════════════════ */
