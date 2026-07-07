@@ -1942,6 +1942,29 @@ app.post('/api/contacts/upsert', requireInternal, async (req, res) => {
   }
 })
 
+// PATCH /api/contacts/status — atualiza o status de um único contato (uso via automações externas)
+app.patch('/api/contacts/status', requireInternal, async (req, res) => {
+  try {
+    const { workspace_id, user_id, status } = req.body
+    if (!workspace_id)
+      return res.status(400).json({ ok: false, error: 'workspace_id obrigatório' })
+    if (!user_id || !/^\d+$/.test(String(user_id).replace(/\.0+$/, '')))
+      return res.status(400).json({ ok: false, error: 'user_id inválido ou ausente' })
+    if (!status || !String(status).trim())
+      return res.status(400).json({ ok: false, error: 'status obrigatório' })
+
+    const cleanUserId = parseInt(String(user_id).replace(/\.0+$/, ''))
+    const cleanStatus = String(status).trim().toLowerCase().slice(0, 50)
+
+    await db.updateContactStatus(workspace_id, cleanUserId, cleanStatus)
+    log.ok('API', 'Status de contato atualizado', { workspace_id, user_id: cleanUserId, status: cleanStatus })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'PATCH /api/contacts/status', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // GET /api/contacts/statuses — retorna status distintos com contagem para o workspace
 app.get('/api/contacts/statuses', requireAuth, async (req, res) => {
   try {
