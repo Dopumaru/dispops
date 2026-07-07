@@ -81,6 +81,24 @@ const GRID_STYLE = {
   gap: 12,
 }
 
+function requestNotificationPermission(enable, updateSetting) {
+  if (!enable) {
+    updateSetting('browserNotifications', false)
+    return
+  }
+  if (typeof Notification === 'undefined') {
+    updateSetting('browserNotifications', false)
+    return
+  }
+  if (Notification.permission === 'granted') {
+    updateSetting('browserNotifications', true)
+    return
+  }
+  Notification.requestPermission().then(perm => {
+    updateSetting('browserNotifications', perm === 'granted')
+  })
+}
+
 export function Settings({ settings, updateSetting }) {
   return (
     <div>
@@ -129,7 +147,7 @@ export function Settings({ settings, updateSetting }) {
             icon={BellRing}
             title="Notificações do navegador"
             description="Avisa quando um disparo termina, mesmo com a aba em segundo plano"
-            control={<Toggle checked={settings.browserNotifications} onChange={v => updateSetting('browserNotifications', v)} />}
+            control={<Toggle checked={settings.browserNotifications} onChange={v => requestNotificationPermission(v, updateSetting)} />}
           />
         </div>
 
