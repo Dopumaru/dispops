@@ -3,6 +3,7 @@
 // que estava ativa deixa de aparecer na lista (ou seja, terminou).
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api } from '../lib/api'
+import { playSound } from '../lib/sound'
 
 export function useActiveCampaigns(intervalMs = 8000, notifyOnFinish = false) {
   const [count, setCount] = useState(0)
@@ -14,11 +15,12 @@ export function useActiveCampaigns(intervalMs = 8000, notifyOnFinish = false) {
         const active = d?.active || []
         setCount(active.length)
 
-        if (notifyOnFinish && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          const currentIds = new Set(active.map(c => c.id))
-          if (prevIdsRef.current) {
-            for (const id of prevIdsRef.current) {
-              if (!currentIds.has(id)) {
+        const currentIds = new Set(active.map(c => c.id))
+        if (prevIdsRef.current) {
+          for (const id of prevIdsRef.current) {
+            if (!currentIds.has(id)) {
+              playSound('done')
+              if (notifyOnFinish && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                 new Notification('Disparo concluído', {
                   body: 'Um disparo em andamento foi finalizado.',
                   icon: '/favicon.ico',
@@ -26,8 +28,8 @@ export function useActiveCampaigns(intervalMs = 8000, notifyOnFinish = false) {
               }
             }
           }
-          prevIdsRef.current = currentIds
         }
+        prevIdsRef.current = currentIds
       })
       .catch(() => {})
   }, [notifyOnFinish])
