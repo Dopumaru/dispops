@@ -140,7 +140,7 @@ async function deleteSheet(id) {
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec,
-  isSequence = false, sequenceSteps = null }) {
+  isSequence = false, sequenceSteps = null, isReengage = false }) {
   if (!enabled()) return;
 
   // Campos base — presentes em toda campanha
@@ -166,6 +166,13 @@ async function createCampaign({ id, botId, botToken, type, message, caption,
   if (isSequence) {
     row.is_sequence    = true;
     row.sequence_steps = sequenceSteps || null;
+  }
+
+  // Marca campanhas de reengajamento (disparo só pra 'bloqueado') para que
+  // sejam excluídas das métricas de sucesso/saúde — falhas esperadas de
+  // contatos ainda bloqueados não devem derrubar a taxa de sucesso do bot.
+  if (isReengage) {
+    row.is_reengage = true;
   }
 
   const { error } = await db().from("dops_campaigns").insert(row);
@@ -739,7 +746,7 @@ async function getWorkspaceHealth() {
   const [{ data: bots }, { data: campaigns }] = await Promise.all([
     db().from("dops_bots").select("id, username, name, workspace_id").not("workspace_id", "is", null),
     db().from("dops_campaigns")
-      .select("bot_id, sent, failed")
+      .select("bot_id, sent, failed, is_reengage")
       .in("status", ["completed", "canceled", "failed"])
       .gte("created_at", new Date(Date.now() - 30 * 86400000).toISOString()),
   ]);
@@ -748,6 +755,7 @@ async function getWorkspaceHealth() {
   const wsStats = new Map();
 
   for (const c of campaigns || []) {
+    if (c.is_reengage) continue; // reengajamento não deve derrubar a taxa de sucesso
     const info = botToWs.get(c.bot_id);
     if (!info) continue;
     const key = info.workspace_id;
@@ -800,7 +808,7 @@ async function getDashboardStats() {
     allTimeRes,
   ] = await Promise.all([
     db().from("dops_campaigns")
-      .select("id, sent, failed, status, created_at, type, duration_sec, leads_count")
+      .select("id, sent, failed, status, created_at, type, duration_sec, leads_count, is_reengage")
       .gte("created_at", today.toISOString()),
 
     db().from("dops_scheduled")
@@ -828,8 +836,11 @@ async function getDashboardStats() {
   ]);
 
   const todayCampaigns = campaignsRes.data || [];
-  const totalSent      = todayCampaigns.reduce((a, c) => a + (c.sent   || 0), 0);
-  const totalFailed    = todayCampaigns.reduce((a, c) => a + (c.failed || 0), 0);
+  // Campanhas de reengajamento (só 'bloqueado') ficam fora do cálculo de sucesso —
+  // falha esperada de quem ainda não desbloqueou não deve puxar a métrica pra baixo.
+  const metricsCampaigns = todayCampaigns.filter(c => !c.is_reengage);
+  const totalSent      = metricsCampaigns.reduce((a, c) => a + (c.sent   || 0), 0);
+  const totalFailed    = metricsCampaigns.reduce((a, c) => a + (c.failed || 0), 0);
   const successRate    = (totalSent + totalFailed) > 0
     ? Math.round((totalSent / (totalSent + totalFailed)) * 100)
     : null;
