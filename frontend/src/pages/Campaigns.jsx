@@ -802,7 +802,6 @@ useEffect(() => {
     }, pollMs)
     return () => clearInterval(t)
   }, [settings?.autoRefreshActive, settings?.autoRefreshInterval])
-  }, [settings?.autoRefreshActive, settings?.autoRefreshInterval])
 
   async function loadActive() {
     try {
