@@ -1442,7 +1442,7 @@ app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), as
     }
 
     const imgRequestBody = {
-      contents: [{ parts }],
+      contents: [{ role: 'user', parts }],
       generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
     }
 
@@ -1523,27 +1523,41 @@ Se o prompt pedir "dois botões", inclua exatamente dois blocos, um para cada. S
 
 Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), sem explicações, sem markdown, sem aspas envolvendo o texto.`
 
-    const requestBody = {
+    const AI_STUDIO_MODEL = 'gemini-flash-latest'
+    const aiStudioBody = {
+      system_instruction: { parts: [{ text: systemInstruction }] },
+      contents: [{ parts: [{ text: prompt.trim() }] }],
+      generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
+    }
+    const vertexBody = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: 'user', parts: [{ text: prompt.trim() }] }],
       generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
     }
 
     let r, data
-    if (USE_VERTEX) {
-      const res = await vertexGenerateContent(GEMINI_MODEL, requestBody)
-      r = { ok: res.ok }; data = res.data
-    } else {
+    // Tenta AI Studio primeiro (gemini-flash-latest, melhor qualidade observada).
+    // Só cai para Vertex (créditos pagos) se AI Studio bater cota/erro.
+    if (GEMINI_API_KEY) {
       const httpRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${AI_STUDIO_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
+          body: JSON.stringify(aiStudioBody),
           signal: AbortSignal.timeout(20_000),
         }
       )
       r = httpRes; data = await httpRes.json()
+    }
+
+    if ((!r || !r.ok) && USE_VERTEX) {
+      log.warn('API', 'generate-copy: AI Studio falhou, tentando Vertex', { erro: data?.error?.message || 'sem GEMINI_API_KEY' })
+      const res = await vertexGenerateContent(GEMINI_MODEL, vertexBody)
+      r = { ok: res.ok }; data = res.data
+    }
+    if (!r) {
+      return res.status(500).json({ ok: false, error: 'Nenhuma credencial de IA configurada' })
     }
     if (!r.ok) {
       log.error('API', 'generate-copy Gemini erro', { erro: data?.error?.message || 'erro desconhecido' })
