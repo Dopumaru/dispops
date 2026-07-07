@@ -2,20 +2,53 @@ import { useState, useEffect, useRef } from 'react'
 
 const REACTIONS = ['text', '⚡', '🔥', '👀', '✨', '💪']
 
+const ACCESSORIES = [
+  { value: null,         weight: 30 },
+  { value: 'cap',        weight: 12 },
+  { value: 'scarf',      weight: 10 },
+  { value: 'sunglasses', weight: 12 },
+  { value: 'tie',        weight: 8  },
+  { value: 'crown',      weight: 5  },
+  { value: 'headphones', weight: 10 },
+  { value: 'backpack',   weight: 8  },
+]
+
+const VEHICLES = [
+  { value: 'skating',    weight: 22, speed: 0.11,  minMs: 3500, maxMs: 6000 },
+  { value: 'biking',     weight: 16, speed: 0.085, minMs: 4000, maxMs: 7000 },
+  { value: 'scootering', weight: 16, speed: 0.13,  minMs: 3000, maxMs: 5000 },
+  { value: 'cart',       weight: 10, speed: 0.15,  minMs: 2500, maxMs: 4000 },
+  { value: 'flying',     weight: 6,  speed: 0.06,  minMs: 2500, maxMs: 4000 },
+]
+
+function weightedPick(items) {
+  const total = items.reduce((s, it) => s + it.weight, 0)
+  let r = Math.random() * total
+  for (const it of items) {
+    if (r < it.weight) return it
+    r -= it.weight
+  }
+  return items[items.length - 1]
+}
+
 export function DeskPet() {
   // pos: coordenadas absolutas em tela (top/left). null = ainda não inicializado
   const [pos, setPos] = useState(null)
   const [dir, setDir] = useState(1) // 1 = direita/baixo, -1 = esquerda/cima (relativo ao eixo de movimento)
-  const [mode, setMode] = useState('floor') // floor | wallLeft | wallRight | ceiling | falling | dragging
+  const [mode, setMode] = useState('floor')
   const [walking, setWalking] = useState(true)
   const [jumping, setJumping] = useState(false)
   const [vy, setVy] = useState(0)
   const [reaction, setReaction] = useState(null)
   const [dizzy, setDizzy] = useState(false)
+  const [accessory, setAccessory] = useState(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
   const modeRef = useRef(mode)
   modeRef.current = mode
+
+  const VEHICLE_MODES = ['skating', 'biking', 'scootering', 'cart']
+  const isVehicleMode = m => VEHICLE_MODES.includes(m)
 
   useEffect(() => {
     setPos({ x: 40, y: window.innerHeight - 40 })
@@ -45,6 +78,25 @@ export function DeskPet() {
         }
 
         if (!walking || dizzy) return prev
+
+        const vehicle = VEHICLES.find(v => v.value === modeRef.current)
+
+        if (modeRef.current === 'flying') {
+          const SPEED = vehicle.speed * dt
+          let nx = prev.x + dir * SPEED
+          if (nx >= w - 60) { setDir(-1); nx = w - 60 }
+          if (nx <= 20)     { setDir(1);  nx = 20 }
+          const ny = Math.max(30, prev.y - 0.07 * dt)
+          return { x: nx, y: ny }
+        }
+
+        if (isVehicleMode(modeRef.current)) {
+          const SPEED = vehicle.speed * dt
+          let nx = prev.x + dir * SPEED
+          if (nx >= w - 60) { setDir(-1); return { x: w - 60, y: prev.y } }
+          if (nx <= 20)     { setDir(1);  return { x: 20, y: prev.y } }
+          return { x: nx, y: prev.y }
+        }
 
         const SPEED = 0.035 * dt
         switch (modeRef.current) {
@@ -94,10 +146,10 @@ export function DeskPet() {
     return () => clearInterval(t)
   }, [mode])
 
-  // Pausa aleatória (só no chão/paredes/teto, não durante queda ou arrasto)
+  // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto ou veículo/voo)
   useEffect(() => {
     function pauseRandomly() {
-      if (mode === 'falling' || mode === 'dragging') return
+      if (mode === 'falling' || mode === 'dragging' || isVehicleMode(mode) || mode === 'flying') return
       setWalking(false)
       setTimeout(() => setWalking(true), 1200 + Math.random() * 2500)
     }
@@ -115,6 +167,36 @@ export function DeskPet() {
     const t = setInterval(jumpRandomly, 8000 + Math.random() * 6000)
     return () => clearInterval(t)
   }, [mode])
+
+  // Sai de veículo (ou voa) do nada — só quando está no chão parado/andando
+  useEffect(() => {
+    function vehicleRandomly() {
+      if (mode !== 'floor') return
+      if (Math.random() < 0.55) return // maioria das vezes só continua andando
+      const picked = weightedPick(VEHICLES)
+      const duration = picked.minMs + Math.random() * (picked.maxMs - picked.minMs)
+      setMode(picked.value)
+      if (picked.value === 'flying') {
+        setTimeout(() => {
+          setMode(m => (m === 'flying' ? 'falling' : m))
+          setVy(0)
+        }, duration)
+      } else {
+        setTimeout(() => setMode(m => (m === picked.value ? 'floor' : m)), duration)
+      }
+    }
+    const t = setInterval(vehicleRandomly, 14000 + Math.random() * 9000)
+    return () => clearInterval(t)
+  }, [mode])
+
+  // Troca de acessório aleatoriamente de tempos em tempos
+  useEffect(() => {
+    function swapAccessory() {
+      setAccessory(weightedPick(ACCESSORIES).value)
+    }
+    const t = setInterval(swapAccessory, 25000 + Math.random() * 20000)
+    return () => clearInterval(t)
+  }, [])
 
   function handleClick() {
     if (mode === 'dragging') return
@@ -155,12 +237,15 @@ export function DeskPet() {
   if (!pos) return null
 
   const isAirborne = mode === 'dragging' || mode === 'falling'
+  const isRiding = isVehicleMode(mode)
+  const isFlying = mode === 'flying'
   // Rotação visual conforme a parede/teto em que está andando
   const rotation = mode === 'wallLeft' ? -90 : mode === 'wallRight' ? 90 : mode === 'ceiling' ? 180 : 0
   // scaleX aplicado no eixo de movimento local (antes da rotação) para não inverter o texto do balão
   const flip = dir
   // Ao rotacionar 90/-90/180, o sprite fica "de costas" pro movimento — corrige com scaleY extra
   const flipY = (mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling') ? -1 : 1
+  const tilt = mode === 'skating' ? -6 : mode === 'scootering' ? -8 : mode === 'cart' ? -4 : mode === 'biking' ? -3 : 0
 
   return (
     <div
@@ -184,7 +269,7 @@ export function DeskPet() {
           width: '100%', height: '100%',
           cursor: mode === 'dragging' ? 'grabbing' : 'grab',
           pointerEvents: 'auto',
-          transform: `scaleX(${flip}) scaleY(${flipY}) translateY(${jumping ? -14 : 0}px)`,
+          transform: `scaleX(${flip}) scaleY(${flipY}) translateY(${jumping ? -14 : 0}px) rotate(${tilt}deg)`,
           transition: mode === 'dragging' ? 'none' : 'transform 0.18s ease-out',
         }}
       >
@@ -194,6 +279,13 @@ export function DeskPet() {
             transform: `translateX(-50%) scaleX(${flip})`,
             fontSize: 14, animation: 'dpSpin 1.2s linear',
           }}>💫</div>
+        )}
+        {isFlying && (
+          <div style={{
+            position: 'absolute', top: 4, left: '50%',
+            transform: `translateX(-50%) scaleX(${flip})`,
+            fontSize: 12,
+          }}>💨</div>
         )}
         {reaction && (
           <div style={{
@@ -215,14 +307,92 @@ export function DeskPet() {
         )}
 
         <svg viewBox="0 0 40 34" width="40" height="34" style={{ overflow: 'visible' }}>
-          <rect className={isAirborne ? 'dp-leg dp-leg-panic-a' : (walking && !jumping ? 'dp-leg dp-leg-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-          <rect className={isAirborne ? 'dp-leg dp-leg-panic-b' : (walking && !jumping ? 'dp-leg dp-leg-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+          {/* ── Veículos (desenhados atrás do corpo) ── */}
+          {mode === 'skating' && (
+            <g>
+              <rect x="2" y="30" width="36" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
+              <circle cx="9"  cy="34" r="2.4" fill="#3b82f6" />
+              <circle cx="31" cy="34" r="2.4" fill="#3b82f6" />
+            </g>
+          )}
+          {mode === 'scootering' && (
+            <g>
+              <rect x="4" y="29" width="28" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
+              <line x1="6" y1="29" x2="6" y2="10" stroke="#3b82f6" strokeWidth="2" />
+              <line x1="1" y1="9" x2="11" y2="9" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
+              <circle cx="30" cy="34" r="2.6" fill="#3b82f6" />
+            </g>
+          )}
+          {mode === 'biking' && (
+            <g>
+              <circle cx="8"  cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
+              <circle cx="32" cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
+              <line x1="8" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
+              <line x1="32" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
+              <line x1="20" y1="18" x2="20" y2="30" stroke="#3b82f6" strokeWidth="2" />
+            </g>
+          )}
+          {mode === 'cart' && (
+            <g>
+              <rect x="1" y="24" width="38" height="8" rx="2" fill="#0f1424" stroke="#3b82f6" strokeWidth="1.5" />
+              <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
+              <circle cx="32" cy="34" r="2.6" fill="#3b82f6" />
+            </g>
+          )}
+
+          <rect className={(!isAirborne && !isRiding && !isFlying && walking && !jumping) ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+          <rect className={(!isAirborne && !isRiding && !isFlying && walking && !jumping) ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
           <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
           <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
           <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
           <circle cx="27" cy="17" r="3.2" fill="#fff" />
           <circle cx="28" cy="17" r="1.6" fill="#3b82f6" />
           <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
+
+          {/* ── Acessórios ── */}
+          {accessory === 'cap' && (
+            <g>
+              <path d="M6 8 Q20 -2 34 8 L34 11 L6 11 Z" fill="#e63946" />
+              <rect x="2" y="9" width="10" height="3" rx="1.5" fill="#e63946" />
+            </g>
+          )}
+          {accessory === 'scarf' && (
+            <g>
+              <rect x="8" y="22" width="24" height="4" rx="2" fill="#e63946" />
+              <rect x="10" y="25" width="4" height="8" rx="1.5" fill="#e63946" />
+            </g>
+          )}
+          {accessory === 'sunglasses' && (
+            <g>
+              <ellipse cx="24" cy="17" rx="5.5" ry="3.4" fill="#0b0e1a" stroke="#111" strokeWidth="0.5" />
+              <ellipse cx="33" cy="17" rx="2.5" ry="3.2" fill="#0b0e1a" />
+              <line x1="18.5" y1="16" x2="30" y2="16" stroke="#0b0e1a" strokeWidth="1.4" />
+            </g>
+          )}
+          {accessory === 'tie' && (
+            <g>
+              <path d="M19 22 L22 22 L21.5 28 L20.5 30 L19.5 28 Z" fill="#e63946" />
+            </g>
+          )}
+          {accessory === 'crown' && (
+            <g>
+              <path d="M8 6 L12 -1 L16 4 L20 -2 L24 4 L28 -1 L32 6 Z" fill="#facc15" stroke="#ca8a04" strokeWidth="0.5" />
+            </g>
+          )}
+          {accessory === 'headphones' && (
+            <g>
+              <path d="M6 10 Q20 -6 34 10" fill="none" stroke="#e63946" strokeWidth="2.2" />
+              <rect x="2" y="9"  width="6" height="9" rx="2.5" fill="#e63946" />
+              <rect x="32" y="9" width="6" height="9" rx="2.5" fill="#e63946" />
+            </g>
+          )}
+          {accessory === 'backpack' && (
+            <g>
+              <rect x="0" y="11" width="7" height="14" rx="3" fill="#e63946" />
+              <rect x="1.5" y="14" width="4" height="3" rx="1" fill="#0b0e1a" />
+            </g>
+          )}
         </svg>
       </div>
 
