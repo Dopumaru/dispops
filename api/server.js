@@ -1408,7 +1408,7 @@ async function vertexGenerateContent(model, body) {
 }
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-const GEMINI_MODEL   = 'gemini-2.5-flash'
+const GEMINI_MODEL   = 'gemini-flash-latest'
 const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image'
 
 const GEMINI_IMAGE_DAILY_LIMIT = 100
@@ -1532,7 +1532,7 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
     const vertexBody = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: 'user', parts: [{ text: prompt.trim() }] }],
-      generationConfig: { temperature: 0.9, maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } },
+      generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
     }
 
     let r, data
