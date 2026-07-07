@@ -514,12 +514,19 @@ function parseContactStatuses(raw) {
   }
 }
 
+// Detecta se os statuses de contato representam um disparo de reengajamento
+// (dispara só para 'bloqueado' — usado tanto para marcar a flag do worker
+// quanto para excluir a campanha das métricas de saúde/sucesso).
+function isReengageStatuses(contactStatuses) {
+  if (!contactStatuses || contactStatuses.length !== 1) return false
+  return contactStatuses[0].toLowerCase().trim() === 'bloqueado'
+}
+
 // Marca no Redis que esta campanha é de reengajamento (disparo só para 'bloqueado').
 // O worker usa essa flag para, em caso de envio bem-sucedido, voltar o status
 // do contato para 'frio' — sinal de que ele voltou a receber mensagens do bot.
 async function markReengageIfApplicable(campaignId, contactStatuses) {
-  if (!contactStatuses || contactStatuses.length !== 1) return
-  if (contactStatuses[0].toLowerCase().trim() !== 'bloqueado') return
+  if (!isReengageStatuses(contactStatuses)) return
   await redis.set(`dispops:campaign:${campaignId}:reengage`, '1', 'EX', 86400)
 }
 
@@ -808,6 +815,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       type: fileType || 'text', message: message || '', caption: caption || null,
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
+      isReengage: source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
     })
 
     if (source === 'contacts') {
@@ -1836,6 +1844,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       leadsSource: sc.leads_source || 'csv',
       leadsCount:  leads.length,
       ratePerSec:  effectiveRps,
+      isReengage:  sc.leads_source === 'contacts' && isReengageStatuses(parseContactStatuses(sc.contact_status)),
     })
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
@@ -2110,6 +2119,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       ratePerSec,
       isSequence:    true,
       sequenceSteps: normalizedSteps,
+      isReengage:    source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
     })
 
     // Confirma criação antes de enfileirar — se falhar (ex: migration não aplicada),
