@@ -1395,7 +1395,8 @@ async function vertexGenerateContent(model, body) {
   const auth = getVertexAuth()
   const client = await auth.getClient()
   const token = (await client.getAccessToken()).token
-  const url = `https://${GCP_LOCATION}-aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/${GCP_LOCATION}/publishers/google/models/${model}:generateContent`
+  // Modelos Gemini atuais usam location=global e host sem prefixo de região
+  const url = `https://aiplatform.googleapis.com/v1/projects/${GCP_PROJECT}/locations/global/publishers/google/models/${model}:generateContent`
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -1407,7 +1408,7 @@ async function vertexGenerateContent(model, body) {
 }
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-const GEMINI_MODEL   = 'gemini-1.5-flash'
+const GEMINI_MODEL   = 'gemini-2.5-flash'
 const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image'
 
 const GEMINI_IMAGE_DAILY_LIMIT = 100
