@@ -1525,7 +1525,7 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
 
     const requestBody = {
       system_instruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ parts: [{ text: prompt.trim() }] }],
+      contents: [{ role: 'user', parts: [{ text: prompt.trim() }] }],
       generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
     }
 
