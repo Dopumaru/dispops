@@ -10,11 +10,13 @@ import { Templates } from './pages/Templates'
 import { ImageGen } from './pages/ImageGen'
 import { DeskPet } from './components/DeskPet'
 import { Lists } from './pages/Lists'
+import { Settings } from './pages/Settings'
 import { ToastList } from './components/Toast'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
+import { useSettings } from './hooks/useSettings'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal
 } from 'lucide-react'
 
 const PAGES = [
@@ -26,6 +28,7 @@ const PAGES = [
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
   { id: 'images',    label: 'Imagens',      icon: ImageIcon },
+  { id: 'settings',  label: 'Configurações', icon: SlidersHorizontal },
 ]
 
 const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates', 'sequences'])
@@ -37,6 +40,7 @@ export default function App() {
   const [sidebarOpen, setSidebar] = useState(false)
   const { toasts, toast }         = useToast()
   const activeCampaigns           = useActiveCampaigns(8000)
+  const { settings, updateSetting } = useSettings()
 
   const newActionRef = useRef(null)
 
@@ -157,11 +161,12 @@ export default function App() {
           {page === 'bots'      && <Bots toast={toast} />}
           {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'images'    && <ImageGen toast={toast} />}
+          {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
         </div>
       </main>
 
       <ToastList toasts={toasts} />
-      <DeskPet />
+      {settings.deskpetEnabled && <DeskPet />}
     </div>
   )
 }
