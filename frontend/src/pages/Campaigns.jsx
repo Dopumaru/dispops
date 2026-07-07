@@ -657,7 +657,7 @@ function ListLeadsPicker({ lists, listId, onListId, botId }) {
 }
 
 /* ── Campaigns ──────────────────────────────────────────────────────────────────────── */
-export function Campaigns({ toast, registerNew }) {
+export function Campaigns({ toast, registerNew, settings }) {
   const [tab, setTab]         = useState('new')
   const [bots, setBots]       = useState([])
   const [sheets, setSheets]   = useState([])
@@ -665,7 +665,7 @@ export function Campaigns({ toast, registerNew }) {
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
-  const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
+  const [ratePerSecond, setRatePerSecond] = useState(settings?.defaultRatePerSecond ?? getDefaultRate('text'))
   const [buttons, setButtons] = useState([])
 
   // leads source: 'csv' | 'sheets' | 'list'
@@ -767,6 +767,11 @@ useEffect(() => {
     api.listLists().then(d => setLists(d.lists || [])).catch(() => {})
     loadActive()
     loadHistory()
+  }, [])
+
+  useEffect(() => {
+    if (settings?.autoRefreshActive === false) return
+    const pollMs = (settings?.autoRefreshInterval ? settings.autoRefreshInterval * 1000 : 3000)
     const t = setInterval(async () => {
       try {
         // Primeiro atualiza a lista de campanhas ativas (status, novas/concluídas)
@@ -794,9 +799,10 @@ useEffect(() => {
           return withCounters
         })
       } catch {}
-    }, 3000)
+    }, pollMs)
     return () => clearInterval(t)
-  }, [])
+  }, [settings?.autoRefreshActive, settings?.autoRefreshInterval])
+  }, [settings?.autoRefreshActive, settings?.autoRefreshInterval])
 
   async function loadActive() {
     try {
@@ -941,6 +947,9 @@ useEffect(() => {
 
   async function cancel(id) {
     if (canceling) return
+    if (settings?.confirmBeforeCancel !== false) {
+      if (!window.confirm('Tem certeza que deseja cancelar este disparo?')) return
+    }
     setCanceling(id)
     try {
       await api.cancelCampaign(id)
@@ -1319,7 +1328,7 @@ useEffect(() => {
           {history.length === 0
             ? <div className="empty"><History size={32} /><div className="empty-title">Sem histórico</div></div>
             : (
-              <div className="table-wrap">
+              <div className={`table-wrap${settings?.tableDensity === 'compact' ? ' density-compact' : ''}`}>
                 <table>
                   <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th><th></th></tr></thead>
                   <tbody>
