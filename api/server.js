@@ -1407,7 +1407,7 @@ async function vertexGenerateContent(model, body) {
 }
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-const GEMINI_MODEL   = 'gemini-1.5-flash-002'
+const GEMINI_MODEL   = 'gemini-1.5-flash'
 const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image'
 
 const GEMINI_IMAGE_DAILY_LIMIT = 100
