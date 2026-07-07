@@ -1532,7 +1532,7 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
     const vertexBody = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents: [{ role: 'user', parts: [{ text: prompt.trim() }] }],
-      generationConfig: { temperature: 0.9, maxOutputTokens: 2048 },
+      generationConfig: { temperature: 0.9, maxOutputTokens: 2048, thinkingConfig: { thinkingBudget: 0 } },
     }
 
     let r, data
