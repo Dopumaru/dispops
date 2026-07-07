@@ -39,8 +39,11 @@ export default function App() {
   const [pageKey, setPageKey]     = useState(0)
   const [sidebarOpen, setSidebar] = useState(false)
   const { toasts, toast }         = useToast()
-  const activeCampaigns           = useActiveCampaigns(8000)
   const { settings, updateSetting } = useSettings()
+  const activeCampaigns           = useActiveCampaigns(
+    settings.autoRefreshActive === false ? null : (settings.autoRefreshInterval || 8) * 1000,
+    settings.browserNotifications,
+  )
 
   const newActionRef = useRef(null)
 
@@ -153,8 +156,8 @@ export default function App() {
 
       <main className="main">
         <div key={pageKey} className="page-transition">
-          {page === 'dashboard' && <Dashboard />}
-          {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+          {page === 'dashboard' && <Dashboard settings={settings} />}
+          {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} />}
           {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'lists'     && <Lists toast={toast} />}
@@ -166,7 +169,7 @@ export default function App() {
       </main>
 
       <ToastList toasts={toasts} />
-      {settings.deskpetEnabled && <DeskPet />}
+      {settings.deskpetEnabled && <DeskPet frequency={settings.deskpetFrequency} />}
     </div>
   )
 }
