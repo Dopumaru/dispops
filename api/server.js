@@ -1408,7 +1408,7 @@ async function vertexGenerateContent(model, body) {
 }
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-const GEMINI_MODEL   = 'gemini-2.5-flash'
+const GEMINI_MODEL   = 'gemini-2.5-flash-lite'
 const GEMINI_IMAGE_MODEL = 'gemini-2.5-flash-image'
 
 const GEMINI_IMAGE_DAILY_LIMIT = 100
@@ -1550,7 +1550,9 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
       return res.status(502).json({ ok: false, error: data?.error?.message || 'Erro ao gerar copy' })
     }
     const candidate = data?.candidates?.[0]
-    const rawText = (candidate?.content?.parts || []).map(p => p.text || '').join('').trim()
+    const rawText = (candidate?.content?.parts || [])
+      .filter(p => !p.thought)
+      .map(p => p.text || '').join('').trim()
     if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
       log.warn('API', 'generate-copy finishReason não-STOP', { finishReason: candidate.finishReason })
     }
