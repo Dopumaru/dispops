@@ -877,6 +877,181 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
   }
 })
 
+// Embaralha (Fisher-Yates) — usado pra dividir a base entre variantes do teste A/B
+function shuffleArray(arr) {
+  const a = arr.slice()
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+// Divide um array em N partes o mais equilibradas possível
+function splitEvenly(arr, parts) {
+  const result = []
+  const base = Math.floor(arr.length / parts)
+  let extra = arr.length % parts
+  let idx = 0
+  for (let i = 0; i < parts; i++) {
+    const size = base + (extra > 0 ? 1 : 0)
+    if (extra > 0) extra--
+    result.push(arr.slice(idx, idx + size))
+    idx += size
+  }
+  return result
+}
+
+const VARIANT_LABELS = ['A', 'B', 'C', 'D', 'E', 'F']
+
+// ── Teste A/B de copy ────────────────────────────────────────────────────────
+// Variantes rodam SEQUENCIALMENTE no mesmo bot — a primeira é enfileirada aqui
+// como uma campanha normal (mesma trava de bot, mesmo pipeline). As demais
+// ficam guardadas e o cron em worker.js as inicia assim que a anterior termina.
+app.post('/api/campaigns/ab-test', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_CAMPAIGN_MS), upload.single('csv'), async (req, res) => {
+  try {
+    const { botId, leadsSource, sheetsUrl, sheetsTag, label } = req.body
+    if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
+    const bot = await db.getBot(botId)
+    if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
+
+    let variants
+    try { variants = JSON.parse(req.body.variants || '[]') } catch { variants = [] }
+    if (!Array.isArray(variants) || variants.length < 2)
+      return res.status(400).json({ ok: false, error: 'Informe pelo menos 2 variantes para o teste A/B' })
+    if (variants.length > VARIANT_LABELS.length)
+      return res.status(400).json({ ok: false, error: `Máximo de ${VARIANT_LABELS.length} variantes` })
+
+    // Valida HTML de cada variante antes de mexer em qualquer coisa
+    for (const v of variants) {
+      const check = validateTelegramHtml(v.message || v.caption || '')
+      if (!check.ok) return res.status(400).json({ ok: false, error: `HTML inválido em uma variante: ${check.error}` })
+    }
+
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      const ownerCampaign = await db.getCampaign(lockOwner)
+      const ownerFinished = ownerCampaign && ['completed', 'canceled', 'failed'].includes(ownerCampaign.status)
+      if (ownerFinished) {
+        await releaseBotLock(bot.token, lockOwner)
+      } else {
+        return res.status(409).json({
+          ok: false,
+          error: `Bot @${bot.username || bot.name} já está sendo usado pela campanha ${lockOwner.slice(0, 8)}…. Aguarde ela terminar ou cancele-a antes de iniciar um teste A/B.`,
+          conflictCampaignId: lockOwner,
+        })
+      }
+    }
+
+    // Resolve os leads (mesma lógica do disparo normal)
+    let leads = []
+    const source = leadsSource || (req.file ? 'csv' : 'sheets')
+    if (source === 'sheets') {
+      if (!sheetsUrl) return res.status(400).json({ ok: false, error: 'sheetsUrl obrigatório quando leadsSource=sheets' })
+      leads = await fetchSheetsLeads(sheetsUrl, sheetsTag || '')
+    } else if (source === 'list') {
+      const listId = req.body.listId
+      if (!listId) return res.status(400).json({ ok: false, error: 'listId obrigatório quando leadsSource=list' })
+      const list = await db.getList(listId)
+      if (!list) return res.status(400).json({ ok: false, error: 'Lista não encontrada' })
+      leads = await db.loadListLeads(listId)
+    } else if (source === 'contacts') {
+      if (!bot.workspace_id)
+        return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado. Edite o bot e defina o workspace.' })
+      const contactStatuses = parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)
+      leads = await db.loadContactLeads(bot.workspace_id, contactStatuses)
+      if (!leads.length)
+        return res.status(400).json({ ok: false, error: `Nenhum contato${contactStatuses ? ` com status [${contactStatuses.join(', ')}]` : ''} encontrado para este workspace.` })
+    } else {
+      if (req.file)            leads = parseLeadsCsv(req.file.buffer)
+      else if (req.body.leads) leads = JSON.parse(req.body.leads)
+    }
+    if (!leads.length) return res.status(400).json({ ok: false, error: 'Nenhum lead válido encontrado' })
+    if (leads.length < variants.length)
+      return res.status(400).json({ ok: false, error: `Poucos leads (${leads.length}) para dividir entre ${variants.length} variantes` })
+
+    // Embaralha e divide igualmente entre as variantes
+    const groups = splitEvenly(shuffleArray(leads), variants.length)
+    const ratePerSec = resolveRps(req.body.ratePerSecond, variants[0]?.fileType)
+    const abTestId = crypto.randomUUID()
+
+    const variantsMeta = variants.map((v, i) => ({
+      variant:   VARIANT_LABELS[i],
+      message:   v.message   || '',
+      caption:   v.caption   || null,
+      fileUrl:   v.fileUrl   || null,
+      fileType:  v.fileType  || null,
+      buttons:   Array.isArray(v.buttons) ? v.buttons : [],
+      parseMode: v.parseMode || null,
+      leadsCount: groups[i].length,
+    }))
+
+    await db.createAbTest({ id: abTestId, botId: bot.id, label: label || null, variants: variantsMeta, ratePerSec })
+
+    // Guarda os leads das variantes seguintes — só a primeira começa agora
+    for (let i = 1; i < variantsMeta.length; i++) {
+      await db.storeAbTestVariantLeads(abTestId, variantsMeta[i].variant, groups[i])
+    }
+
+    // Inicia a variante A imediatamente — é uma campanha normal, com o vínculo ao teste
+    const first = variantsMeta[0]
+    const campaignId = crypto.randomUUID()
+    const acquired = await acquireBotLock(bot.token, campaignId)
+    if (!acquired) {
+      return res.status(409).json({ ok: false, error: `Bot @${bot.username || bot.name} acabou de ser bloqueado por outra campanha.` })
+    }
+
+    await db.createCampaign({
+      id: campaignId, botId: bot.id, botToken: bot.token,
+      type: first.fileType || 'text', message: first.message, caption: first.caption,
+      fileUrl: first.fileUrl, fileType: first.fileType, buttons: first.buttons,
+      parseMode: first.parseMode, leadsSource: source, leadsCount: groups[0].length, ratePerSec,
+      trackClicks: true,
+    })
+
+    const { queued } = await enqueueCampaign({
+      campaignId, leads: groups[0], botToken: bot.token, botUsername: bot.username || bot.name || null,
+      ratePerSecond: ratePerSec, message: first.message, fileUrl: first.fileUrl, fileType: first.fileType,
+      caption: first.caption, buttons: first.buttons, parseMode: first.parseMode, trackClicks: true,
+    })
+
+    // Vincula a campanha real ao teste (ab_test_id/ab_variant não fazem parte
+    // do createCampaign padrão — update direto e leve, só nesses 2 campos)
+    await db.linkCampaignToAbTest(campaignId, abTestId, first.variant)
+
+    log.campaign('API', 'Teste A/B iniciado', {
+      teste: abTestId.slice(0, 8) + '…', bot: '@' + (bot.username || bot.name),
+      variantes: variants.length, leadsPorVariante: groups.map(g => g.length).join('/'),
+    })
+
+    return res.json({ ok: true, abTestId, firstCampaignId: campaignId, variants: variantsMeta, queued })
+  } catch (e) {
+    log.error('API', 'POST /api/campaigns/ab-test', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.get('/api/ab-tests', requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(100, parseInt(req.query.limit) || 30)
+    return res.json({ ok: true, tests: await db.listAbTests(limit) })
+  } catch (e) {
+    log.error('API', 'GET /api/ab-tests', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.get('/api/ab-tests/:id', requireAuth, async (req, res) => {
+  try {
+    const detail = await db.getAbTestDetail(req.params.id)
+    if (!detail) return res.status(404).json({ ok: false, error: 'Teste não encontrado' })
+    return res.json({ ok: true, test: detail })
+  } catch (e) {
+    log.error('API', 'GET /api/ab-tests/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.get('/api/campaigns', requireAuth, async (req, res) => {
   try {
     const active  = await db.getActiveCampaigns()
@@ -1939,6 +2114,84 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     })
   } catch (e) {
     log.error('API', '/internal/schedule-dispatch', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// Chamada pelo cron do worker (advanceAbTests) — verifica se a variante atual
+// de um teste A/B terminou e, se sim, inicia a próxima (ou marca concluído).
+// Segue exatamente o mesmo padrão do /internal/schedule-dispatch acima.
+app.post('/internal/ab-test-advance', requireInternal, async (req, res) => {
+  try {
+    const { abTestId } = req.body
+    const test = await db.getAbTest(abTestId)
+    if (!test) return res.status(404).json({ ok: false, error: 'Teste não encontrado' })
+    if (test.status !== 'running') return res.json({ ok: true, advanced: false, reason: 'já concluído' })
+
+    const variants = test.variants || []
+    const currentVariant = variants[test.current_variant_index]
+    if (!currentVariant) return res.json({ ok: true, advanced: false, reason: 'índice inválido' })
+
+    // Busca a campanha real da variante atual pra ver se já terminou
+    const currentList = await db.getAbTestDetail(abTestId)
+    const currentCampaign = (currentList.campaigns || []).find(c => c.ab_variant === currentVariant.variant)
+    if (!currentCampaign) return res.json({ ok: true, advanced: false, reason: 'campanha da variante atual ainda não existe' })
+    if (!['completed', 'canceled', 'failed'].includes(currentCampaign.status)) {
+      return res.json({ ok: true, advanced: false, reason: 'variante atual ainda rodando' })
+    }
+
+    const nextIndex = test.current_variant_index + 1
+    const nextVariant = variants[nextIndex]
+
+    if (!nextVariant) {
+      await db.completeAbTest(abTestId)
+      return res.json({ ok: true, advanced: false, completed: true })
+    }
+
+    const bot = await db.getBot(test.bot_id)
+    if (!bot) return res.status(400).json({ ok: false, error: 'Bot do teste não encontrado' })
+
+    const leadsRow = await db.getAbTestVariantLeads(abTestId, nextVariant.variant)
+    if (!leadsRow) return res.json({ ok: true, advanced: false, reason: 'leads da próxima variante não encontrados' })
+
+    const lockOwner = await getBotLockOwner(bot.token)
+    if (lockOwner) {
+      const ownerCampaign = await db.getCampaign(lockOwner)
+      const ownerFinished = ownerCampaign && ['completed', 'canceled', 'failed'].includes(ownerCampaign.status)
+      if (ownerFinished) await releaseBotLock(bot.token, lockOwner)
+      else return res.json({ ok: true, advanced: false, reason: 'bot ocupado por outra campanha — tenta na próxima checagem' })
+    }
+
+    const campaignId = crypto.randomUUID()
+    const acquired = await acquireBotLock(bot.token, campaignId)
+    if (!acquired) return res.json({ ok: true, advanced: false, reason: 'não conseguiu travar o bot — tenta na próxima checagem' })
+
+    await db.createCampaign({
+      id: campaignId, botId: bot.id, botToken: bot.token,
+      type: nextVariant.fileType || 'text', message: nextVariant.message, caption: nextVariant.caption,
+      fileUrl: nextVariant.fileUrl, fileType: nextVariant.fileType, buttons: nextVariant.buttons,
+      parseMode: nextVariant.parseMode, leadsSource: 'ab_test', leadsCount: leadsRow.leads.length,
+      ratePerSec: test.rate_per_sec || 10, trackClicks: true,
+    })
+
+    await enqueueCampaign({
+      campaignId, leads: leadsRow.leads, botToken: bot.token, botUsername: bot.username || bot.name || null,
+      ratePerSecond: test.rate_per_sec || 10, message: nextVariant.message, fileUrl: nextVariant.fileUrl,
+      fileType: nextVariant.fileType, caption: nextVariant.caption, buttons: nextVariant.buttons,
+      parseMode: nextVariant.parseMode, trackClicks: true,
+    })
+
+    await db.linkCampaignToAbTest(campaignId, abTestId, nextVariant.variant)
+    await db.deleteAbTestVariantLeads(leadsRow.id)
+    await db.advanceAbTest(abTestId, nextIndex)
+
+    log.campaign('API', 'Teste A/B avançou de variante', {
+      teste: abTestId.slice(0, 8) + '…', variante: nextVariant.variant, leads: leadsRow.leads.length,
+    })
+
+    return res.json({ ok: true, advanced: true, variant: nextVariant.variant, campaignId })
+  } catch (e) {
+    log.error('API', '/internal/ab-test-advance', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
