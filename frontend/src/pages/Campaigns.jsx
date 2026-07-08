@@ -328,6 +328,56 @@ function Preview({ message, buttons, fileType, selectedFile, botPhotoUrl, botUse
   )
 }
 
+function ClickBreakdownModal({ campaignId, onClose }) {
+  const [breakdown, setBreakdown] = useState(null)
+  const [loading, setLoading]     = useState(true)
+
+  useEffect(() => {
+    fetch(`/api/campaigns/${campaignId}/clicks`, { credentials: 'include' })
+      .then(r => r.json())
+      .then(d => setBreakdown(d.breakdown || []))
+      .catch(() => setBreakdown([]))
+      .finally(() => setLoading(false))
+  }, [campaignId])
+
+  const total = (breakdown || []).reduce((a, b) => a + b.total, 0)
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 380, width: '100%' }}>
+        <div className="modal-header">
+          <span className="modal-title">Cliques por botão</span>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+        <div style={{ padding: '20px 24px' }}>
+          {loading ? (
+            <div style={{ color: 'var(--muted)', fontSize: 13 }}>Carregando...</div>
+          ) : !breakdown || breakdown.length === 0 ? (
+            <div style={{ color: 'var(--muted)', fontSize: 13 }}>Nenhum clique registrado ainda.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {breakdown.map(b => (
+                <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{ flex: 1, fontSize: 13 }}>{b.label}</div>
+                  <div style={{
+                    height: 6, borderRadius: 3, background: 'var(--accent)',
+                    width: `${Math.max(6, (b.total / total) * 100)}px`,
+                  }} />
+                  <div className="mono" style={{ fontSize: 13, minWidth: 32, textAlign: 'right' }}>{b.total}</div>
+                </div>
+              ))}
+              <div style={{ marginTop: 4, paddingTop: 10, borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--muted)' }}>
+                Total: {total} clique{total !== 1 ? 's' : ''}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
 
@@ -690,6 +740,7 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [canceling, setCanceling] = useState(null)
   const [toggling, setToggling]   = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
+  const [clickBreakdownId, setClickBreakdownId] = useState(null)
   const [launchEta, setLaunchEta] = useState(null)
   const [templatePicker, setTemplatePicker] = useState(false)
   const csvRef = useRef()
@@ -1360,7 +1411,18 @@ useEffect(() => {
                         <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
                         <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
                         <td className="mono" style={{ color: c.track_clicks ? 'var(--accent)' : 'var(--muted2)' }}>
-                          {c.track_clicks ? (c.click_count ?? 0).toLocaleString('pt-BR') : '—'}
+                          {c.track_clicks
+                            ? (
+                              <button
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 6px', color: 'var(--accent)', fontFamily: 'inherit' }}
+                                onClick={() => setClickBreakdownId(c.id)}
+                                title="Ver cliques por botão"
+                              >
+                                {(c.click_count ?? 0).toLocaleString('pt-BR')}
+                              </button>
+                            )
+                            : '—'}
                         </td>
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
@@ -1381,6 +1443,7 @@ useEffect(() => {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
+      {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} />}
 
       {templatePicker && (
         <TemplatePickerModal
