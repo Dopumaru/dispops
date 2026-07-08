@@ -978,6 +978,7 @@ export function Scheduled({ toast, registerNew }) {
     leadsSource: 'list', listId: '', contactStatuses: [],
     isRecurring: false, recurrenceType: 'weekly', recurrenceTime: '',
     recurrenceDays: [], recurrenceEndDate: '',
+    trackClicks: false,
   }
   const [form, setForm]         = useState(initForm)
   const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
@@ -1093,6 +1094,7 @@ export function Scheduled({ toast, registerNew }) {
       recurrenceTime:    s.recurrence_time || '',
       recurrenceDays:    s.recurrence_days || [],
       recurrenceEndDate: s.recurrence_end_date || '',
+      trackClicks:       s.track_clicks || false,
     })
     setButtons(parsedButtons)
     setCsvFile(null)
@@ -1406,6 +1408,14 @@ export function Scheduled({ toast, registerNew }) {
                 <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 20 }}>
                   Intervalo: {rMin}–{rMax} msg/s para tipo <strong>{form.type}</strong>
                 </div>
+              </div>
+
+              <div className="form-group">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
+                  <input type="checkbox" checked={form.trackClicks} onChange={e => setF('trackClicks', e.target.checked)} />
+                  <span style={{ fontSize: 13 }}>Rastrear cliques nos botões</span>
+                  <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                </label>
               </div>
 
               <div className="divider" />
