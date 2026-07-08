@@ -319,6 +319,23 @@ async function purgeOldCampaigns(retentionDays = 30) {
   return (data || []).length;
 }
 
+// Cliques órfãos (de campanhas já removidas pelo purge acima) ficariam
+// acumulando pra sempre sem isso — mesma janela de retenção das campanhas.
+async function purgeOldClicks(retentionDays = 30) {
+  if (!enabled()) return 0;
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await db()
+    .from("dops_clicks")
+    .delete()
+    .lt("clicked_at", cutoff)
+    .select("id");
+  if (error) {
+    console.error("❌ purgeOldClicks:", error.message);
+    return 0;
+  }
+  return (data || []).length;
+}
+
 // ── Agendamentos ───────────────────────────────────────────────────────────────────
 
 async function createScheduled(fields) {
@@ -1312,7 +1329,7 @@ module.exports = {
   createCampaign, updateCampaignCounters, finalizeCampaign,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
-  purgeOldCampaigns,
+  purgeOldCampaigns, purgeOldClicks,
   // cliques rastreados (opcional, por campanha)
   recordClick, getClickCounts, getClickBreakdown,
   // agendamentos
