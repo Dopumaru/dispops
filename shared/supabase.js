@@ -140,7 +140,7 @@ async function deleteSheet(id) {
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec,
-  isSequence = false, sequenceSteps = null, isReengage = false }) {
+  isSequence = false, sequenceSteps = null, isReengage = false, trackClicks = false }) {
   if (!enabled()) return;
 
   // Campos base — presentes em toda campanha
@@ -175,8 +175,40 @@ async function createCampaign({ id, botId, botToken, type, message, caption,
     row.is_reengage = true;
   }
 
+  // Rastreamento de cliques é opcional — só grava a flag quando a campanha
+  // pediu explicitamente. Sem ela, os botões saem exatamente como sempre saíram.
+  if (trackClicks) {
+    row.track_clicks = true;
+  }
+
   const { error } = await db().from("dops_campaigns").insert(row);
   if (error) console.error("❌ createCampaign:", error.message);
+}
+
+// Grava um clique de botão — fire-and-forget, nunca deve travar o redirect do usuário.
+async function recordClick({ campaignId, contactId, url }) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_clicks").insert({
+    campaign_id: String(campaignId || ""),
+    contact_id:  String(contactId  || ""),
+    target_url:  url || null,
+  });
+  if (error) console.error("❌ recordClick:", error.message);
+}
+
+// Contagem de cliques por campanha — usado pra mostrar taxa de clique no histórico
+async function getClickCounts(campaignIds) {
+  if (!enabled() || !campaignIds || campaignIds.length === 0) return {};
+  const { data, error } = await db()
+    .from("dops_clicks")
+    .select("campaign_id")
+    .in("campaign_id", campaignIds);
+  if (error) { console.error("❌ getClickCounts:", error.message); return {}; }
+  const counts = {};
+  for (const row of data || []) {
+    counts[row.campaign_id] = (counts[row.campaign_id] || 0) + 1;
+  }
+  return counts;
 }
 
 async function updateCampaignCounters(id, { sent, failed, canceled }) {
@@ -1248,6 +1280,8 @@ module.exports = {
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
   purgeOldCampaigns,
+  // cliques rastreados (opcional, por campanha)
+  recordClick, getClickCounts,
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
