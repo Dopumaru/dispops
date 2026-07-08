@@ -25,6 +25,10 @@ const DEFAULT_TOKEN      = process.env.TELEGRAM_BOT_TOKEN || ''
 const CRON_INTERVAL_MS   = parseInt(process.env.CRON_INTERVAL_MS   || '15000')
 const API_INTERNAL_URL   = process.env.API_INTERNAL_URL   // obrigatório — validado no boot
 const INTERNAL_KEY       = process.env.INTERNAL_KEY       // obrigatório — validado no boot
+// URL pública (acessível pela internet) usada para montar o link de rastreamento
+// de cliques nos botões. Opcional — se não configurada, o rastreamento fica
+// automaticamente desligado e os botões saem com a URL original, sem quebrar nada.
+const PUBLIC_BASE_URL    = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
 const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
 const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
@@ -191,15 +195,21 @@ function normalizeButtons(raw) {
     .slice(0, 4)
 }
 
-async function buildReplyMarkup(bot, tokenKey, buttons, botUsername = null) {
+async function buildReplyMarkup(bot, tokenKey, buttons, botUsername = null, campaignId = null, chatId = null, trackClicks = false) {
   const btns = normalizeButtons(buttons)
   if (!btns.length) return null
   // Usa username do job data primeiro — evita chamada à API do Telegram
   const username = botUsername || await getBotUsername(bot, tokenKey)
+  // Só rastreia se a campanha pediu (trackClicks) E a URL pública está configurada.
+  // Sem isso, comportamento idêntico ao de sempre — link original, sem hop nenhum.
+  const canTrack = trackClicks && !!PUBLIC_BASE_URL && !!campaignId && !!chatId
   const row = []
   for (const b of btns) {
     if (b.type === 'url') {
-      row.push({ text: b.text, url: b.value })
+      const url = canTrack
+        ? `${PUBLIC_BASE_URL}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}`
+        : b.value
+      row.push({ text: b.text, url })
     } else if (b.type === 'start') {
       if (!username) continue
       row.push({ text: b.text, url: `https://t.me/${username}?start=${encodeURIComponent(b.value)}` })
@@ -392,7 +402,7 @@ async function sendTelegram(bot, tokenKey, payload) {
   }
 
   const reply_markup = caps.markup
-    ? await buildReplyMarkup(bot, tokenKey, payload.buttons, payload.botUsername || null)
+    ? await buildReplyMarkup(bot, tokenKey, payload.buttons, payload.botUsername || null, payload.campaignId, chatId, !!payload.trackClicks)
     : null
 
   const baseOpts = {}
