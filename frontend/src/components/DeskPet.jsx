@@ -45,6 +45,8 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   const [vy, setVy] = useState(0)
   const [reaction, setReaction] = useState(null)
   const [dizzy, setDizzy] = useState(false)
+  const [ball, setBall] = useState(null) // { x, y, vx, vy } — só existe durante o modo pingue-pongue
+  const [paddleX, setPaddleX] = useState(null) // posição do mouse (raquete do jogador)
   const [accessory, setAccessory] = useState(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
@@ -54,6 +56,8 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   const swingRef = useRef(null)
   const throwVelRef = useRef({ vx: 0, vy: 0 })
   const dragSamplesRef = useRef([])
+  const ballRef = useRef(null)
+  const paddleXRef = useRef(typeof window !== 'undefined' ? window.innerWidth / 2 : 0)
 
   const VEHICLE_MODES = ['skating', 'biking', 'scootering', 'cart']
   const isVehicleMode = m => VEHICLE_MODES.includes(m)
@@ -63,6 +67,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   }, [])
 
   useEffect(() => { posRef.current = pos }, [pos])
+  useEffect(() => { ballRef.current = ball }, [ball])
 
   useEffect(() => {
     let last = performance.now()
@@ -98,6 +103,17 @@ export function DeskPet({ frequency = 'normal' } = {}) {
             setMode('falling'); setVy(0.05)
           }
           return { x: nx, y: ny }
+        }
+
+        if (modeRef.current === 'pingpong') {
+          const b = ballRef.current
+          const targetX = b ? b.x - 20 : prev.x
+          const chaseSpeed = 0.15 * dt
+          const dx = targetX - prev.x
+          const step = Math.max(-chaseSpeed, Math.min(chaseSpeed, dx))
+          const nx = Math.min(Math.max(prev.x + step, 20), w - 60)
+          setDir(dx >= 0 ? 1 : -1)
+          return { x: nx, y: 30 }
         }
 
         if (modeRef.current === 'thrown') {
@@ -187,6 +203,50 @@ export function DeskPet({ frequency = 'normal' } = {}) {
         }
       })
 
+      if (modeRef.current === 'pingpong') {
+        setBall(prevBall => {
+          if (!prevBall) return prevBall
+          const petX = posRef.current ? posRef.current.x + 20 : w / 2
+          const paddleX = paddleXRef.current
+          const paddleY = h - 26
+          const topY = 40
+
+          let { x, y, vx, vy } = prevBall
+          let nx = x + vx * dt
+          let ny = y + vy * dt
+
+          if (nx <= 6)     { nx = 6;     vx = -vx }
+          if (nx >= w - 6) { nx = w - 6; vx = -vx }
+
+          // Raquete de cima — o próprio DeskPet
+          if (ny <= topY + 16 && vy < 0 && Math.abs(nx - petX) < 26) {
+            ny = topY + 16
+            vy = Math.abs(vy)
+            vx += (nx - petX) * 0.015
+          }
+
+          // Raquete de baixo — o cursor do mouse
+          if (ny >= paddleY - 10 && vy > 0 && Math.abs(nx - paddleX) < 34) {
+            ny = paddleY - 10
+            vy = -Math.abs(vy)
+            vx += (nx - paddleX) * 0.015
+          }
+
+          // Passou de qualquer uma das raquetes — reinicia no centro, sem "game over"
+          if (ny < -20 || ny > h + 20) {
+            return {
+              x: w / 2, y: h / 2,
+              vx: (Math.random() < 0.5 ? -1 : 1) * 0.22,
+              vy: (Math.random() < 0.5 ? -1 : 1) * 0.22,
+            }
+          }
+
+          const MAX_VX = 0.4
+          vx = Math.max(-MAX_VX, Math.min(MAX_VX, vx))
+          return { x: nx, y: ny, vx, vy }
+        })
+      }
+
       rafRef.current = requestAnimationFrame(tick)
     }
     rafRef.current = requestAnimationFrame(tick)
@@ -222,7 +282,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto, veículo/voo ou swing)
   useEffect(() => {
     function pauseRandomly() {
-      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || mode === 'sleeping' || isVehicleMode(mode) || mode === 'flying') return
+      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || mode === 'sleeping' || mode === 'pingpong' || isVehicleMode(mode) || mode === 'flying') return
       setWalking(false)
       setTimeout(() => setWalking(true), 1200 + Math.random() * 2500)
     }
@@ -285,7 +345,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   }, [mode])
 
   function handleClick() {
-    if (mode === 'dragging') return
+    if (mode === 'dragging' || mode === 'pingpong') return
     if (mode === 'sleeping') {
       setMode('floor')
       setWalking(true)
@@ -299,6 +359,29 @@ export function DeskPet({ frequency = 'normal' } = {}) {
     setTimeout(() => setReaction(null), 1400)
     setJumping(true)
     setTimeout(() => setJumping(false), 400)
+  }
+
+  function handleDoubleClick() {
+    if (mode === 'dragging' || mode === 'falling' || mode === 'thrown' || mode === 'swinging' || mode === 'sleeping') return
+
+    if (mode === 'pingpong') {
+      // Encerra o jogo — volta a andar normalmente de onde estava
+      setMode('floor')
+      setBall(null)
+      setWalking(true)
+      return
+    }
+
+    const w = window.innerWidth, h = window.innerHeight
+    setBall({
+      x: w / 2, y: h / 2,
+      vx: (Math.random() < 0.5 ? -1 : 1) * 0.22,
+      vy: -0.22,
+    })
+    paddleXRef.current = w / 2
+    setPaddleX(w / 2)
+    setMode('pingpong')
+    setWalking(true)
   }
 
   function handleMouseDown(e) {
@@ -361,10 +444,22 @@ export function DeskPet({ frequency = 'normal' } = {}) {
     }
   }, [mode])
 
+  // Rastreia o mouse durante o pingue-pongue — vira a raquete do jogador
+  useEffect(() => {
+    if (mode !== 'pingpong') return
+    function onMove(e) {
+      paddleXRef.current = e.clientX
+      setPaddleX(e.clientX)
+    }
+    window.addEventListener('mousemove', onMove)
+    return () => window.removeEventListener('mousemove', onMove)
+  }, [mode])
+
   if (!pos) return null
 
   const isAirborne = mode === 'dragging' || mode === 'falling' || mode === 'thrown'
   const isSleeping = mode === 'sleeping'
+  const isPlayingPingpong = mode === 'pingpong'
   const isRiding = isVehicleMode(mode)
   const isFlying = mode === 'flying'
   const isSwinging = mode === 'swinging'
@@ -378,6 +473,20 @@ export function DeskPet({ frequency = 'normal' } = {}) {
 
   return (
     <>
+      {isPlayingPingpong && ball && (
+        <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
+          {/* Linha guia da raquete do jogador */}
+          <line
+            x1={(paddleX ?? window.innerWidth / 2) - 24} y1={window.innerHeight - 26}
+            x2={(paddleX ?? window.innerWidth / 2) + 24} y2={window.innerHeight - 26}
+            stroke="#3b82f6" strokeWidth="4" strokeLinecap="round" opacity="0.8"
+          />
+          {/* Bolinha */}
+          <circle cx={ball.x} cy={ball.y} r="6" fill="#3b82f6">
+            <animate attributeName="opacity" values="1;0.7;1" dur="0.6s" repeatCount="indefinite" />
+          </circle>
+        </svg>
+      )}
       {isSwinging && swingRef.current && (
         <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
           <circle cx={(swingRef.current.startX + swingRef.current.targetX) / 2 + 20} cy={15} r="3" fill="#3b82f6" />
@@ -407,6 +516,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
       >
         <div
           onClick={handleClick}
+          onDoubleClick={handleDoubleClick}
           onMouseDown={handleMouseDown}
           title="clique ou arraste"
           style={{
@@ -437,6 +547,13 @@ export function DeskPet({ frequency = 'normal' } = {}) {
               transform: `translateX(-50%) scaleX(${flip})`,
               fontSize: 13, animation: 'dpZzz 2.4s ease-in-out infinite',
             }}>💤</div>
+          )}
+          {isPlayingPingpong && (
+            <div style={{
+              position: 'absolute', top: -20, left: '50%',
+              transform: `translateX(-50%) scaleX(${flip})`,
+              fontSize: 13,
+            }}>🏓</div>
           )}
           {reaction && (
             <div style={{
@@ -492,8 +609,8 @@ export function DeskPet({ frequency = 'normal' } = {}) {
               </g>
             )}
 
-            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && walking && !jumping) ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && walking && !jumping) ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping) ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping) ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
             <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
             <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
             <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
