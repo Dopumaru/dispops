@@ -101,8 +101,8 @@ export function DeskPet({ frequency = 'normal' } = {}) {
         }
 
         if (modeRef.current === 'thrown') {
-          const RESTITUTION = 0.55    // energia mantida a cada quique (perde ~45%)
-          const FLOOR_FRICTION = 0.8  // atrito extra no eixo x ao quicar no chão
+          const RESTITUTION = 0.62    // energia mantida a cada quique — joga forte, quica bastante antes de acalmar
+          const FLOOR_FRICTION = 0.85 // atrito extra no eixo x ao quicar no chão
           const v = throwVelRef.current
           v.vy += 0.0018 * dt // gravidade
           let nx = prev.x + v.vx * dt
@@ -333,12 +333,16 @@ export function DeskPet({ frequency = 'normal' } = {}) {
           vy = (last.y - first.y) / dt
         }
       }
-      const MAX_SPEED = 0.9
+      // Teto bem mais alto — um flick real de mouse costuma passar de 2-3px/ms.
+      // Com teto baixo, jogadas fracas e fortes ficavam quase idênticas (ambas
+      // "cortadas" no mesmo limite). Agora a diferença de força realmente aparece.
+      const MAX_SPEED = 2.6
       const clamp = v => Math.max(-MAX_SPEED, Math.min(MAX_SPEED, v))
       const speed = Math.hypot(vx, vy)
 
-      if (speed > 0.06) {
-        // Flick de verdade — arremessa com física de quique/desaceleração
+      if (speed > 0.1) {
+        // Flick de verdade — arremessa com física de quique/desaceleração,
+        // proporcional à força real do gesto
         throwVelRef.current = { vx: clamp(vx), vy: clamp(vy) }
         setMode('thrown')
         setWalking(true)
