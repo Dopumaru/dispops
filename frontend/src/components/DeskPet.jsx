@@ -52,6 +52,8 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   modeRef.current = mode
   const posRef = useRef(pos)
   const swingRef = useRef(null)
+  const throwVelRef = useRef({ vx: 0, vy: 0 })
+  const dragSamplesRef = useRef([])
 
   const VEHICLE_MODES = ['skating', 'biking', 'scootering', 'cart']
   const isVehicleMode = m => VEHICLE_MODES.includes(m)
@@ -95,6 +97,41 @@ export function DeskPet({ frequency = 'normal' } = {}) {
           if (t >= 1) {
             setMode('falling'); setVy(0.05)
           }
+          return { x: nx, y: ny }
+        }
+
+        if (modeRef.current === 'thrown') {
+          const RESTITUTION = 0.55    // energia mantida a cada quique (perde ~45%)
+          const FLOOR_FRICTION = 0.8  // atrito extra no eixo x ao quicar no chão
+          const v = throwVelRef.current
+          v.vy += 0.0018 * dt // gravidade
+          let nx = prev.x + v.vx * dt
+          let ny = prev.y + v.vy * dt
+          let bounced = false
+
+          if (nx <= 20)     { nx = 20;     v.vx = -v.vx * RESTITUTION; bounced = true }
+          if (nx >= w - 60) { nx = w - 60; v.vx = -v.vx * RESTITUTION; bounced = true }
+          if (ny <= 20)     { ny = 20;     v.vy = -v.vy * RESTITUTION; bounced = true }
+          if (ny >= h - 40) {
+            ny = h - 40
+            v.vy = -v.vy * RESTITUTION
+            v.vx *= FLOOR_FRICTION
+            bounced = true
+          }
+
+          if (bounced) {
+            setDizzy(true)
+            setTimeout(() => setDizzy(false), 220)
+          }
+
+          // Praticamente parado e encostado no chão — acomoda e volta a andar normal
+          if (ny >= h - 40 && Math.abs(v.vx) < 0.02 && Math.abs(v.vy) < 0.05) {
+            setMode('floor')
+            setDir(v.vx >= 0 ? 1 : -1)
+            throwVelRef.current = { vx: 0, vy: 0 }
+            return { x: nx, y: h - 40 }
+          }
+
           return { x: nx, y: ny }
         }
 
@@ -185,7 +222,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto, veículo/voo ou swing)
   useEffect(() => {
     function pauseRandomly() {
-      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || isVehicleMode(mode) || mode === 'flying') return
+      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || mode === 'sleeping' || isVehicleMode(mode) || mode === 'flying') return
       setWalking(false)
       setTimeout(() => setWalking(true), 1200 + Math.random() * 2500)
     }
@@ -234,8 +271,29 @@ export function DeskPet({ frequency = 'normal' } = {}) {
     return () => clearInterval(t)
   }, [freqMult])
 
+  // Dorme raramente — só quando parado no chão. Não acorda sozinho, só ao toque.
+  useEffect(() => {
+    function sleepRandomly() {
+      if (mode !== 'floor') return
+      if (Math.random() < 0.04) {
+        setMode('sleeping')
+        setWalking(false)
+      }
+    }
+    const t = setInterval(sleepRandomly, 30000)
+    return () => clearInterval(t)
+  }, [mode])
+
   function handleClick() {
     if (mode === 'dragging') return
+    if (mode === 'sleeping') {
+      setMode('floor')
+      setWalking(true)
+      setDir(Math.random() < 0.5 ? 1 : -1)
+      setReaction('👀')
+      setTimeout(() => setReaction(null), 1400)
+      return
+    }
     const r = REACTIONS[Math.floor(Math.random() * REACTIONS.length)]
     setReaction(r)
     setTimeout(() => setReaction(null), 1400)
@@ -246,6 +304,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   function handleMouseDown(e) {
     e.preventDefault()
     if (!pos) return
+    if (mode === 'sleeping') return // acorda pelo onClick, não inicia arrasto
     setMode('dragging')
     setWalking(false)
     const rect = e.currentTarget.getBoundingClientRect()
@@ -254,13 +313,41 @@ export function DeskPet({ frequency = 'normal' } = {}) {
 
   useEffect(() => {
     if (mode !== 'dragging') return
+    dragSamplesRef.current = []
     function onMove(e) {
+      const now = performance.now()
+      dragSamplesRef.current.push({ x: e.clientX, y: e.clientY, t: now })
+      // mantém só as amostras dos últimos ~120ms, o suficiente pra capturar o "flick" final
+      dragSamplesRef.current = dragSamplesRef.current.filter(s => now - s.t <= 120)
       setPos({ x: e.clientX - dragOffset.current.x, y: e.clientY - dragOffset.current.y })
     }
     function onUp() {
-      setMode('falling')
-      setVy(0)
-      setWalking(true)
+      const samples = dragSamplesRef.current
+      let vx = 0, vy = 0
+      if (samples.length >= 2) {
+        const first = samples[0]
+        const last  = samples[samples.length - 1]
+        const dt = last.t - first.t
+        if (dt > 0) {
+          vx = (last.x - first.x) / dt
+          vy = (last.y - first.y) / dt
+        }
+      }
+      const MAX_SPEED = 0.9
+      const clamp = v => Math.max(-MAX_SPEED, Math.min(MAX_SPEED, v))
+      const speed = Math.hypot(vx, vy)
+
+      if (speed > 0.06) {
+        // Flick de verdade — arremessa com física de quique/desaceleração
+        throwVelRef.current = { vx: clamp(vx), vy: clamp(vy) }
+        setMode('thrown')
+        setWalking(true)
+      } else {
+        // Soltou parado — cai reto no chão, comportamento de antes
+        setMode('falling')
+        setVy(0)
+        setWalking(true)
+      }
     }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
@@ -272,16 +359,17 @@ export function DeskPet({ frequency = 'normal' } = {}) {
 
   if (!pos) return null
 
-  const isAirborne = mode === 'dragging' || mode === 'falling'
+  const isAirborne = mode === 'dragging' || mode === 'falling' || mode === 'thrown'
+  const isSleeping = mode === 'sleeping'
   const isRiding = isVehicleMode(mode)
   const isFlying = mode === 'flying'
   const isSwinging = mode === 'swinging'
   // Rotação visual conforme a parede/teto em que está andando
-  const rotation = mode === 'wallLeft' ? -90 : mode === 'wallRight' ? 90 : mode === 'ceiling' ? 180 : 0
+  const rotation = mode === 'wallLeft' ? 90 : mode === 'wallRight' ? -90 : mode === 'ceiling' ? 180 : 0
   // scaleX aplicado no eixo de movimento local (antes da rotação) para não inverter o texto do balão
-  const flip = dir
+  const flip = mode === 'thrown' ? (throwVelRef.current.vx >= 0 ? 1 : -1) : dir
   // Ao rotacionar 90/-90/180, o sprite fica "de costas" pro movimento — corrige com scaleY extra
-  const flipY = (mode === 'wallLeft' || mode === 'wallRight' || mode === 'ceiling') ? -1 : 1
+  const flipY = 1
   const tilt = mode === 'skating' ? -6 : mode === 'scootering' ? -8 : mode === 'cart' ? -4 : mode === 'biking' ? -3 : 0
 
   return (
@@ -338,6 +426,13 @@ export function DeskPet({ frequency = 'normal' } = {}) {
               transform: `translateX(-50%) scaleX(${flip})`,
               fontSize: 12,
             }}>💨</div>
+          )}
+          {isSleeping && (
+            <div style={{
+              position: 'absolute', top: -20, left: '50%',
+              transform: `translateX(-50%) scaleX(${flip})`,
+              fontSize: 13, animation: 'dpZzz 2.4s ease-in-out infinite',
+            }}>💤</div>
           )}
           {reaction && (
             <div style={{
@@ -469,6 +564,10 @@ export function DeskPet({ frequency = 'normal' } = {}) {
             15%  { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
             85%  { opacity: 1; }
             100% { opacity: 0; transform: translateX(-50%) translateY(-6px) scale(0.9); }
+          }
+          @keyframes dpZzz {
+            0%, 100% { opacity: 0.4; transform: translateX(-50%) translateY(0); }
+            50%      { opacity: 1;   transform: translateX(-50%) translateY(-5px); }
           }
         `}</style>
       </div>
