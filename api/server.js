@@ -77,6 +77,24 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 })
 
+// ── Redirecionamento rastreável de botões (opcional, por campanha) ───────────────
+// Pública e sem auth — é clicada pela própria pessoa que recebeu a mensagem no Telegram.
+// Grava o clique (fire-and-forget, nunca bloqueia o redirect) e manda na hora pro link real.
+app.get('/r/:campaignId/:contactId', (req, res) => {
+  const { campaignId, contactId } = req.params
+  const to = req.query.to
+  if (!to) return res.status(400).send('missing "to" param')
+
+  let target
+  try { target = decodeURIComponent(to) } catch { target = to }
+
+  // Só aceita http(s) — evita virar redirecionador aberto pra esquemas arbitrários
+  if (!/^https?:\/\//i.test(target)) return res.status(400).send('invalid target')
+
+  db.recordClick({ campaignId, contactId, url: target }).catch(() => {})
+  return res.redirect(302, target)
+})
+
 // ── Rate limiting ───────────────────────────────────────────────────────────────
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -363,7 +381,7 @@ const ENQUEUE_CHUNK = parseInt(process.env.ENQUEUE_CHUNK || '10000')
 
 async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0,
-  steps = null }) {
+  steps = null, trackClicks = false }) {
 
   // Normaliza para formato de steps — compatibilidade total com campanhas simples
   const effectiveSteps = (steps && steps.length > 0)
@@ -425,6 +443,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null
             fileType:  step.fileType  || undefined,
             buttons:   step.buttons   || [],
             parseMode: pm             || undefined,
+            trackClicks: !!trackClicks,
             startedAt: Date.now(),
             maxRps:    rps,
           },
@@ -816,6 +835,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
       isReengage: source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
+      trackClicks: !!req.body.trackClicks,
     })
 
     if (source === 'contacts') {
@@ -827,6 +847,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
         campaignId, leads, botToken: bot.token, botUsername: bot.username || bot.name || null, ratePerSecond: ratePerSec,
         message: message || '', fileUrl: fileUrl || null, fileType: fileType || null,
         caption: caption || null, buttons, parseMode: parseMode || null,
+        trackClicks: !!req.body.trackClicks,
       })
 
     log.campaign('API', 'Campanha criada', {
@@ -1191,6 +1212,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       is_recurring: isRecurring === 'true' || isRecurring === true,
       recurrence_type: recurrenceType || null, recurrence_time: recurrenceTime || null,
       recurrence_days: recDays.length ? recDays : null, recurrence_end_date: recurrenceEndDate || null,
+      track_clicks: !!req.body.trackClicks,
     })
 
     if (leadsJson?.length > 0) {
@@ -1845,6 +1867,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       leadsCount:  leads.length,
       ratePerSec:  effectiveRps,
       isReengage:  sc.leads_source === 'contacts' && isReengageStatuses(parseContactStatuses(sc.contact_status)),
+      trackClicks: !!sc.track_clicks,
     })
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
@@ -1859,6 +1882,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
         buttons:       buttons   || sc.buttons    || [],
         parseMode:     parseMode || sc.parse_mode || null,
         jitterMs:      jitterMs  || 0,
+        trackClicks:   !!sc.track_clicks,
       })
 
     log.campaign('API', 'Dispatch interno executado', {
@@ -2143,6 +2167,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       isSequence:    true,
       sequenceSteps: normalizedSteps,
       isReengage:    source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
+      trackClicks:   !!req.body.trackClicks,
     })
 
     // Confirma criação antes de enfileirar — se falhar (ex: migration não aplicada),
@@ -2166,6 +2191,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
         ratePerSecond: ratePerSec,
         jitterMs: 0,
         steps: normalizedSteps,
+        trackClicks: !!req.body.trackClicks,
       })
 
     log.campaign('API', 'Sequência criada', {
