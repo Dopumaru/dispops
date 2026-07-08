@@ -1046,6 +1046,41 @@ async function recoverZombieCampaigns() {
   }
 }
 
+// ── CRON: avança testes A/B (variante seguinte quando a atual termina) ─────────
+
+async function advanceAbTests() {
+  try {
+    const running = await db.getRunningAbTests()
+    if (!running.length) return
+
+    await Promise.all(running.map(async test => {
+      try {
+        const res = await fetch(`${API_INTERNAL_URL}/internal/ab-test-advance`, {
+          method:  'POST',
+          headers: { 'Content-Type': 'application/json', 'x-internal-key': INTERNAL_KEY },
+          body:    JSON.stringify({ abTestId: test.id }),
+          signal:  AbortSignal.timeout(30_000),
+        })
+        if (!res.ok) {
+          const txt = await res.text().catch(() => '')
+          log.error('CRON', 'ab-test-advance falhou', { teste: test.id.slice(0, 8) + '…', status: res.status, txt })
+          return
+        }
+        const result = await res.json().catch(() => ({}))
+        if (result.advanced) {
+          log.ok('CRON', 'Teste A/B avançou de variante', { teste: test.id.slice(0, 8) + '…', variante: result.variant })
+        } else if (result.completed) {
+          log.info('CRON', 'Teste A/B concluído', { teste: test.id.slice(0, 8) + '…' })
+        }
+      } catch (e) {
+        log.error('CRON', 'Erro ao avançar teste A/B', { teste: test.id.slice(0, 8) + '…', erro: e.message })
+      }
+    }))
+  } catch (e) {
+    log.error('CRON', 'advanceAbTests falhou', { erro: e.message })
+  }
+}
+
 // ── Inicia CRON ───────────────────────────────────────────────────────────────────
 
 if (CRON_ENABLED) {
@@ -1054,11 +1089,13 @@ if (CRON_ENABLED) {
     await recoverStuckFetchingLeads()
     await runScheduledCampaigns()
     await runCampaignPurge()
+    await advanceAbTests()
   }, 10_000)
 
   setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
   setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
   setInterval(runCampaignPurge, PURGE_INTERVAL_MS)
+  setInterval(advanceAbTests, CRON_INTERVAL_MS)
   // FIX: roda periodicamente para finalizar campanhas que ficaram presas
   // após o boot (race condition entre workers ou falha de rede)
   setInterval(recoverZombieCampaigns, 15 * 60 * 1000)
