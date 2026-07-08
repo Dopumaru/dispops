@@ -927,6 +927,13 @@ async function runCampaignPurge() {
         retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
       })
     }
+    const deletedClicks = await db.purgeOldClicks(CAMPAIGN_RETENTION_DAYS)
+    if (deletedClicks > 0) {
+      log.info('CRON', `🧹 Purge: ${deletedClicks} clique(s) com mais de ${CAMPAIGN_RETENTION_DAYS} dias removido(s)`, {
+        worker:    WORKER_NAME,
+        retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
+      })
+    }
   } catch (e) {
     log.error('CRON', 'runCampaignPurge falhou', { erro: e.message })
     await redis.del(PURGE_LOCK_KEY).catch(() => {})
