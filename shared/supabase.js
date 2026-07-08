@@ -268,10 +268,10 @@ async function getCampaignHistory(limit = 50) {
   if (!enabled()) return [];
   // Colunas explícitas em vez de "*" — evita puxar bot_token (nunca usado no
   // histórico) e sequence_steps (JSON grande de sequências) a cada poll da tela.
-  const { data } = await db()
+  const { data, error } = await db()
     .from("dops_campaigns")
     .select(`
-      id, bot_id, status, type, message, message_override, caption,
+      id, bot_id, status, type, message, caption,
       file_url, file_type, buttons, parse_mode, leads_source, leads_count,
       sent, failed, canceled, rate_per_sec, duration_sec,
       created_at, updated_at, is_reengage, track_clicks
@@ -279,6 +279,7 @@ async function getCampaignHistory(limit = 50) {
     .in("status", ["completed", "canceled", "failed"])
     .order("created_at", { ascending: false })
     .limit(limit);
+  if (error) console.error("❌ getCampaignHistory:", error.message);
   return data || [];
 }
 
