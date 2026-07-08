@@ -12,11 +12,13 @@ import { DeskPet } from './components/DeskPet'
 import { Lists } from './pages/Lists'
 import { Settings } from './pages/Settings'
 import { ToastList } from './components/Toast'
+import { CommandPalette } from './components/CommandPalette'
+import { AnimatedNumber } from './components/AnimatedNumber'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import { useSettings } from './hooks/useSettings'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search
 } from 'lucide-react'
 
 const PAGES = [
@@ -46,6 +48,15 @@ export default function App() {
   )
 
   const newActionRef = useRef(null)
+  const navRefs = useRef({})
+  const [navIndicator, setNavIndicator] = useState({ top: 0, height: 0, opacity: 0 })
+
+  useEffect(() => {
+    const el = navRefs.current[page]
+    if (el) {
+      setNavIndicator({ top: el.offsetTop, height: el.offsetHeight, opacity: 1 })
+    }
+  }, [page, sidebarOpen])
 
   useEffect(() => {
     api.checkAuth()
@@ -119,10 +130,18 @@ export default function App() {
             <button className="topbar-campaign-badge" onClick={() => navigate('campaigns')}
               title="Ver campanhas em andamento">
               <span className="topbar-campaign-dot" />
-              {activeCampaigns} rodando
+              <AnimatedNumber value={activeCampaigns} /> rodando
             </button>
           )}
           {currentPage && <span className="topbar-page-label">{currentPage.label}</span>}
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => window.dispatchEvent(new Event('dispops:open-command-palette'))}
+            style={{ gap: 6 }}
+            title="Buscar (Ctrl+K)"
+          >
+            <Search size={13} /> <span className="cmdk-hint">Ctrl K</span>
+          </button>
           <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
             <LogOut size={13} /> Sair
           </button>
@@ -135,11 +154,19 @@ export default function App() {
 
       <nav className={`sidebar${sidebarOpen ? ' open' : ''}`}>
         <div className="nav-section">Navegação</div>
+        <div
+          className="nav-active-indicator"
+          style={{ transform: `translateY(${navIndicator.top}px)`, height: navIndicator.height, opacity: navIndicator.opacity }}
+        />
         {PAGES.map(p => {
           const Icon = p.icon
           return (
-            <button key={p.id} className={`nav-item ${page === p.id ? 'active' : ''}`}
-              onClick={() => navigate(p.id)}>
+            <button
+              key={p.id}
+              ref={el => { navRefs.current[p.id] = el }}
+              className={`nav-item ${page === p.id ? 'active' : ''}`}
+              onClick={() => navigate(p.id)}
+            >
               <Icon size={15} />
               {p.label}
               {p.id === 'campaigns' && activeCampaigns > 0 && (
@@ -169,6 +196,7 @@ export default function App() {
       </main>
 
       <ToastList toasts={toasts} />
+      <CommandPalette pages={PAGES} onNavigate={navigate} />
       {settings.deskpetEnabled && <DeskPet frequency={settings.deskpetFrequency} />}
     </div>
   )
