@@ -375,6 +375,7 @@ export function Sequences({ toast, registerNew }) {
   const [listId, setListId]           = useState('')
   const [contactStatus, setContactStatus] = useState('')
   const [ratePerSecond, setRatePerSecond] = useState(null)
+  const [trackClicks, setTrackClicks]     = useState(false)
   const [dispatching, setDispatching] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
   const csvRef = useRef()
@@ -386,7 +387,7 @@ export function Sequences({ toast, registerNew }) {
 
   useEffect(() => { if (registerNew) registerNew(resetForm) }, [registerNew])
 
-  function resetForm() { setSteps([EMPTY_STEP(0)]); setCsvFile(null); setLeadsSource('csv'); setListId(''); setContactStatus('') }
+  function resetForm() { setSteps([EMPTY_STEP(0)]); setCsvFile(null); setLeadsSource('csv'); setListId(''); setContactStatus(''); setTrackClicks(false) }
 
   const selectedBot    = bots.find(b => b.id === botId)
   const defaultRate    = getDefaultRate(steps[0]?.fileType)
@@ -428,6 +429,7 @@ export function Sequences({ toast, registerNew }) {
       if (leadsSource === 'list')           fd.append('listId', listId)
       if (leadsSource === 'contacts')       fd.append('contactStatus', contactStatus)
       if (ratePerSecond)                    fd.append('ratePerSecond', ratePerSecond)
+      if (trackClicks)                      fd.append('trackClicks', 'true')
       const r = await api.createSequence(fd)
       toast(`Sequência disparada! ${r.total?.toLocaleString('pt-BR')} leads × ${r.steps} etapas — ETA: ${r.eta?.formatted || '?'}`, 'ok')
       resetForm()
@@ -489,6 +491,11 @@ export function Sequences({ toast, registerNew }) {
               <label className="label">Velocidade</label>
               <SpeedSlider fileType={steps[0]?.fileType} value={ratePerSecond ?? defaultRate} onChange={setRatePerSecond} />
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, cursor: 'pointer', fontSize: 13 }}>
+              <input type="checkbox" checked={trackClicks} onChange={e => setTrackClicks(e.target.checked)} />
+              Rastrear cliques nos botões
+              <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+            </label>
           </div>
 
           <div className="card">
