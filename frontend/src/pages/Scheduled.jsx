@@ -1543,7 +1543,7 @@ export function Scheduled({ toast, registerNew }) {
             : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Agendado</th><th>Recorrência</th><th></th></tr></thead>
+                  <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Cliques</th><th>Agendado</th><th>Recorrência</th><th></th></tr></thead>
                   <tbody>
                     {history.map(s => (
                       <tr key={s.id}>
@@ -1551,6 +1551,9 @@ export function Scheduled({ toast, registerNew }) {
                         <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
                         <td><StatusBadge status={s.status} /></td>
                         <td className="mono">{s.leads_count?.toLocaleString('pt-BR') || '—'}</td>
+                        <td className="mono" style={{ color: s.track_clicks ? 'var(--accent)' : 'var(--muted2)' }}>
+                          {s.track_clicks ? (s.click_count ?? 0).toLocaleString('pt-BR') : '—'}
+                        </td>
                         <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
                         <td>
                           {s.is_recurring
