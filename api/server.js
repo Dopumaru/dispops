@@ -91,7 +91,7 @@ app.get('/r/:campaignId/:contactId', (req, res) => {
   // Só aceita http(s) — evita virar redirecionador aberto pra esquemas arbitrários
   if (!/^https?:\/\//i.test(target)) return res.status(400).send('invalid target')
 
-  db.recordClick({ campaignId, contactId, url: target }).catch(() => {})
+  db.recordClick({ campaignId, contactId, url: target, buttonLabel: req.query.btn || null }).catch(() => {})
   return res.redirect(302, target)
 })
 
@@ -922,6 +922,18 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
     return res.json({ ok: true, active: active.filter(c => c.status === 'running' || c.status === 'paused'), history })
   } catch (e) {
     log.error('API', 'GET /api/campaigns', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// Quebra de cliques por botão — buscada sob demanda (só quando a pessoa abre o detalhe),
+// não em toda listagem de histórico.
+app.get('/api/campaigns/:id/clicks', requireAuth, async (req, res) => {
+  try {
+    const breakdown = await db.getClickBreakdown(req.params.id)
+    return res.json({ ok: true, breakdown })
+  } catch (e) {
+    log.error('API', 'GET /api/campaigns/:id/clicks', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
