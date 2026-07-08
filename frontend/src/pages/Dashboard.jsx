@@ -4,6 +4,7 @@ import {
   XCircle, Clock, Zap, CheckCircle2, BarChart2,
 } from 'lucide-react'
 import { api } from '../lib/api'
+import { AnimatedNumber } from '../components/AnimatedNumber'
 
 function fmtDuration(sec) {
   if (!sec || sec <= 0) return '—'
@@ -98,7 +99,7 @@ function StatCard({ icon, label, value, sub, color, tooltip }) {
         <span className="stat-label" style={{ margin: 0 }}>{label}</span>
       </div>
       <div className="stat-value">
-        {typeof value === 'number' ? value.toLocaleString('pt-BR') : (value ?? '—')}
+        {typeof value === 'number' ? <AnimatedNumber value={value} /> : (value ?? '—')}
       </div>
       {sub && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>{sub}</div>}
     </div>
