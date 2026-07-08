@@ -403,7 +403,7 @@ function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, shee
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ maxWidth: 640, width: '100%', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
         <div className="modal-header">
-          <span className="modal-title">🧪 Testar variantes (A/B)</span>
+          <span className="modal-title">Testar variantes (A/B)</span>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
         <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
@@ -1228,7 +1228,7 @@ useEffect(() => {
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
         </button>
         <button className={`tab ${tab === 'abtests' ? 'active' : ''}`} onClick={() => { setTab('abtests'); loadAbTests() }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>🧪 Testes A/B</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Table2 size={13} /> Testes A/B</span>
         </button>
       </div>
 
@@ -1458,7 +1458,7 @@ useEffect(() => {
                 disabled={!form.botId}
                 onClick={() => setAbModalOpen(true)}
               >
-                🧪 Testar variantes (A/B)
+                Testar variantes (A/B)
               </button>
 
               <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
@@ -1622,7 +1622,7 @@ useEffect(() => {
           {abTestsLoading ? (
             <div style={{ color: 'var(--muted)', fontSize: 13, padding: '20px 0' }}>Carregando...</div>
           ) : abTests.length === 0 ? (
-            <div className="empty">🧪<div className="empty-title">Nenhum teste A/B ainda</div></div>
+            <div className="empty"><Table2 size={32} /><div className="empty-title">Nenhum teste A/B ainda</div></div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {abTests.map(t => {
