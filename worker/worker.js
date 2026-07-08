@@ -207,7 +207,7 @@ async function buildReplyMarkup(bot, tokenKey, buttons, botUsername = null, camp
   for (const b of btns) {
     if (b.type === 'url') {
       const url = canTrack
-        ? `${PUBLIC_BASE_URL}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}`
+        ? `${PUBLIC_BASE_URL}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}&btn=${encodeURIComponent(b.text || '')}`
         : b.value
       row.push({ text: b.text, url })
     } else if (b.type === 'start') {
