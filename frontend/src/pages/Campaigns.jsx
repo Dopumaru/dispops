@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
+import { AnimatedNumber } from '../components/AnimatedNumber'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -1529,11 +1530,11 @@ useEffect(() => {
                         </span>
                         <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
                           <span style={{ color: 'var(--muted)' }}>✓ </span>
-                          <span style={{ color: 'var(--green)' }}>{c.sent?.toLocaleString('pt-BR')}</span>
+                          <span style={{ color: 'var(--green)' }}><AnimatedNumber value={c.sent ?? 0} /></span>
                         </span>
                         <span style={{ fontSize: 11, fontFamily: 'var(--mono)' }}>
                           <span style={{ color: 'var(--muted)' }}>✗ </span>
-                          <span style={{ color: 'var(--red)' }}>{c.failed?.toLocaleString('pt-BR')}</span>
+                          <span style={{ color: 'var(--red)' }}><AnimatedNumber value={c.failed ?? 0} /></span>
                         </span>
                         <EtaCell campaignId={c.id} status={c.status} />
                       </div>
@@ -1602,7 +1603,7 @@ useEffect(() => {
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
                         <td>
-                          <div style={{ display: 'flex', gap: 4 }}>
+                          <div className="row-actions" style={{ display: 'flex', gap: 4 }}>
                             <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
                             <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
                           </div>
