@@ -1320,6 +1320,125 @@ async function listContactStatuses(workspaceId) {
   return (data || []).map(r => ({ status: r.status, total: Number(r.total) }));
 }
 
+// ── Teste A/B de copy ──────────────────────────────────────────────────────────
+// Variantes rodam sequencialmente no mesmo bot — cada uma é uma campanha comum
+// (dops_campaigns) marcada com ab_test_id/ab_variant, reaproveitando 100% do
+// pipeline normal de disparo. Este módulo só orquestra QUANDO cada uma começa.
+
+// Cria o registro pai do teste. `variants` é metadata leve (sem leads, que vão
+// em dops_ab_test_leads separadamente — mesmo padrão de dops_scheduled_leads).
+async function createAbTest({ id, botId, label, variants, ratePerSec }) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_ab_tests").insert({
+    id, bot_id: botId, label: label || null,
+    variants, rate_per_sec: ratePerSec || null,
+    status: "running", current_variant_index: 0,
+  });
+  if (error) console.error("❌ createAbTest:", error.message);
+}
+
+// Guarda os leads de uma variante que ainda não começou.
+async function storeAbTestVariantLeads(abTestId, variant, leads) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_ab_test_leads").insert({
+    ab_test_id: abTestId, variant, leads,
+  });
+  if (error) console.error("❌ storeAbTestVariantLeads:", error.message);
+}
+
+// Busca (e não remove ainda) os leads pendentes de uma variante específica.
+async function getAbTestVariantLeads(abTestId, variant) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_ab_test_leads")
+    .select("id, leads")
+    .eq("ab_test_id", abTestId)
+    .eq("variant", variant)
+    .maybeSingle();
+  if (error) { console.error("❌ getAbTestVariantLeads:", error.message); return null; }
+  return data;
+}
+
+// Remove os leads já consumidos (a variante já foi enfileirada)
+async function deleteAbTestVariantLeads(rowId) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_ab_test_leads").delete().eq("id", rowId);
+  if (error) console.error("❌ deleteAbTestVariantLeads:", error.message);
+}
+
+// Vincula uma campanha já criada (via createCampaign normal) ao teste A/B —
+// update leve, só nesses 2 campos, sem duplicar a lógica de createCampaign.
+async function linkCampaignToAbTest(campaignId, abTestId, variant) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_campaigns")
+    .update({ ab_test_id: abTestId, ab_variant: variant })
+    .eq("id", campaignId);
+  if (error) console.error("❌ linkCampaignToAbTest:", error.message);
+}
+
+async function getAbTest(id) {
+  if (!enabled()) return null;
+  const { data, error } = await db().from("dops_ab_tests").select("*").eq("id", id).maybeSingle();
+  if (error) { console.error("❌ getAbTest:", error.message); return null; }
+  return data;
+}
+
+// Testes rodando (pra o cron de avanço encontrar qual precisa seguir pra próxima variante)
+async function getRunningAbTests() {
+  if (!enabled()) return [];
+  const { data, error } = await db().from("dops_ab_tests").select("*").eq("status", "running");
+  if (error) { console.error("❌ getRunningAbTests:", error.message); return []; }
+  return data || [];
+}
+
+async function advanceAbTest(id, nextIndex) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_ab_tests")
+    .update({ current_variant_index: nextIndex, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) console.error("❌ advanceAbTest:", error.message);
+}
+
+async function completeAbTest(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_ab_tests")
+    .update({ status: "completed", updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) console.error("❌ completeAbTest:", error.message);
+}
+
+// Lista de testes pra tela — com um resumo leve por variante (sem cliques ainda,
+// isso é buscado à parte só quando o detalhe é aberto)
+async function listAbTests(limit = 30) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_ab_tests")
+    .select("id, bot_id, label, status, current_variant_index, variants, created_at")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) { console.error("❌ listAbTests:", error.message); return []; }
+  return data || [];
+}
+
+// Detalhe de um teste: campanhas-variante reais com sent/failed/click_count
+async function getAbTestDetail(id) {
+  if (!enabled()) return null;
+  const test = await getAbTest(id);
+  if (!test) return null;
+  const { data: campaigns, error } = await db()
+    .from("dops_campaigns")
+    .select("id, ab_variant, status, sent, failed, leads_count, created_at, duration_sec")
+    .eq("ab_test_id", id)
+    .order("ab_variant", { ascending: true });
+  if (error) { console.error("❌ getAbTestDetail:", error.message); return { ...test, campaigns: [] }; }
+
+  const campaignIds = (campaigns || []).map(c => c.id);
+  const clickCounts = campaignIds.length > 0 ? await getClickCounts(campaignIds) : {};
+  const withClicks = (campaigns || []).map(c => ({ ...c, click_count: clickCounts[c.id] || 0 }));
+
+  return { ...test, campaigns: withClicks };
+}
+
 module.exports = {
   // bots
   listBots, getBot, getBotByToken, createBot, updateBot, deleteBot,
@@ -1332,6 +1451,10 @@ module.exports = {
   purgeOldCampaigns, purgeOldClicks,
   // cliques rastreados (opcional, por campanha)
   recordClick, getClickCounts, getClickBreakdown,
+  // teste A/B de copy
+  createAbTest, storeAbTestVariantLeads, getAbTestVariantLeads, deleteAbTestVariantLeads,
+  getAbTest, getRunningAbTests, advanceAbTest, completeAbTest, listAbTests, getAbTestDetail,
+  linkCampaignToAbTest,
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
