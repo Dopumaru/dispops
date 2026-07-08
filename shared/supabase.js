@@ -266,9 +266,16 @@ async function getActiveCampaigns() {
 
 async function getCampaignHistory(limit = 50) {
   if (!enabled()) return [];
+  // Colunas explícitas em vez de "*" — evita puxar bot_token (nunca usado no
+  // histórico) e sequence_steps (JSON grande de sequências) a cada poll da tela.
   const { data } = await db()
     .from("dops_campaigns")
-    .select("*")
+    .select(`
+      id, bot_id, status, type, message, message_override, caption,
+      file_url, file_type, buttons, parse_mode, leads_source, leads_count,
+      sent, failed, canceled, rate_per_sec, duration_sec,
+      created_at, updated_at, is_reengage, track_clicks
+    `)
     .in("status", ["completed", "canceled", "failed"])
     .order("created_at", { ascending: false })
     .limit(limit);
@@ -864,9 +871,11 @@ async function getDashboardStats() {
       .order("scheduled_at", { ascending: true })
       .limit(1),
 
-    db().from("dops_campaigns")
-      .select("sent")
-      .eq("status", "completed"),
+    // Agregação feita NO BANCO via RPC — antes isso puxava a coluna "sent" de
+    // TODA campanha completada já existente (sem limite) e somava no JS.
+    // Conforme o histórico cresce, aquilo ficava mais pesado a cada refresh
+    // do Dashboard. A função SQL soma direto no Postgres e retorna 1 número.
+    db().rpc("get_total_sent_completed"),
   ]);
 
   const todayCampaigns = campaignsRes.data || [];
@@ -878,7 +887,8 @@ async function getDashboardStats() {
   const successRate    = (totalSent + totalFailed) > 0
     ? Math.round((totalSent / (totalSent + totalFailed)) * 100)
     : null;
-  const totalSentAllTime = (allTimeRes.data || []).reduce((a, c) => a + (c.sent || 0), 0);
+  // allTimeRes.data vem como [{ get_total_sent_completed: N }] de uma função RPC escalar
+  const totalSentAllTime = Number(allTimeRes.data) || 0;
 
   return {
     todayCampaigns:    todayCampaigns.length,
