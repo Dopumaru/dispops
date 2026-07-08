@@ -328,6 +328,143 @@ function Preview({ message, buttons, fileType, selectedFile, botPhotoUrl, botUse
   )
 }
 
+function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, sheetsId, sheets, ratePerSecond, onClose, toast, onSuccess }) {
+  const [label, setLabel] = useState('')
+  const [variants, setVariants] = useState([
+    { message: '', buttons: [] },
+    { message: '', buttons: [] },
+  ])
+  const [submitting, setSubmitting] = useState(false)
+
+  function updateMessage(i, value) {
+    setVariants(v => v.map((x, idx) => idx === i ? { ...x, message: value } : x))
+  }
+  function addButton(i) {
+    setVariants(v => v.map((x, idx) => idx === i && x.buttons.length < 3 ? { ...x, buttons: [...x.buttons, { text: '', type: 'url', value: '' }] } : x))
+  }
+  function updateButton(i, bi, field, value) {
+    setVariants(v => v.map((x, idx) => idx === i
+      ? { ...x, buttons: x.buttons.map((b, j) => j === bi ? { ...b, [field]: value } : b) }
+      : x))
+  }
+  function removeButton(i, bi) {
+    setVariants(v => v.map((x, idx) => idx === i ? { ...x, buttons: x.buttons.filter((_, j) => j !== bi) } : x))
+  }
+  function addVariant() {
+    if (variants.length >= 6) return
+    setVariants(v => [...v, { message: '', buttons: [] }])
+  }
+  function removeVariant(i) {
+    if (variants.length <= 2) return
+    setVariants(v => v.filter((_, idx) => idx !== i))
+  }
+
+  async function submit() {
+    if (!form.botId) { toast('Selecione um bot no formulário principal primeiro', 'err'); return }
+    if (variants.some(v => !v.message.trim())) { toast('Preencha a mensagem de todas as variantes', 'err'); return }
+
+    setSubmitting(true)
+    try {
+      const fd = new FormData()
+      fd.append('botId', form.botId)
+      fd.append('leadsSource', leadsSource)
+      fd.append('ratePerSecond', String(ratePerSecond))
+      if (label) fd.append('label', label)
+
+      if (leadsSource === 'list' && listId) fd.append('listId', listId)
+      if (leadsSource === 'contacts' && Array.isArray(contactStatuses) && contactStatuses.length > 0) {
+        fd.append('contactStatuses', JSON.stringify(contactStatuses))
+      }
+      if (leadsSource === 'csv' && csvFile) fd.append('csv', csvFile)
+      if (leadsSource === 'sheets' && sheetsId) {
+        const sheet = sheets.find(s => s.id === sheetsId)
+        if (sheet) fd.append('sheetsUrl', sheet.url)
+      }
+
+      fd.append('variants', JSON.stringify(variants.map(v => ({
+        message: v.message,
+        buttons: v.buttons.filter(b => b.text && b.value),
+      }))))
+
+      const r = await fetch('/api/campaigns/ab-test', { method: 'POST', body: fd, credentials: 'include' })
+      const d = await r.json()
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Falha ao criar teste A/B')
+
+      toast(`Teste A/B iniciado — variante A rodando (${variants.length} variantes no total)`, 'ok')
+      onSuccess()
+    } catch (e) {
+      toast(e.message, 'err')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 640, width: '100%', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
+        <div className="modal-header">
+          <span className="modal-title">🧪 Testar variantes (A/B)</span>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+        <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 16 }}>
+            Usa o mesmo bot e a mesma fonte de leads já selecionados no formulário. A base é dividida
+            igualmente entre as variantes e elas rodam <strong>uma de cada vez</strong>, na ordem A, B, C...
+            — cada variante só começa quando a anterior termina. Rastreio de cliques é ativado automaticamente.
+          </div>
+
+          <div className="form-group">
+            <label className="label">Nome do teste (opcional)</label>
+            <input className="input" value={label} onChange={e => setLabel(e.target.value)} placeholder="Ex: Frase de abertura — versão direta vs casual" />
+          </div>
+
+          {variants.map((v, i) => (
+            <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14, marginTop: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontWeight: 700, fontSize: 13 }}>Variante {String.fromCharCode(65 + i)}</span>
+                {variants.length > 2 && (
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeVariant(i)}><X size={12} /></button>
+                )}
+              </div>
+              <MsgEditor
+                value={v.message}
+                onChange={val => updateMessage(i, val)}
+                placeholder="Digite a mensagem desta variante..."
+                botId={form.botId}
+                onSuggestButton={btn => setVariants(vs => vs.map((x, idx) => idx === i && x.buttons.length < 3 ? { ...x, buttons: [...x.buttons, btn] } : x))}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '10px 0 6px' }}>
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>Botões inline</span>
+                {v.buttons.length < 3 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => addButton(i)}>+ Adicionar</button>}
+              </div>
+              {v.buttons.map((b, bi) => (
+                <div key={bi} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 32px', gap: 6, marginBottom: 6 }}>
+                  <input className="input" placeholder="Texto" value={b.text} onChange={e => updateButton(i, bi, 'text', e.target.value)} />
+                  <input className="input" placeholder="URL" value={b.value} onChange={e => updateButton(i, bi, 'value', e.target.value)} />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeButton(i, bi)}><X size={12} /></button>
+                </div>
+              ))}
+            </div>
+          ))}
+
+          {variants.length < 6 && (
+            <button type="button" className="btn btn-ghost w-full" style={{ justifyContent: 'center', marginTop: 12 }} onClick={addVariant}>
+              + Adicionar variante
+            </button>
+          )}
+        </div>
+        <div style={{ padding: '14px 24px', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" disabled={submitting} onClick={submit}>
+            {submitting ? 'Iniciando...' : 'Iniciar teste A/B'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 function ClickBreakdownModal({ campaignId, onClose }) {
   const [breakdown, setBreakdown] = useState(null)
   const [loading, setLoading]     = useState(true)
@@ -741,6 +878,31 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [toggling, setToggling]   = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
   const [clickBreakdownId, setClickBreakdownId] = useState(null)
+  const [abModalOpen, setAbModalOpen] = useState(false)
+  const [abTests, setAbTests] = useState([])
+  const [abTestsLoading, setAbTestsLoading] = useState(false)
+  const [expandedAbTest, setExpandedAbTest] = useState(null)
+  const [abTestDetail, setAbTestDetail] = useState(null)
+
+  async function loadAbTests() {
+    setAbTestsLoading(true)
+    try {
+      const r = await fetch('/api/ab-tests', { credentials: 'include' })
+      const d = await r.json()
+      setAbTests(d.tests || [])
+    } catch {} finally { setAbTestsLoading(false) }
+  }
+
+  async function toggleAbTestDetail(id) {
+    if (expandedAbTest === id) { setExpandedAbTest(null); setAbTestDetail(null); return }
+    setExpandedAbTest(id)
+    setAbTestDetail(null)
+    try {
+      const r = await fetch(`/api/ab-tests/${id}`, { credentials: 'include' })
+      const d = await r.json()
+      setAbTestDetail(d.test || null)
+    } catch { setAbTestDetail(null) }
+  }
   const [launchEta, setLaunchEta] = useState(null)
   const [templatePicker, setTemplatePicker] = useState(false)
   const csvRef = useRef()
@@ -1065,6 +1227,9 @@ useEffect(() => {
         <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => { setTab('history'); loadHistory() }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
         </button>
+        <button className={`tab ${tab === 'abtests' ? 'active' : ''}`} onClick={() => { setTab('abtests'); loadAbTests() }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>🧪 Testes A/B</span>
+        </button>
       </div>
 
       {tab === 'new' && (
@@ -1286,6 +1451,16 @@ useEffect(() => {
                 <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
               </label>
 
+              <button
+                type="button"
+                className="btn btn-ghost w-full"
+                style={{ justifyContent: 'center', padding: '9px 16px', fontSize: 13, marginBottom: 10 }}
+                disabled={!form.botId}
+                onClick={() => setAbModalOpen(true)}
+              >
+                🧪 Testar variantes (A/B)
+              </button>
+
               <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
                 {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
               </button>
@@ -1442,8 +1617,90 @@ useEffect(() => {
         </div>
       )}
 
+      {tab === 'abtests' && (
+        <div className="card">
+          {abTestsLoading ? (
+            <div style={{ color: 'var(--muted)', fontSize: 13, padding: '20px 0' }}>Carregando...</div>
+          ) : abTests.length === 0 ? (
+            <div className="empty">🧪<div className="empty-title">Nenhum teste A/B ainda</div></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {abTests.map(t => {
+                const bot = bots.find(b => b.id === t.bot_id)
+                const isOpen = expandedAbTest === t.id
+                return (
+                  <div key={t.id} style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden' }}>
+                    <button
+                      onClick={() => toggleAbTestDetail(t.id)}
+                      style={{
+                        width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                        padding: '12px 16px', background: 'var(--bg2)', border: 'none', cursor: 'pointer', textAlign: 'left',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontWeight: 600, fontSize: 13 }}>{t.label || `Teste ${t.id.slice(0, 8)}…`}</span>
+                        {bot && <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>@{bot.username || bot.name}</span>}
+                        <span className={`badge ${t.status === 'completed' ? 'badge-green' : 'badge-blue'}`}>
+                          {t.status === 'completed' ? 'Concluído' : `Rodando — variante ${(t.variants || [])[t.current_variant_index]?.variant || '?'}`}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: 12, color: 'var(--muted)' }}>{new Date(t.created_at).toLocaleString('pt-BR')}</span>
+                    </button>
+
+                    {isOpen && (
+                      <div style={{ padding: '14px 16px' }}>
+                        {!abTestDetail ? (
+                          <div style={{ color: 'var(--muted)', fontSize: 13 }}>Carregando...</div>
+                        ) : (
+                          (() => {
+                            const campaigns = abTestDetail.campaigns || []
+                            const withRate = campaigns.map(c => ({
+                              ...c,
+                              rate: c.sent > 0 ? (c.click_count / c.sent) * 100 : null,
+                            }))
+                            const best = withRate.reduce((a, b) => (b.rate ?? -1) > (a?.rate ?? -1) ? b : a, null)
+                            return (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {withRate.map(c => (
+                                  <div key={c.id} style={{
+                                    display: 'grid', gridTemplateColumns: '40px 1fr 90px 90px 90px 90px', gap: 10,
+                                    alignItems: 'center', padding: '8px 10px', borderRadius: 8,
+                                    background: best && c.id === best.id ? 'rgba(59,130,246,0.08)' : 'transparent',
+                                    border: best && c.id === best.id ? '1px solid var(--accent)' : '1px solid transparent',
+                                  }}>
+                                    <div style={{ fontWeight: 700 }}>{c.ab_variant}{best && c.id === best.id ? ' 🏆' : ''}</div>
+                                    <div><StatusBadge status={c.status} /></div>
+                                    <div className="mono" style={{ fontSize: 12 }}>{c.leads_count} leads</div>
+                                    <div className="mono text-green" style={{ fontSize: 12 }}>{c.sent} env.</div>
+                                    <div className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>{c.click_count} cliq.</div>
+                                    <div className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{c.rate != null ? `${c.rate.toFixed(1)}%` : '—'}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            )
+                          })()
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
       {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} />}
+      {abModalOpen && (
+        <AbTestModal
+          form={form} leadsSource={leadsSource} listId={listId} contactStatuses={contactStatuses}
+          csvFile={csvFile} sheetsId={sheetsId} sheets={sheets} ratePerSecond={ratePerSecond}
+          onClose={() => setAbModalOpen(false)}
+          toast={toast}
+          onSuccess={() => { setAbModalOpen(false); setTab('abtests'); loadAbTests() }}
+        />
+      )}
 
       {templatePicker && (
         <TemplatePickerModal
