@@ -1087,7 +1087,19 @@ app.get('/api/scheduled', requireAuth, async (req, res) => {
 app.get('/api/scheduled/history', requireAuth, async (req, res) => {
   try {
     const limit = Math.min(100, parseInt(req.query.limit) || 50)
-    return res.json({ ok: true, history: await db.getScheduledHistory(limit) })
+    const history = await db.getScheduledHistory(limit)
+
+    // Mesma lógica de Disparos: só busca cliques pra quem tem rastreamento ligado,
+    // usando o campaign_id vinculado a cada execução do agendamento.
+    const trackedCampaignIds = history.filter(s => s.track_clicks && s.campaign_id).map(s => s.campaign_id)
+    if (trackedCampaignIds.length > 0) {
+      const clickCounts = await db.getClickCounts(trackedCampaignIds)
+      for (const s of history) {
+        if (s.track_clicks && s.campaign_id) s.click_count = clickCounts[s.campaign_id] || 0
+      }
+    }
+
+    return res.json({ ok: true, history })
   } catch (e) {
     log.error('API', 'GET /api/scheduled/history', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
