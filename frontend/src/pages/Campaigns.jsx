@@ -666,6 +666,7 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [history, setHistory] = useState([])
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
   const [ratePerSecond, setRatePerSecond] = useState(settings?.defaultRatePerSecond ?? getDefaultRate('text'))
+  const [trackClicks, setTrackClicks]     = useState(false)
   const [buttons, setButtons] = useState([])
 
   // leads source: 'csv' | 'sheets' | 'list'
@@ -928,6 +929,7 @@ useEffect(() => {
 
       Object.entries(form).forEach(([k, v]) => fd.append(k, v))
       fd.append('ratePerSecond', String(ratePerSecond))
+      if (trackClicks) fd.append('trackClicks', 'true')
       const vb = buttons.filter(b => b.text && b.value)
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
 
@@ -939,6 +941,7 @@ useEffect(() => {
       setCsvFile(null); setCsvLeadsCount(null)
       setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
       setListId('')
+      setTrackClicks(false)
       setTab('active'); loadActive()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
@@ -1226,6 +1229,12 @@ useEffect(() => {
                 )}
               </div>
 
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, cursor: 'pointer', fontSize: 13 }}>
+                <input type="checkbox" checked={trackClicks} onChange={e => setTrackClicks(e.target.checked)} />
+                Rastrear cliques nos botões
+                <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+              </label>
+
               <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
                 {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
               </button>
@@ -1329,7 +1338,7 @@ useEffect(() => {
             : (
               <div className={`table-wrap${settings?.tableDensity === 'compact' ? ' density-compact' : ''}`}>
                 <table>
-                  <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Duração</th><th>Data</th><th></th></tr></thead>
+                  <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Cliques</th><th>Duração</th><th>Data</th><th></th></tr></thead>
                   <tbody>
                     {history.map(c => (
                       <tr key={c.id}>
@@ -1350,6 +1359,9 @@ useEffect(() => {
                         <td className="mono">{c.leads_count?.toLocaleString('pt-BR')}</td>
                         <td className="mono text-green">{c.sent?.toLocaleString('pt-BR')}</td>
                         <td className="mono text-red">{c.failed?.toLocaleString('pt-BR')}</td>
+                        <td className="mono" style={{ color: c.track_clicks ? 'var(--accent)' : 'var(--muted2)' }}>
+                          {c.track_clicks ? (c.click_count ?? 0).toLocaleString('pt-BR') : '—'}
+                        </td>
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
                         <td>
