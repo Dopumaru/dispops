@@ -186,14 +186,34 @@ async function createCampaign({ id, botId, botToken, type, message, caption,
 }
 
 // Grava um clique de botão — fire-and-forget, nunca deve travar o redirect do usuário.
-async function recordClick({ campaignId, contactId, url }) {
+async function recordClick({ campaignId, contactId, url, buttonLabel = null }) {
   if (!enabled()) return;
   const { error } = await db().from("dops_clicks").insert({
     campaign_id: String(campaignId || ""),
     contact_id:  String(contactId  || ""),
     target_url:  url || null,
+    button_label: buttonLabel || null,
   });
   if (error) console.error("❌ recordClick:", error.message);
+}
+
+// Quebra de cliques por botão, pra uma única campanha — usado sob demanda
+// (ex: ao abrir o detalhe de cliques no histórico), não em toda listagem.
+async function getClickBreakdown(campaignId) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_clicks")
+    .select("button_label")
+    .eq("campaign_id", String(campaignId || ""));
+  if (error) { console.error("❌ getClickBreakdown:", error.message); return []; }
+  const counts = {};
+  for (const row of data || []) {
+    const label = row.button_label || "Botão não identificado";
+    counts[label] = (counts[label] || 0) + 1;
+  }
+  return Object.entries(counts)
+    .map(([label, total]) => ({ label, total }))
+    .sort((a, b) => b.total - a.total);
 }
 
 // Contagem de cliques por campanha — usado pra mostrar taxa de clique no histórico
@@ -1294,7 +1314,7 @@ module.exports = {
   getCampaign, getActiveCampaigns, getCampaignHistory,
   purgeOldCampaigns,
   // cliques rastreados (opcional, por campanha)
-  recordClick, getClickCounts,
+  recordClick, getClickCounts, getClickBreakdown,
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId,
