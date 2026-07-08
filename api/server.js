@@ -536,6 +536,12 @@ function parseContactStatuses(raw) {
 // Detecta se os statuses de contato representam um disparo de reengajamento
 // (dispara só para 'bloqueado' — usado tanto para marcar a flag do worker
 // quanto para excluir a campanha das métricas de saúde/sucesso).
+// FormData sempre manda strings — "false" não pode virar truthy só por não ser vazio.
+// Aceita boolean real (JSON) ou string 'true'/'1' (multipart/FormData).
+function isTruthy(v) {
+  return v === true || v === 'true' || v === '1'
+}
+
 function isReengageStatuses(contactStatuses) {
   if (!contactStatuses || contactStatuses.length !== 1) return false
   return contactStatuses[0].toLowerCase().trim() === 'bloqueado'
@@ -835,7 +841,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
       isReengage: source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
-      trackClicks: !!req.body.trackClicks,
+      trackClicks: isTruthy(req.body.trackClicks),
     })
 
     if (source === 'contacts') {
@@ -847,7 +853,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
         campaignId, leads, botToken: bot.token, botUsername: bot.username || bot.name || null, ratePerSecond: ratePerSec,
         message: message || '', fileUrl: fileUrl || null, fileType: fileType || null,
         caption: caption || null, buttons, parseMode: parseMode || null,
-        trackClicks: !!req.body.trackClicks,
+        trackClicks: isTruthy(req.body.trackClicks),
       })
 
     log.campaign('API', 'Campanha criada', {
@@ -900,6 +906,16 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
         db.finalizeScheduled(c.id, 'completed').catch(() => {})
         if (c.bot_token) releaseBotLock(c.bot_token, c.id).catch(() => {})
         c.status = 'completed'
+      }
+    }
+
+    // Anexa contagem de cliques só para campanhas com rastreamento ligado —
+    // uma query leve extra, sem impacto pras demais (maioria não tem a flag).
+    const trackedIds = history.filter(c => c.track_clicks).map(c => c.id)
+    if (trackedIds.length > 0) {
+      const clickCounts = await db.getClickCounts(trackedIds)
+      for (const c of history) {
+        if (c.track_clicks) c.click_count = clickCounts[c.id] || 0
       }
     }
 
@@ -1212,7 +1228,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       is_recurring: isRecurring === 'true' || isRecurring === true,
       recurrence_type: recurrenceType || null, recurrence_time: recurrenceTime || null,
       recurrence_days: recDays.length ? recDays : null, recurrence_end_date: recurrenceEndDate || null,
-      track_clicks: !!req.body.trackClicks,
+      track_clicks: isTruthy(req.body.trackClicks),
     })
 
     if (leadsJson?.length > 0) {
@@ -2191,7 +2207,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
         ratePerSecond: ratePerSec,
         jitterMs: 0,
         steps: normalizedSteps,
-        trackClicks: !!req.body.trackClicks,
+        trackClicks: isTruthy(req.body.trackClicks),
       })
 
     log.campaign('API', 'Sequência criada', {
