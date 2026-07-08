@@ -600,6 +600,7 @@ async function rescheduleFromCanceled(sc) {
     recurring_parent_id: rootId,
     delay_minutes:       0,
     message_override:    null,
+    track_clicks:        sc.track_clicks || false,
   }).select().single();
 
   if (error) { console.error("❌ rescheduleFromCanceled:", error.message); return null; }
@@ -734,6 +735,7 @@ async function rescheduleIfRecurring(campaignId) {
       recurrence_end_date:  sc.recurrence_end_date,
       recurring_parent_id:  safeRootId,
       message_override:     null,
+      track_clicks:         sc.track_clicks || false,
     })
     .select()
     .single();
