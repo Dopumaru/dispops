@@ -218,21 +218,24 @@ export function DeskPet({ frequency = 'normal' } = {}) {
           if (nx <= 6)     { nx = 6;     vx = -vx }
           if (nx >= w - 6) { nx = w - 6; vx = -vx }
 
+          const SPEED_UP = 1.07     // multiplicador de velocidade a cada rebatida
+          const MAX_SPEED = 0.62    // teto — evita ficar impossível de acompanhar
+
           // Raquete de cima — o próprio DeskPet
           if (ny <= topY + 16 && vy < 0 && Math.abs(nx - petX) < 32) {
             ny = topY + 16
-            vy = Math.abs(vy)
-            vx += (nx - petX) * 0.015
+            vy = Math.abs(vy) * SPEED_UP
+            vx = (vx + (nx - petX) * 0.015) * SPEED_UP
           }
 
           // Raquete de baixo — o cursor do mouse
           if (ny >= paddleY - 10 && vy > 0 && Math.abs(nx - paddleX) < 34) {
             ny = paddleY - 10
-            vy = -Math.abs(vy)
-            vx += (nx - paddleX) * 0.015
+            vy = -Math.abs(vy) * SPEED_UP
+            vx = (vx + (nx - paddleX) * 0.015) * SPEED_UP
           }
 
-          // Passou de qualquer uma das raquetes — reinicia no centro, sem "game over"
+          // Passou de qualquer uma das raquetes — reinicia no centro (velocidade base), sem "game over"
           if (ny < -20 || ny > h + 20) {
             return {
               x: w / 2, y: h / 2,
@@ -241,8 +244,13 @@ export function DeskPet({ frequency = 'normal' } = {}) {
             }
           }
 
-          const MAX_VX = 0.32
-          vx = Math.max(-MAX_VX, Math.min(MAX_VX, vx))
+          // Limita a velocidade total (não só o eixo x) pra manter o teto de fato
+          const speed = Math.hypot(vx, vy)
+          if (speed > MAX_SPEED) {
+            const scale = MAX_SPEED / speed
+            vx *= scale
+            vy *= scale
+          }
           return { x: nx, y: ny, vx, vy }
         })
       }
