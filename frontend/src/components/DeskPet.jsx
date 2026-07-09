@@ -108,7 +108,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
         if (modeRef.current === 'pingpong') {
           const b = ballRef.current
           const targetX = b ? b.x - 20 : prev.x
-          const chaseSpeed = 0.15 * dt
+          const chaseSpeed = 0.55 * dt
           const dx = targetX - prev.x
           const step = Math.max(-chaseSpeed, Math.min(chaseSpeed, dx))
           const nx = Math.min(Math.max(prev.x + step, 20), w - 60)
@@ -219,7 +219,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
           if (nx >= w - 6) { nx = w - 6; vx = -vx }
 
           // Raquete de cima — o próprio DeskPet
-          if (ny <= topY + 16 && vy < 0 && Math.abs(nx - petX) < 26) {
+          if (ny <= topY + 16 && vy < 0 && Math.abs(nx - petX) < 32) {
             ny = topY + 16
             vy = Math.abs(vy)
             vx += (nx - petX) * 0.015
@@ -241,7 +241,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
             }
           }
 
-          const MAX_VX = 0.4
+          const MAX_VX = 0.32
           vx = Math.max(-MAX_VX, Math.min(MAX_VX, vx))
           return { x: nx, y: ny, vx, vy }
         })
