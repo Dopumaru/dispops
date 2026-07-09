@@ -362,7 +362,11 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   }
 
   function handleDoubleClick() {
-    if (mode === 'dragging' || mode === 'falling' || mode === 'thrown' || mode === 'swinging' || mode === 'sleeping') return
+    // Só bloqueia se o mouse ainda estiver segurando o pet (arrastando de verdade).
+    // "falling"/"thrown" quase sempre está presente aqui por causa do próprio
+    // mousedown do primeiro clique do duplo-clique (ele já solta uma queda rápida) —
+    // não é motivo pra travar o início do jogo.
+    if (mode === 'dragging' || mode === 'sleeping') return
 
     if (mode === 'pingpong') {
       // Encerra o jogo — volta a andar normalmente de onde estava
