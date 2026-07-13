@@ -466,23 +466,27 @@ function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, shee
   )
 }
 
-function ClickBreakdownModal({ campaignId, onClose }) {
+export function ClickBreakdownModal({ campaignId, onClose }) {
   const [breakdown, setBreakdown] = useState(null)
+  const [totals, setTotals] = useState({ total: 0, unique: 0 })
   const [loading, setLoading]     = useState(true)
 
   useEffect(() => {
     fetch(`/api/campaigns/${campaignId}/clicks`, { credentials: 'include' })
       .then(r => r.json())
-      .then(d => setBreakdown(d.breakdown || []))
+      .then(d => {
+        setBreakdown(d.breakdown || [])
+        setTotals({ total: d.total || 0, unique: d.unique || 0 })
+      })
       .catch(() => setBreakdown([]))
       .finally(() => setLoading(false))
   }, [campaignId])
 
-  const total = (breakdown || []).reduce((a, b) => a + b.total, 0)
+  const maxTotal = Math.max(1, ...(breakdown || []).map(b => b.total))
 
   return createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: 380, width: '100%' }}>
+      <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
           <span className="modal-title">Cliques por botão</span>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
@@ -493,19 +497,26 @@ function ClickBreakdownModal({ campaignId, onClose }) {
           ) : !breakdown || breakdown.length === 0 ? (
             <div style={{ color: 'var(--muted)', fontSize: 13 }}>Nenhum clique registrado ainda.</div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               {breakdown.map(b => (
-                <div key={b.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ flex: 1, fontSize: 13 }}>{b.label}</div>
-                  <div style={{
-                    height: 6, borderRadius: 3, background: 'var(--accent)',
-                    width: `${Math.max(6, (b.total / total) * 100)}px`,
-                  }} />
-                  <div className="mono" style={{ fontSize: 13, minWidth: 32, textAlign: 'right' }}>{b.total}</div>
+                <div key={b.label}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
+                    <span>{b.label}</span>
+                    <span className="mono" style={{ color: 'var(--muted)' }}>
+                      <strong style={{ color: 'var(--text)' }}>{b.total}</strong> clique{b.total !== 1 ? 's' : ''} · {b.unique} único{b.unique !== 1 ? 's' : ''}
+                    </span>
+                  </div>
+                  <div style={{ height: 6, borderRadius: 3, background: 'var(--bg3)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', borderRadius: 3, background: 'var(--accent)', width: `${(b.total / maxTotal) * 100}%` }} />
+                  </div>
                 </div>
               ))}
-              <div style={{ marginTop: 4, paddingTop: 10, borderTop: '1px solid var(--border)', fontSize: 12, color: 'var(--muted)' }}>
-                Total: {total} clique{total !== 1 ? 's' : ''}
+              <div style={{ marginTop: 4, paddingTop: 12, borderTop: '1px solid var(--border)', fontSize: 12.5, color: 'var(--muted)' }}>
+                <strong style={{ color: 'var(--text)' }}>{totals.total}</strong> clique{totals.total !== 1 ? 's' : ''} no total ·{' '}
+                <strong style={{ color: 'var(--text)' }}>{totals.unique}</strong> contato{totals.unique !== 1 ? 's' : ''} único{totals.unique !== 1 ? 's' : ''}
+                {totals.total > totals.unique && (
+                  <span> — {(totals.total - totals.unique)} clique{(totals.total - totals.unique) !== 1 ? 's' : ''} repetido{(totals.total - totals.unique) !== 1 ? 's' : ''}</span>
+                )}
               </div>
             </div>
           )}
@@ -1017,6 +1028,25 @@ useEffect(() => {
     }, pollMs)
     return () => clearInterval(t)
   }, [settings?.autoRefreshActive, settings?.autoRefreshInterval])
+
+  // Mantém o histórico (e a contagem de cliques) atualizado enquanto a aba
+  // estiver aberta — sem isso, os números ficavam presos no snapshot do
+  // carregamento inicial e destoavam do total "ao vivo" mostrado no modal.
+  useEffect(() => {
+    if (tab !== 'history') return
+    if (settings?.autoRefreshActive === false) return
+    const pollMs = settings?.autoRefreshInterval ? settings.autoRefreshInterval * 1000 : 8000
+    const t = setInterval(loadHistory, pollMs)
+    return () => clearInterval(t)
+  }, [tab, settings?.autoRefreshActive, settings?.autoRefreshInterval])
+
+  useEffect(() => {
+    if (tab !== 'abtests') return
+    if (settings?.autoRefreshActive === false) return
+    const pollMs = settings?.autoRefreshInterval ? settings.autoRefreshInterval * 1000 : 8000
+    const t = setInterval(loadAbTests, pollMs)
+    return () => clearInterval(t)
+  }, [tab, settings?.autoRefreshActive, settings?.autoRefreshInterval])
 
   async function loadActive() {
     try {
@@ -1593,9 +1623,10 @@ useEffect(() => {
                                 className="btn btn-ghost btn-sm"
                                 style={{ padding: '2px 6px', color: 'var(--accent)', fontFamily: 'inherit' }}
                                 onClick={() => setClickBreakdownId(c.id)}
-                                title="Ver cliques por botão"
+                                title={`${c.click_count ?? 0} cliques · ${c.click_unique ?? 0} contatos únicos — ver por botão`}
                               >
                                 {(c.click_count ?? 0).toLocaleString('pt-BR')}
+                                <span style={{ color: 'var(--muted)', fontWeight: 400 }}> ({c.click_unique ?? 0} ún.)</span>
                               </button>
                             )
                             : '—'}
@@ -1673,7 +1704,7 @@ useEffect(() => {
                                     <div><StatusBadge status={c.status} /></div>
                                     <div className="mono" style={{ fontSize: 12 }}>{c.leads_count} leads</div>
                                     <div className="mono text-green" style={{ fontSize: 12 }}>{c.sent} env.</div>
-                                    <div className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>{c.click_count} cliq.</div>
+                                    <div className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>{c.click_count} cliq. ({c.click_unique ?? 0} ún.)</div>
                                     <div className="mono" style={{ fontSize: 12, fontWeight: 600 }}>{c.rate != null ? `${c.rate.toFixed(1)}%` : '—'}</div>
                                   </div>
                                 ))}
