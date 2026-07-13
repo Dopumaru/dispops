@@ -199,36 +199,56 @@ async function recordClick({ campaignId, contactId, url, buttonLabel = null }) {
 
 // Quebra de cliques por botão, pra uma única campanha — usado sob demanda
 // (ex: ao abrir o detalhe de cliques no histórico), não em toda listagem.
+// Quebra de cliques por botão, pra uma única campanha — usado sob demanda
+// (ex: ao abrir o detalhe de cliques no histórico), não em toda listagem.
+// Retorna tanto o total bruto (toda vez que alguém clicou) quanto o número
+// de contatos únicos que clicaram pelo menos uma vez — a mesma pessoa
+// clicando 3x conta como 3 no total, mas 1 no único.
 async function getClickBreakdown(campaignId) {
-  if (!enabled()) return [];
+  if (!enabled()) return { byButton: [], total: 0, unique: 0 };
   const { data, error } = await db()
     .from("dops_clicks")
-    .select("button_label")
+    .select("button_label, contact_id")
     .eq("campaign_id", String(campaignId || ""));
-  if (error) { console.error("❌ getClickBreakdown:", error.message); return []; }
-  const counts = {};
+  if (error) { console.error("❌ getClickBreakdown:", error.message); return { byButton: [], total: 0, unique: 0 }; }
+
+  const perButton = {};
+  const allUnique = new Set();
   for (const row of data || []) {
     const label = row.button_label || "Botão não identificado";
-    counts[label] = (counts[label] || 0) + 1;
+    if (!perButton[label]) perButton[label] = { total: 0, uniqueSet: new Set() };
+    perButton[label].total++;
+    perButton[label].uniqueSet.add(row.contact_id);
+    allUnique.add(row.contact_id);
   }
-  return Object.entries(counts)
-    .map(([label, total]) => ({ label, total }))
+  const byButton = Object.entries(perButton)
+    .map(([label, v]) => ({ label, total: v.total, unique: v.uniqueSet.size }))
     .sort((a, b) => b.total - a.total);
+
+  return { byButton, total: (data || []).length, unique: allUnique.size };
 }
 
 // Contagem de cliques por campanha — usado pra mostrar taxa de clique no histórico
+// Contagem de cliques por campanha — usado pra mostrar taxa de clique no histórico.
+// Retorna { [campaignId]: { total, unique } } — total bruto e contatos únicos.
 async function getClickCounts(campaignIds) {
   if (!enabled() || !campaignIds || campaignIds.length === 0) return {};
   const { data, error } = await db()
     .from("dops_clicks")
-    .select("campaign_id")
+    .select("campaign_id, contact_id")
     .in("campaign_id", campaignIds);
   if (error) { console.error("❌ getClickCounts:", error.message); return {}; }
-  const counts = {};
+  const grouped = {};
   for (const row of data || []) {
-    counts[row.campaign_id] = (counts[row.campaign_id] || 0) + 1;
+    if (!grouped[row.campaign_id]) grouped[row.campaign_id] = { total: 0, uniqueSet: new Set() };
+    grouped[row.campaign_id].total++;
+    grouped[row.campaign_id].uniqueSet.add(row.contact_id);
   }
-  return counts;
+  const result = {};
+  for (const [id, v] of Object.entries(grouped)) {
+    result[id] = { total: v.total, unique: v.uniqueSet.size };
+  }
+  return result;
 }
 
 async function updateCampaignCounters(id, { sent, failed, canceled }) {
@@ -1434,7 +1454,11 @@ async function getAbTestDetail(id) {
 
   const campaignIds = (campaigns || []).map(c => c.id);
   const clickCounts = campaignIds.length > 0 ? await getClickCounts(campaignIds) : {};
-  const withClicks = (campaigns || []).map(c => ({ ...c, click_count: clickCounts[c.id] || 0 }));
+  const withClicks = (campaigns || []).map(c => ({
+    ...c,
+    click_count: clickCounts[c.id]?.total || 0,
+    click_unique: clickCounts[c.id]?.unique || 0,
+  }));
 
   return { ...test, campaigns: withClicks };
 }
