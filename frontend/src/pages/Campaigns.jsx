@@ -466,10 +466,12 @@ function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, shee
   )
 }
 
-export function ClickBreakdownModal({ campaignId, onClose }) {
+export function ClickBreakdownModal({ campaignId, onClose, toast }) {
   const [breakdown, setBreakdown] = useState(null)
   const [totals, setTotals] = useState({ total: 0, unique: 0 })
   const [loading, setLoading]     = useState(true)
+  const [listName, setListName]   = useState('')
+  const [creating, setCreating]   = useState(false)
 
   useEffect(() => {
     fetch(`/api/campaigns/${campaignId}/clicks`, { credentials: 'include' })
@@ -477,10 +479,32 @@ export function ClickBreakdownModal({ campaignId, onClose }) {
       .then(d => {
         setBreakdown(d.breakdown || [])
         setTotals({ total: d.total || 0, unique: d.unique || 0 })
+        setListName(`Cliques - ${new Date().toLocaleDateString('pt-BR')}`)
       })
       .catch(() => setBreakdown([]))
       .finally(() => setLoading(false))
   }, [campaignId])
+
+  async function createListFromClicks() {
+    if (!listName.trim()) { toast?.('Dá um nome pra lista', 'err'); return }
+    setCreating(true)
+    try {
+      const r = await fetch(`/api/campaigns/${campaignId}/clicks/create-list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ name: listName.trim() }),
+      })
+      const d = await r.json()
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Falha ao criar lista')
+      toast?.(`Lista "${listName.trim()}" criada com ${d.count.toLocaleString('pt-BR')} contato${d.count !== 1 ? 's' : ''}`, 'ok')
+      onClose()
+    } catch (e) {
+      toast?.(e.message, 'err')
+    } finally {
+      setCreating(false)
+    }
+  }
 
   const maxTotal = Math.max(1, ...(breakdown || []).map(b => b.total))
 
@@ -518,6 +542,26 @@ export function ClickBreakdownModal({ campaignId, onClose }) {
                   <span> — {(totals.total - totals.unique)} clique{(totals.total - totals.unique) !== 1 ? 's' : ''} repetido{(totals.total - totals.unique) !== 1 ? 's' : ''}</span>
                 )}
               </div>
+
+              {totals.unique > 0 && (
+                <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                  <label className="label" style={{ marginBottom: 6, display: 'block' }}>
+                    Criar lista com quem clicou ({totals.unique} contato{totals.unique !== 1 ? 's' : ''})
+                  </label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      className="input"
+                      value={listName}
+                      onChange={e => setListName(e.target.value)}
+                      placeholder="Nome da lista"
+                      style={{ flex: 1 }}
+                    />
+                    <button className="btn btn-primary btn-sm" disabled={creating} onClick={createListFromClicks}>
+                      {creating ? 'Criando...' : 'Criar lista'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1723,7 +1767,7 @@ useEffect(() => {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
-      {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} />}
+      {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} toast={toast} />}
       {abModalOpen && (
         <AbTestModal
           form={form} leadsSource={leadsSource} listId={listId} contactStatuses={contactStatuses}
