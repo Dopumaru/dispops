@@ -201,52 +201,46 @@ async function recordClick({ campaignId, contactId, url, buttonLabel = null }) {
 // (ex: ao abrir o detalhe de cliques no histórico), não em toda listagem.
 // Quebra de cliques por botão, pra uma única campanha — usado sob demanda
 // (ex: ao abrir o detalhe de cliques no histórico), não em toda listagem.
-// Retorna tanto o total bruto (toda vez que alguém clicou) quanto o número
-// de contatos únicos que clicaram pelo menos uma vez — a mesma pessoa
-// clicando 3x conta como 3 no total, mas 1 no único.
+// Usa agregação SQL (RPC) em vez de somar linhas brutas no Node — o Postgrest
+// corta qualquer resposta em 1000 linhas por padrão, o que fazia campanhas
+// com muitos cliques ficarem com contagem incompleta e silenciosamente errada.
 async function getClickBreakdown(campaignId) {
   if (!enabled()) return { byButton: [], total: 0, unique: 0 };
-  const { data, error } = await db()
-    .from("dops_clicks")
-    .select("button_label, contact_id")
-    .eq("campaign_id", String(campaignId || ""));
-  if (error) { console.error("❌ getClickBreakdown:", error.message); return { byButton: [], total: 0, unique: 0 }; }
+  const id = String(campaignId || "");
 
-  const perButton = {};
-  const allUnique = new Set();
-  for (const row of data || []) {
-    const label = row.button_label || "Botão não identificado";
-    if (!perButton[label]) perButton[label] = { total: 0, uniqueSet: new Set() };
-    perButton[label].total++;
-    perButton[label].uniqueSet.add(row.contact_id);
-    allUnique.add(row.contact_id);
-  }
-  const byButton = Object.entries(perButton)
-    .map(([label, v]) => ({ label, total: v.total, unique: v.uniqueSet.size }))
+  const [{ data: rows, error: errRows }, { data: totalsRows, error: errTotals }] = await Promise.all([
+    db().rpc("get_click_breakdown", { p_campaign_id: id }),
+    db().rpc("get_campaign_click_totals", { p_campaign_id: id }),
+  ]);
+
+  if (errRows)   console.error("❌ getClickBreakdown (breakdown):", errRows.message);
+  if (errTotals) console.error("❌ getClickBreakdown (totals):", errTotals.message);
+
+  const byButton = (rows || [])
+    .map(r => ({ label: r.button_label, total: Number(r.total), unique: Number(r.unique_contacts) }))
     .sort((a, b) => b.total - a.total);
 
-  return { byButton, total: (data || []).length, unique: allUnique.size };
+  const totalsRow = (totalsRows || [])[0];
+  return {
+    byButton,
+    total:  Number(totalsRow?.total)  || 0,
+    unique: Number(totalsRow?.unique_contacts) || 0,
+  };
 }
 
 // Contagem de cliques por campanha — usado pra mostrar taxa de clique no histórico
 // Contagem de cliques por campanha — usado pra mostrar taxa de clique no histórico.
-// Retorna { [campaignId]: { total, unique } } — total bruto e contatos únicos.
+// Retorna { [campaignId]: { total, unique } }. Usa agregação SQL (RPC) em vez de
+// somar linhas brutas no Node — ver nota em getClickBreakdown sobre o corte de
+// 1000 linhas do Postgrest, que aqui era ainda mais fácil de estourar por somar
+// os cliques de VÁRIAS campanhas numa query só.
 async function getClickCounts(campaignIds) {
   if (!enabled() || !campaignIds || campaignIds.length === 0) return {};
-  const { data, error } = await db()
-    .from("dops_clicks")
-    .select("campaign_id, contact_id")
-    .in("campaign_id", campaignIds);
+  const { data, error } = await db().rpc("get_click_counts_batch", { campaign_ids: campaignIds });
   if (error) { console.error("❌ getClickCounts:", error.message); return {}; }
-  const grouped = {};
-  for (const row of data || []) {
-    if (!grouped[row.campaign_id]) grouped[row.campaign_id] = { total: 0, uniqueSet: new Set() };
-    grouped[row.campaign_id].total++;
-    grouped[row.campaign_id].uniqueSet.add(row.contact_id);
-  }
   const result = {};
-  for (const [id, v] of Object.entries(grouped)) {
-    result[id] = { total: v.total, unique: v.uniqueSet.size };
+  for (const row of data || []) {
+    result[row.campaign_id] = { total: Number(row.total), unique: Number(row.unique_contacts) };
   }
   return result;
 }
@@ -1084,6 +1078,51 @@ async function insertListLeads(listId, leads) {
   return totalInserted;
 }
 
+// Busca os contact_id únicos que clicaram numa campanha (opcionalmente só
+// num botão específico). Paginado em blocos de 1000 — mesma precaução do
+// fix de contagem de cliques, evita o corte silencioso do Postgrest.
+async function getClickContactIds(campaignId, buttonLabel = null) {
+  if (!enabled()) return [];
+  const ids = new Set();
+  const PAGE = 1000;
+  let from = 0;
+  while (true) {
+    let q = db().from("dops_clicks").select("contact_id").eq("campaign_id", String(campaignId || ""));
+    if (buttonLabel) q = q.eq("button_label", buttonLabel);
+    const { data, error } = await q.range(from, from + PAGE - 1);
+    if (error) { console.error("❌ getClickContactIds:", error.message); break; }
+    for (const row of data || []) ids.add(row.contact_id);
+    if (!data || data.length < PAGE) break;
+    from += PAGE;
+  }
+  return Array.from(ids);
+}
+
+// Cria uma lista nova a partir de quem clicou numa campanha (opcionalmente só
+// num botão). Tenta enriquecer com first_name via dops_contacts — nem sempre
+// disponível (depende da origem do disparo original), fica em branco se não achar.
+async function createListFromClicks({ campaignId, buttonLabel = null, name, botId = null }) {
+  if (!enabled()) return { list: null, count: 0 };
+  const contactIds = await getClickContactIds(campaignId, buttonLabel);
+  if (!contactIds.length) return { list: null, count: 0 };
+
+  const numericIds = contactIds.map(id => parseInt(id)).filter(n => !isNaN(n));
+  let nameMap = new Map();
+  if (numericIds.length > 0) {
+    const { data: contactRows, error } = await db()
+      .from("dops_contacts")
+      .select("user_id, first_name")
+      .in("user_id", numericIds);
+    if (error) console.error("❌ createListFromClicks (lookup nomes):", error.message);
+    nameMap = new Map((contactRows || []).map(c => [String(c.user_id), c.first_name || ""]));
+  }
+
+  const list = await createList({ name, botId });
+  const leads = contactIds.map(id => ({ user_id: id, first_name: nameMap.get(String(id)) || "" }));
+  const inserted = await insertListLeads(list.id, leads);
+  return { list, count: inserted };
+}
+
 /**
  * Carrega todos os leads de uma lista (paginado internamente em blocos de 5000).
  * Retorna array de objetos { id, first_name } — formato compatível com enqueueCampaign.
@@ -1496,6 +1535,7 @@ module.exports = {
   // listas (bases persistidas)
   listLists, getList, createList,
   insertListLeads, loadListLeads, loadListLeadsPage,
+  getClickContactIds, createListFromClicks,
   deleteList, countListLeads,
   // contatos
   listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads, listContactStatuses, restoreContactsFromBlocked,
