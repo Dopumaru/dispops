@@ -1116,6 +1116,31 @@ app.get('/api/campaigns/:id/clicks', requireAuth, async (req, res) => {
   }
 })
 
+// Cria uma lista nova a partir dos contatos que clicaram numa campanha
+// (opcionalmente filtrando por um botão específico).
+app.post('/api/campaigns/:id/clicks/create-list', requireAuth, async (req, res) => {
+  try {
+    const { name, buttonLabel } = req.body
+    if (!name || !name.trim()) return res.status(400).json({ ok: false, error: 'Nome da lista obrigatório' })
+
+    const campaign = await db.getCampaign(req.params.id)
+    const { list, count } = await db.createListFromClicks({
+      campaignId: req.params.id,
+      buttonLabel: buttonLabel || null,
+      name: name.trim(),
+      botId: campaign?.bot_id || null,
+    })
+
+    if (!list) return res.status(400).json({ ok: false, error: 'Nenhum contato clicou ainda — nada pra colocar na lista' })
+
+    log.ok('API', 'Lista criada a partir de cliques', { lista: list.id, campanha: req.params.id.slice(0, 8) + '…', total: count })
+    return res.json({ ok: true, list, count })
+  } catch (e) {
+    log.error('API', 'POST /api/campaigns/:id/clicks/create-list', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
   try {
     const c = await db.getCampaign(req.params.id)
