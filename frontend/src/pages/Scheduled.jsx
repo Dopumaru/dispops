@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight, Users } from 'lucide-react'
 import { MsgEditor, TestSender } from '../components/MessageEditor'
-import { MessagePreviewModal } from './Campaigns'
+import { MessagePreviewModal, ClickBreakdownModal } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 
@@ -961,6 +961,7 @@ export function Scheduled({ toast, registerNew }) {
   const [delayTarget, setDelayTarget]   = useState(null)
   const [templatePicker, setTemplatePicker] = useState(false)
   const [previewItem, setPreviewItem]   = useState(null)
+  const [clickBreakdownId, setClickBreakdownId] = useState(null)
   const [editMsgTarget, setEditMsgTarget] = useState(null)
   const [monitorTarget, setMonitorTarget] = useState(null)
   const [calView, setCalView]   = useState('month')
@@ -1024,6 +1025,15 @@ export function Scheduled({ toast, registerNew }) {
     }, interval)
     return () => clearInterval(pollRef.current)
   }, [list])
+
+  // Mantém o histórico (e a contagem de cliques) atualizado enquanto a aba
+  // estiver aberta — mesma correção aplicada em Disparos, pra evitar números
+  // de clique presos no snapshot do carregamento inicial.
+  useEffect(() => {
+    if (tab !== 'history') return
+    const t = setInterval(loadHistory, 8000)
+    return () => clearInterval(t)
+  }, [tab])
 
   function setF(k, v) { setForm(f => ({ ...f, [k]: v })) }
 
@@ -1552,7 +1562,19 @@ export function Scheduled({ toast, registerNew }) {
                         <td><StatusBadge status={s.status} /></td>
                         <td className="mono">{s.leads_count?.toLocaleString('pt-BR') || '—'}</td>
                         <td className="mono" style={{ color: s.track_clicks ? 'var(--accent)' : 'var(--muted2)' }}>
-                          {s.track_clicks ? (s.click_count ?? 0).toLocaleString('pt-BR') : '—'}
+                          {s.track_clicks && s.campaign_id
+                            ? (
+                              <button
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 6px', color: 'var(--accent)', fontFamily: 'inherit' }}
+                                onClick={() => setClickBreakdownId(s.campaign_id)}
+                                title={`${s.click_count ?? 0} cliques · ${s.click_unique ?? 0} contatos únicos — ver por botão`}
+                              >
+                                {(s.click_count ?? 0).toLocaleString('pt-BR')}
+                                <span style={{ color: 'var(--muted)', fontWeight: 400 }}> ({s.click_unique ?? 0} ún.)</span>
+                              </button>
+                            )
+                            : '—'}
                         </td>
                         <td style={{ fontSize: 12 }}>{new Date(s.scheduled_at).toLocaleString('pt-BR')}</td>
                         <td>
@@ -1609,6 +1631,7 @@ export function Scheduled({ toast, registerNew }) {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
+      {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} />}
 
       {templatePicker && (
         <TemplatePickerModal
