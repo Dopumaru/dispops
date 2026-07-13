@@ -1090,7 +1090,10 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
     if (trackedIds.length > 0) {
       const clickCounts = await db.getClickCounts(trackedIds)
       for (const c of history) {
-        if (c.track_clicks) c.click_count = clickCounts[c.id] || 0
+        if (c.track_clicks) {
+          c.click_count  = clickCounts[c.id]?.total  || 0
+          c.click_unique = clickCounts[c.id]?.unique || 0
+        }
       }
     }
 
@@ -1105,8 +1108,8 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
 // não em toda listagem de histórico.
 app.get('/api/campaigns/:id/clicks', requireAuth, async (req, res) => {
   try {
-    const breakdown = await db.getClickBreakdown(req.params.id)
-    return res.json({ ok: true, breakdown })
+    const { byButton, total, unique } = await db.getClickBreakdown(req.params.id)
+    return res.json({ ok: true, breakdown: byButton, total, unique })
   } catch (e) {
     log.error('API', 'GET /api/campaigns/:id/clicks', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
@@ -1282,7 +1285,10 @@ app.get('/api/scheduled/history', requireAuth, async (req, res) => {
     if (trackedCampaignIds.length > 0) {
       const clickCounts = await db.getClickCounts(trackedCampaignIds)
       for (const s of history) {
-        if (s.track_clicks && s.campaign_id) s.click_count = clickCounts[s.campaign_id] || 0
+        if (s.track_clicks && s.campaign_id) {
+          s.click_count  = clickCounts[s.campaign_id]?.total  || 0
+          s.click_unique = clickCounts[s.campaign_id]?.unique || 0
+        }
       }
     }
 
