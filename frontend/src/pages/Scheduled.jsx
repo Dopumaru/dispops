@@ -1631,7 +1631,7 @@ export function Scheduled({ toast, registerNew }) {
       )}
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
-      {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} />}
+      {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} toast={toast} />}
 
       {templatePicker && (
         <TemplatePickerModal
