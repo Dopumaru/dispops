@@ -141,12 +141,79 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
   )
 }
 
-// ── MsgEditor ─────────────────────────────────────────────────────────────────
+// ── Conversão entre o HTML do Telegram (formato que guardamos/enviamos) e o
+// HTML de exibição do editor (contentEditable) ────────────────────────────
 
+// Escapa texto puro pra entrar com segurança dentro de innerHTML
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+// String Telegram HTML → HTML de exibição. Como as únicas tags que o Telegram
+// aceita (b/i/u/s/code) já são renderizadas nativamente do jeito certo pelo
+// navegador, a conversão é simples: escapa tudo, depois "desescapa" só essas
+// tags conhecidas, e troca quebra de linha por <br>.
+function telegramToEditorHtml(text) {
+  if (!text) return ''
+  let html = escapeHtml(text)
+  html = html
+    .replace(/&lt;b&gt;/g, '<b>').replace(/&lt;\/b&gt;/g, '</b>')
+    .replace(/&lt;i&gt;/g, '<i>').replace(/&lt;\/i&gt;/g, '</i>')
+    .replace(/&lt;u&gt;/g, '<u>').replace(/&lt;\/u&gt;/g, '</u>')
+    .replace(/&lt;s&gt;/g, '<s>').replace(/&lt;\/s&gt;/g, '</s>')
+    .replace(/&lt;code&gt;/g, '<code class="msged-code">').replace(/&lt;\/code&gt;/g, '</code>')
+  return html.replace(/\n/g, '<br>')
+}
+
+// Um nó do DOM do editor → pedaço de string Telegram HTML
+function nodeToTelegramHtml(node) {
+  if (node.nodeType === Node.TEXT_NODE) return escapeHtml(node.textContent)
+  if (node.nodeType !== Node.ELEMENT_NODE) return ''
+
+  const tag = node.tagName.toLowerCase()
+  const inner = Array.from(node.childNodes).map(nodeToTelegramHtml).join('')
+
+  if (tag === 'br') return '\n'
+  if (tag === 'div' || tag === 'p') return '\n' + inner
+  if (tag === 'b' || tag === 'strong') return `<b>${inner}</b>`
+  if (tag === 'i' || tag === 'em') return `<i>${inner}</i>`
+  if (tag === 'u') return `<u>${inner}</u>`
+  if (tag === 's' || tag === 'strike' || tag === 'del') return `<s>${inner}</s>`
+  if (tag === 'code') return `<code>${inner}</code>`
+  if (tag === 'span') {
+    // Alguns navegadores aplicam negrito/itálico via style inline em vez de <b>/<i>
+    const style = node.getAttribute('style') || ''
+    let out = inner
+    if (/font-weight:\s*(bold|700|800|900)/.test(style)) out = `<b>${out}</b>`
+    if (/font-style:\s*italic/.test(style)) out = `<i>${out}</i>`
+    if (/text-decoration-line:[^;]*underline/.test(style) || /text-decoration:[^;]*underline/.test(style)) out = `<u>${out}</u>`
+    if (/text-decoration-line:[^;]*line-through/.test(style) || /text-decoration:[^;]*line-through/.test(style)) out = `<s>${out}</s>`
+    return out
+  }
+  return inner
+}
+
+// Todo o conteúdo do editor → string Telegram HTML (o que guardamos/enviamos)
+function editorHtmlToTelegram(rootEl) {
+  const out = Array.from(rootEl.childNodes).map(nodeToTelegramHtml).join('')
+  return out.replace(/^\n/, '') // primeira linha não deveria ter quebra antes
+}
+
+// ── MsgEditor (WYSIWYG) ────────────────────────────────────────────────────
+// Por fora continua igual: value/onChange trafegam a string em HTML do
+// Telegram (<b>, <i>, <u>, <s>, <code>) pura, sem parênteses/decoração —
+// é exatamente o que é validado, contado e enviado pro Telegram. Por dentro,
+// em vez de mostrar as tags literais numa textarea, agora é um contentEditable
+// que exibe negrito/itálico/etc. de verdade, e os botões da barra usam
+// document.execCommand (que já resolve corretamente o toggle on/off, sem
+// empilhar tag em cima de tag ao clicar várias vezes).
 export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId = null, onSuggestButton = null }) {
-  const ref               = useRef()
+  const editorRef  = useRef()
+  const lastEmittedRef = useRef(null) // última string que NÓS emitimos via onChange
   const [showEmoji, setShowEmoji] = useState(false)
   const [showAiModal, setShowAiModal] = useState(false)
+  const [isEmpty, setIsEmpty] = useState(!value)
+  const [activeFormats, setActiveFormats] = useState({})
   const emojiBtnRef = useRef()
 
   const htmlWarning = useMemo(() => {
@@ -155,29 +222,91 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
     return r.ok ? null : r.error
   }, [value])
 
-  function wrap(open, close) {
-    const el = ref.current; if (!el) return
-    const s = el.selectionStart, e = el.selectionEnd, sel = el.value.slice(s, e)
-    onChange(el.value.slice(0, s) + open + sel + close + el.value.slice(e))
-    setTimeout(() => { el.focus(); el.selectionStart = s + open.length; el.selectionEnd = s + open.length + sel.length }, 0)
+  // Sincroniza o conteúdo exibido só quando o value mudou por fora (troca de
+  // template, IA, reset de formulário...) — nunca durante a digitação normal,
+  // senão o cursor "pula" toda hora.
+  useEffect(() => {
+    const el = editorRef.current
+    if (!el) return
+    if (value === lastEmittedRef.current) return
+    el.innerHTML = telegramToEditorHtml(value || '')
+    lastEmittedRef.current = value || ''
+    setIsEmpty(!value)
+  }, [value])
+
+  function emitChange() {
+    const el = editorRef.current
+    if (!el) return
+    const telegram = editorHtmlToTelegram(el)
+    lastEmittedRef.current = telegram
+    setIsEmpty(el.textContent.trim() === '')
+    onChange(telegram)
+  }
+
+  function updateActiveFormats() {
+    try {
+      setActiveFormats({
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline'),
+        strike: document.queryCommandState('strikeThrough'),
+      })
+    } catch { /* alguns navegadores podem não suportar queryCommandState em certos contextos */ }
+  }
+
+  function focusEditor() { editorRef.current?.focus() }
+
+  function toggleFormat(command) {
+    focusEditor()
+    document.execCommand(command, false, null)
+    emitChange()
+    updateActiveFormats()
+  }
+
+  // <code> não é um execCommand nativo — trata manualmente com wrap/unwrap
+  function toggleCode() {
+    focusEditor()
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return
+    const range = sel.getRangeAt(0)
+
+    // Já está dentro de um <code>? Desembrulha.
+    let codeAncestor = range.commonAncestorContainer
+    if (codeAncestor.nodeType === Node.TEXT_NODE) codeAncestor = codeAncestor.parentElement
+    const existingCode = codeAncestor?.closest?.('code')
+    if (existingCode && editorRef.current.contains(existingCode)) {
+      const textNode = document.createTextNode(existingCode.textContent)
+      existingCode.replaceWith(textNode)
+      emitChange()
+      return
+    }
+
+    // Senão, embrulha a seleção
+    try {
+      const codeEl = document.createElement('code')
+      codeEl.className = 'msged-code'
+      range.surroundContents(codeEl)
+    } catch {
+      // Seleção cruza limites de elementos parciais — fallback simples
+      const text = sel.toString()
+      document.execCommand('insertHTML', false, `<code class="msged-code">${escapeHtml(text)}</code>`)
+    }
+    emitChange()
   }
 
   function insertEmoji(emoji) {
-    const el = ref.current
-    if (!el) { onChange((value || '') + emoji); return }
-    const s = el.selectionStart ?? (value || '').length
-    const v = value || ''
-    onChange(v.slice(0, s) + emoji + v.slice(s))
-    setTimeout(() => { el.focus(); el.selectionStart = el.selectionEnd = s + emoji.length }, 0)
+    focusEditor()
+    document.execCommand('insertText', false, emoji)
+    emitChange()
     setShowEmoji(false)
   }
 
   const btns = [
-    { l: 'B',  title: 'Negrito',    o: '<b>',    c: '</b>',    s: { fontWeight: 700 } },
-    { l: 'I',  title: 'Itálico',    o: '<i>',    c: '</i>',    s: { fontStyle: 'italic' } },
-    { l: 'U',  title: 'Sublinhado', o: '<u>',    c: '</u>',    s: { textDecoration: 'underline' } },
-    { l: 'S',  title: 'Tachado',    o: '<s>',    c: '</s>',    s: { textDecoration: 'line-through' } },
-    { l: '<>', title: 'Código',     o: '<code>', c: '</code>', s: { fontFamily: 'var(--mono)', fontSize: 11 } },
+    { key: 'bold',      l: 'B',  title: 'Negrito',    s: { fontWeight: 700 },                 onClick: () => toggleFormat('bold') },
+    { key: 'italic',    l: 'I',  title: 'Itálico',    s: { fontStyle: 'italic' },              onClick: () => toggleFormat('italic') },
+    { key: 'underline', l: 'U',  title: 'Sublinhado', s: { textDecoration: 'underline' },      onClick: () => toggleFormat('underline') },
+    { key: 'strike',    l: 'S',  title: 'Tachado',    s: { textDecoration: 'line-through' },   onClick: () => toggleFormat('strikeThrough') },
+    { key: 'code',      l: '<>', title: 'Código',     s: { fontFamily: 'var(--mono)', fontSize: 11 }, onClick: toggleCode },
   ]
 
   return (
@@ -185,11 +314,15 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
       <div style={{ borderRadius: htmlWarning ? '10px 10px 0 0' : 10, overflow: 'hidden', border: '1px solid var(--border)', borderBottom: htmlWarning ? 'none' : undefined }}>
         <div style={{ display: 'flex', gap: 2, padding: '6px 8px', background: 'var(--bg3)', borderBottom: '1px solid var(--border)', position: 'relative' }}>
           {btns.map(b => (
-            <button key={b.l} type="button" title={b.title}
-              onMouseDown={e => { e.preventDefault(); wrap(b.o, b.c) }}
-              style={{ ...b.s, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--muted)', fontSize: 12, transition: 'all 0.1s' }}
-              onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' }}
-              onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' }}
+            <button key={b.key} type="button" title={b.title}
+              onMouseDown={e => { e.preventDefault(); b.onClick() }}
+              style={{
+                ...b.s, border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', fontSize: 12, transition: 'all 0.1s',
+                background: activeFormats[b.key] ? 'var(--accent)' : 'transparent',
+                color: activeFormats[b.key] ? '#fff' : 'var(--muted)',
+              }}
+              onMouseEnter={e => { if (!activeFormats[b.key]) { e.currentTarget.style.background = 'var(--bg2)'; e.currentTarget.style.color = 'var(--text)' } }}
+              onMouseLeave={e => { if (!activeFormats[b.key]) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--muted)' } }}
             >{b.l}</button>
           ))}
 
@@ -221,9 +354,29 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
             />
           )}
         </div>
-        <textarea ref={ref} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
-          style={{ width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)', border: 'none', color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box', display: 'block' }}
-        />
+
+        <div style={{ position: 'relative' }}>
+          {isEmpty && placeholder && (
+            <div style={{
+              position: 'absolute', top: 10, left: 12, right: 12, pointerEvents: 'none',
+              color: 'var(--muted2)', fontSize: 13, lineHeight: 1.6, fontFamily: 'var(--font)',
+            }}>{placeholder}</div>
+          )}
+          <div
+            ref={editorRef}
+            contentEditable
+            suppressContentEditableWarning
+            onInput={emitChange}
+            onKeyUp={updateActiveFormats}
+            onMouseUp={updateActiveFormats}
+            onFocus={updateActiveFormats}
+            style={{
+              width: '100%', minHeight, padding: '10px 12px', background: 'var(--bg2)',
+              color: 'var(--text)', fontSize: 13, lineHeight: 1.6, outline: 'none',
+              fontFamily: 'var(--font)', overflowWrap: 'break-word', boxSizing: 'border-box',
+            }}
+          />
+        </div>
       </div>
       {htmlWarning && (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, padding: '7px 10px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0 0 10px 10px', fontSize: 12, color: '#ef4444', lineHeight: 1.5, marginBottom: 4 }}>
@@ -231,6 +384,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
           <span>{htmlWarning}</span>
         </div>
       )}
+      <style>{`.msged-code { background: rgba(255,255,255,0.08); padding: 1px 6px; border-radius: 4px; font-family: var(--mono); font-size: 12px; }`}</style>
     </>
   )
 }
