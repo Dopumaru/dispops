@@ -236,10 +236,14 @@ export function Lists({ toast }) {
 
   function remove(list) {
     setLists(prev => prev.filter(l => l.id !== list.id))
-    scheduleDelete(`Lista "${list.name}"`, async () => {
-      try { await api.deleteList(list.id); toast(`Lista "${list.name}" removida`, 'ok') }
-      catch (err) { toast(err.message, 'err'); load() }
-    })
+    scheduleDelete(
+      `Lista "${list.name}"`,
+      async () => {
+        try { await api.deleteList(list.id); toast(`Lista "${list.name}" removida`, 'ok') }
+        catch (err) { toast(err.message, 'err'); load() }
+      },
+      () => load() // desfazer — nunca foi apagada no servidor, só recarrega
+    )
   }
 
   function botName(botId) {
