@@ -31,11 +31,18 @@ function weightedPick(items) {
   return items[items.length - 1]
 }
 
-export function DeskPet({ frequency = 'normal' } = {}) {
+const PINGPONG_DIFFICULTY = {
+  facil:   { chaseSpeed: 0.75, speedUp: 1.045, baseSpeed: 0.18 },
+  normal:  { chaseSpeed: 0.55, speedUp: 1.07,  baseSpeed: 0.22 },
+  dificil: { chaseSpeed: 0.40, speedUp: 1.10,  baseSpeed: 0.28 },
+}
+
+export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
   // Multiplicador aplicado aos intervalos de troca de veículo/acessório/homem-aranha.
   // >1 = eventos mais espaçados (raro), <1 = mais frequentes.
   const FREQ_MULTIPLIER = { raro: 1.8, normal: 1, frequente: 0.5 }
   const freqMult = FREQ_MULTIPLIER[frequency] ?? 1
+  const ppDiff = PINGPONG_DIFFICULTY[difficulty] ?? PINGPONG_DIFFICULTY.normal
   // pos: coordenadas absolutas em tela (top/left). null = ainda não inicializado
   const [pos, setPos] = useState(null)
   const [dir, setDir] = useState(1) // 1 = direita/baixo, -1 = esquerda/cima (relativo ao eixo de movimento)
@@ -47,6 +54,11 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   const [dizzy, setDizzy] = useState(false)
   const [ball, setBall] = useState(null) // { x, y, vx, vy } — só existe durante o modo pingue-pongue
   const [paddleX, setPaddleX] = useState(null) // posição do mouse (raquete do jogador)
+  const [ppScore, setPpScore] = useState(0)
+  const [ppBest, setPpBest] = useState(() => {
+    try { return parseInt(localStorage.getItem('dispops:pingpong-best')) || 0 } catch { return 0 }
+  })
+  const ppScoreRef = useRef(0)
   const [accessory, setAccessory] = useState(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
@@ -68,6 +80,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
 
   useEffect(() => { posRef.current = pos }, [pos])
   useEffect(() => { ballRef.current = ball }, [ball])
+  useEffect(() => { ppScoreRef.current = ppScore }, [ppScore])
 
   useEffect(() => {
     let last = performance.now()
@@ -108,7 +121,7 @@ export function DeskPet({ frequency = 'normal' } = {}) {
         if (modeRef.current === 'pingpong') {
           const b = ballRef.current
           const targetX = b ? b.x - 20 : prev.x
-          const chaseSpeed = 0.55 * dt
+          const chaseSpeed = ppDiff.chaseSpeed * dt
           const dx = targetX - prev.x
           const step = Math.max(-chaseSpeed, Math.min(chaseSpeed, dx))
           const nx = Math.min(Math.max(prev.x + step, 20), w - 60)
@@ -210,47 +223,56 @@ export function DeskPet({ frequency = 'normal' } = {}) {
           const paddleX = paddleXRef.current
           const paddleY = h - 26
           const topY = 40
+          const topLine = topY + 16
+          const bottomLine = paddleY - 10
 
           let { x, y, vx, vy } = prevBall
+          const prevY = y
           let nx = x + vx * dt
           let ny = y + vy * dt
 
           if (nx <= 6)     { nx = 6;     vx = -vx }
           if (nx >= w - 6) { nx = w - 6; vx = -vx }
 
-          const SPEED_UP = 1.07     // multiplicador de velocidade a cada rebatida
-          const MAX_SPEED = 0.62    // teto — evita ficar impossível de acompanhar
+          const SPEED_UP = ppDiff.speedUp // multiplicador de velocidade a cada rebatida — sem teto, cresce pra sempre
+
+          // Detecta por CRUZAMENTO da linha (não por "está dentro de uma faixa"),
+          // senão em velocidade muito alta a bolinha pula direto por cima da
+          // raquete sem colidir (ela anda mais que a faixa de detecção num frame só).
 
           // Raquete de cima — o próprio DeskPet
-          if (ny <= topY + 16 && vy < 0 && Math.abs(nx - petX) < 32) {
-            ny = topY + 16
+          if (vy < 0 && prevY > topLine && ny <= topLine && Math.abs(nx - petX) < 32) {
+            ny = topLine
             vy = Math.abs(vy) * SPEED_UP
             vx = (vx + (nx - petX) * 0.015) * SPEED_UP
+            ppScoreRef.current += 1
+            setPpScore(ppScoreRef.current)
           }
 
           // Raquete de baixo — o cursor do mouse
-          if (ny >= paddleY - 10 && vy > 0 && Math.abs(nx - paddleX) < 34) {
-            ny = paddleY - 10
+          if (vy > 0 && prevY < bottomLine && ny >= bottomLine && Math.abs(nx - paddleX) < 34) {
+            ny = bottomLine
             vy = -Math.abs(vy) * SPEED_UP
             vx = (vx + (nx - paddleX) * 0.015) * SPEED_UP
+            ppScoreRef.current += 1
+            setPpScore(ppScoreRef.current)
           }
 
           // Passou de qualquer uma das raquetes — reinicia no centro (velocidade base), sem "game over"
           if (ny < -20 || ny > h + 20) {
+            if (ppScoreRef.current > ppBest) {
+              setPpBest(ppScoreRef.current)
+              try { localStorage.setItem('dispops:pingpong-best', String(ppScoreRef.current)) } catch {}
+            }
+            ppScoreRef.current = 0
+            setPpScore(0)
             return {
               x: w / 2, y: h / 2,
-              vx: (Math.random() < 0.5 ? -1 : 1) * 0.22,
-              vy: (Math.random() < 0.5 ? -1 : 1) * 0.22,
+              vx: (Math.random() < 0.5 ? -1 : 1) * ppDiff.baseSpeed,
+              vy: (Math.random() < 0.5 ? -1 : 1) * ppDiff.baseSpeed,
             }
           }
 
-          // Limita a velocidade total (não só o eixo x) pra manter o teto de fato
-          const speed = Math.hypot(vx, vy)
-          if (speed > MAX_SPEED) {
-            const scale = MAX_SPEED / speed
-            vx *= scale
-            vy *= scale
-          }
           return { x: nx, y: ny, vx, vy }
         })
       }
@@ -381,15 +403,19 @@ export function DeskPet({ frequency = 'normal' } = {}) {
       setMode('floor')
       setBall(null)
       setWalking(true)
+      ppScoreRef.current = 0
+      setPpScore(0)
       return
     }
 
     const w = window.innerWidth, h = window.innerHeight
     setBall({
       x: w / 2, y: h / 2,
-      vx: (Math.random() < 0.5 ? -1 : 1) * 0.22,
-      vy: -0.22,
+      vx: (Math.random() < 0.5 ? -1 : 1) * ppDiff.baseSpeed,
+      vy: -ppDiff.baseSpeed,
     })
+    ppScoreRef.current = 0
+    setPpScore(0)
     paddleXRef.current = w / 2
     setPaddleX(w / 2)
     setMode('pingpong')
@@ -486,18 +512,28 @@ export function DeskPet({ frequency = 'normal' } = {}) {
   return (
     <>
       {isPlayingPingpong && ball && (
-        <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
-          {/* Linha guia da raquete do jogador */}
-          <line
-            x1={(paddleX ?? window.innerWidth / 2) - 24} y1={window.innerHeight - 26}
-            x2={(paddleX ?? window.innerWidth / 2) + 24} y2={window.innerHeight - 26}
-            stroke="#3b82f6" strokeWidth="4" strokeLinecap="round" opacity="0.8"
-          />
-          {/* Bolinha */}
-          <circle cx={ball.x} cy={ball.y} r="6" fill="#3b82f6">
-            <animate attributeName="opacity" values="1;0.7;1" dur="0.6s" repeatCount="indefinite" />
-          </circle>
-        </svg>
+        <>
+          <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
+            {/* Linha guia da raquete do jogador */}
+            <line
+              x1={(paddleX ?? window.innerWidth / 2) - 24} y1={window.innerHeight - 26}
+              x2={(paddleX ?? window.innerWidth / 2) + 24} y2={window.innerHeight - 26}
+              stroke="#3b82f6" strokeWidth="4" strokeLinecap="round" opacity="0.8"
+            />
+            {/* Bolinha */}
+            <circle cx={ball.x} cy={ball.y} r="6" fill="#3b82f6">
+              <animate attributeName="opacity" values="1;0.7;1" dur="0.6s" repeatCount="indefinite" />
+            </circle>
+          </svg>
+          <div style={{
+            position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)',
+            zIndex: 9998, pointerEvents: 'none', textAlign: 'center',
+            fontFamily: 'monospace', color: '#3b82f6', textShadow: '0 0 8px rgba(59,130,246,0.6)',
+          }}>
+            <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{ppScore}</div>
+            <div style={{ fontSize: 10, opacity: 0.75 }}>recorde: {ppBest}</div>
+          </div>
+        </>
       )}
       {isSwinging && swingRef.current && (
         <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
