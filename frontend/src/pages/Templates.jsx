@@ -4,6 +4,7 @@ import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'luci
 import { MsgEditor } from '../components/MessageEditor'
 import { MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
+import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
 
 const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [], bot_id: '' }
 
@@ -176,7 +177,7 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
         <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
           <button className="btn btn-ghost btn-sm" title="Prévia" onClick={() => onPreview(tpl)}><Eye size={13} /></button>
           <button className="btn btn-ghost btn-sm" title="Editar" onClick={() => onEdit(tpl)}><Pencil size={13} /></button>
-          <button className="btn btn-danger btn-sm" title="Excluir" onClick={() => onDelete(tpl.id)}><Trash2 size={13} /></button>
+          <button className="btn btn-danger btn-sm" title="Excluir" onClick={() => onDelete(tpl)}><Trash2 size={13} /></button>
         </div>
       </div>
 
@@ -207,6 +208,7 @@ export function Templates({ toast }) {
   const [previewItem, setPreviewItem] = useState(null)
   const [search, setSearch]       = useState('')
   const [bots, setBots]           = useState([])
+  const { pending, scheduleDelete, undo } = useUndoableDelete()
 
   const fetchTemplates = useCallback(async () => {
     setLoading(true)
@@ -252,15 +254,12 @@ export function Templates({ toast }) {
     }
   }
 
-  async function handleDelete(id) {
-    if (!confirm('Excluir este template?')) return
-    try {
-      await api.deleteTemplate(id)
-      toast('Template excluído', 'ok')
-      setTemplates(prev => prev.filter(t => t.id !== id))
-    } catch (err) {
-      toast(`Erro ao excluir template: ${err.message}`, 'err')
-    }
+  function handleDelete(tpl) {
+    setTemplates(prev => prev.filter(t => t.id !== tpl.id))
+    scheduleDelete(`Template "${tpl.name}"`, async () => {
+      try { await api.deleteTemplate(tpl.id); toast('Template excluído', 'ok') }
+      catch (err) { toast(`Erro ao excluir template: ${err.message}`, 'err'); fetchTemplates() }
+    })
   }
 
   const filtered = templates.filter(t =>
@@ -353,6 +352,7 @@ export function Templates({ toast }) {
         />,
         document.body
       )}
+      <UndoBar pending={pending} onUndo={undo} />
     </div>
   )
 }
