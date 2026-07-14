@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
+import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
 import { Database, Plus, Trash2, X, Upload, Users, Eye, ChevronLeft, ChevronRight } from 'lucide-react'
 
 // ── Formata número com separador de milhar ──────────────────────────────────
@@ -221,6 +222,7 @@ export function Lists({ toast }) {
   const [bots, setBots]         = useState([])
   const [creating, setCreating] = useState(false)
   const [preview, setPreview]   = useState(null) // list object
+  const { pending, scheduleDelete, undo } = useUndoableDelete()
 
   useEffect(() => { load() }, [])
 
@@ -232,13 +234,12 @@ export function Lists({ toast }) {
     } catch {}
   }
 
-  async function remove(list) {
-    if (!confirm(`Remover a lista "${list.name}" e todos os ${fmt(list.leads_count)} leads?\n\nEsta ação não pode ser desfeita.`)) return
-    try {
-      await api.deleteList(list.id)
-      toast(`Lista "${list.name}" removida`, 'ok')
-      load()
-    } catch (err) { toast(err.message, 'err') }
+  function remove(list) {
+    setLists(prev => prev.filter(l => l.id !== list.id))
+    scheduleDelete(`Lista "${list.name}"`, async () => {
+      try { await api.deleteList(list.id); toast(`Lista "${list.name}" removida`, 'ok') }
+      catch (err) { toast(err.message, 'err'); load() }
+    })
   }
 
   function botName(botId) {
@@ -338,6 +339,7 @@ export function Lists({ toast }) {
           onClose={() => setPreview(null)}
         />
       )}
+      <UndoBar pending={pending} onUndo={undo} />
     </div>
   )
 }
