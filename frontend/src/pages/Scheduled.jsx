@@ -949,6 +949,94 @@ function ScheduleCalendar({
 }
 
 
+// ── Detecção de conflito de agendamento ────────────────────────────────────
+// Compara o horário-alvo (o que está sendo criado) contra os agendamentos já
+// ativos do mesmo bot. Lida com recorrência: diário conflita com qualquer
+// dia; semanal conflita só nos dias em comum. Horários são comparados em
+// UTC (recurrence_time é guardado em BRT, então converte +3h antes).
+function brtTimeToUtcMinutes(hhmm) {
+  if (!hhmm) return null
+  const [h, m] = hhmm.split(':').map(Number)
+  if (isNaN(h) || isNaN(m)) return null
+  return (((h * 60 + m) + 180) % 1440 + 1440) % 1440
+}
+
+function getOccurrenceProfile({ isRecurring, recurrenceType, recurrenceDays, recurrenceTime, scheduledAt }) {
+  if (isRecurring) {
+    const minutesUTC = brtTimeToUtcMinutes(recurrenceTime)
+    if (minutesUTC == null) return null
+    if (recurrenceType === 'daily') return { days: 'daily', minutesUTC }
+    const days = new Set((recurrenceDays || []).map(d => parseInt(d, 10)).filter(d => !isNaN(d)))
+    if (days.size === 0) return null
+    return { days, minutesUTC }
+  }
+  if (!scheduledAt) return null
+  const dt = new Date(scheduledAt)
+  if (isNaN(dt.getTime())) return null
+  return { days: new Set([dt.getUTCDay()]), minutesUTC: dt.getUTCHours() * 60 + dt.getUTCMinutes() }
+}
+
+function daysOverlap(a, b) {
+  if (a === 'daily' || b === 'daily') return true
+  for (const d of a) if (b.has(d)) return true
+  return false
+}
+
+// Retorna o primeiro agendamento em conflito (mesmo bot, dia em comum,
+// e a janela de horário do alvo cai dentro da janela ESTIMADA de execução
+// do outro — início até início+duração estimada, com uma margem de
+// segurança nas duas pontas). Antes considerava só ±30min do horário de
+// início, o que não pegava o caso real: campanha de 70min que ainda está
+// rodando quando a próxima tenta começar 45min depois.
+const CONFLICT_BUFFER_MIN = 15 // margem de segurança nas duas pontas
+
+function estimateDurationMin(schedule) {
+  const leads = Number(schedule.leads_count) || 0
+  const rate  = Number(schedule.rate_per_sec) || 10
+  if (!leads || !rate) return 20 // sem dado suficiente — assume um mínimo conservador
+  return Math.ceil(leads / rate / 60)
+}
+
+function findScheduleConflict(target, candidates, excludeId) {
+  const t = getOccurrenceProfile(target)
+  if (!t) return null
+  const targetDurationMin = estimateDurationMin(target)
+
+  for (const c of candidates) {
+    if (c.id === excludeId) continue
+    if (c.bot_id !== target.botId) continue
+    if (!['pending', 'running', 'paused', 'fetching_leads'].includes(c.status)) continue
+    const p = getOccurrenceProfile({
+      isRecurring: c.is_recurring, recurrenceType: c.recurrence_type,
+      recurrenceDays: c.recurrence_days, recurrenceTime: c.recurrence_time,
+      scheduledAt: c.scheduled_at,
+    })
+    if (!p) continue
+    if (!daysOverlap(t.days, p.days)) continue
+
+    const otherDurationMin = estimateDurationMin(c)
+
+    // Constrói as duas janelas em minutos-do-dia (início até início+duração, com margem)
+    // e verifica se elas se sobrepõem — considerando o giro circular da meia-noite.
+    const winA = [t.minutesUTC - CONFLICT_BUFFER_MIN, t.minutesUTC + targetDurationMin + CONFLICT_BUFFER_MIN]
+    const winB = [p.minutesUTC - CONFLICT_BUFFER_MIN, p.minutesUTC + otherDurationMin + CONFLICT_BUFFER_MIN]
+
+    const overlaps = (a, b) => {
+      // normaliza pra o range de B ficar dentro de [0, 1440) testando 3 posições (antes/igual/depois da meia-noite)
+      for (const shift of [-1440, 0, 1440]) {
+        const bStart = b[0] + shift, bEnd = b[1] + shift
+        if (a[0] < bEnd && a[1] > bStart) return true
+      }
+      return false
+    }
+
+    if (overlaps(winA, winB)) {
+      return { schedule: c, diffMinutes: Math.round(Math.min(Math.abs(t.minutesUTC - p.minutesUTC), 1440 - Math.abs(t.minutesUTC - p.minutesUTC))), estimatedDurationMin: otherDurationMin }
+    }
+  }
+  return null
+}
+
 export function Scheduled({ toast, registerNew }) {
   const [tab, setTab]         = useState('active')
   const [list, setList]       = useState([])
@@ -982,6 +1070,18 @@ export function Scheduled({ toast, registerNew }) {
     trackClicks: false,
   }
   const [form, setForm]         = useState(initForm)
+
+  // Recalcula sempre que os campos relevantes do form mudam — aviso não
+  // bloqueia, só alerta antes de confirmar.
+  const scheduleConflict = useMemo(() => {
+    if (!form.botId) return null
+    const listForEstimate = savedLists.find(l => l.id === form.listId)
+    const estimatedLeads =
+      form.leadsSource === 'list'     ? (listForEstimate?.leads_count ?? 0) :
+      form.leadsSource === 'contacts' ? (contactsTotal ?? 0) : 0
+    const target = { ...form, leads_count: estimatedLeads, rate_per_sec: ratePerSecond }
+    return findScheduleConflict(target, list, null)
+  }, [form.botId, form.scheduledAt, form.isRecurring, form.recurrenceType, form.recurrenceDays, form.recurrenceTime, form.leadsSource, form.listId, savedLists, contactsTotal, ratePerSecond, list])
   const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
   const [buttons, setButtons]   = useState([])
   const [csvFile, setCsvFile]   = useState(null)
@@ -1121,6 +1221,12 @@ export function Scheduled({ toast, registerNew }) {
     e.preventDefault()
     if (form.leadsSource === 'list' && !form.listId) { toast('Selecione uma lista', 'err'); return }
     if (form.leadsSource === 'contacts' && !bots.find(b => b.id === form.botId)?.workspace_id) { toast('Bot sem workspace vinculado', 'err'); return }
+    if (scheduleConflict) {
+      const ok = window.confirm(
+        `Esse bot já tem "${scheduleConflict.schedule.label || 'um agendamento'}" perto desse horário (~${scheduleConflict.estimatedDurationMin} min de duração estimada).\n\nSe ainda estiver rodando quando este tentar começar, ele vai FALHAR (bot ocupado não tenta de novo depois).\n\nCriar mesmo assim?`
+      )
+      if (!ok) return
+    }
     setLoading(true)
     try {
       const fd = new FormData()
@@ -1427,6 +1533,21 @@ export function Scheduled({ toast, registerNew }) {
                   <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
                 </label>
               </div>
+
+              {scheduleConflict && (
+                <div style={{
+                  display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px',
+                  background: 'rgba(234,179,8,0.08)', border: '1px solid rgba(234,179,8,0.35)',
+                  borderRadius: 10, fontSize: 12.5, color: '#eab308', lineHeight: 1.5, marginBottom: 4,
+                }}>
+                  <span style={{ marginTop: 1, flexShrink: 0 }}>⚠</span>
+                  <span>
+                    Esse bot já tem <strong>{scheduleConflict.schedule.label || 'um agendamento sem nome'}</strong>{' '}
+                    {scheduleConflict.schedule.is_recurring ? 'recorrente ' : ''}
+                    perto desse horário (~{scheduleConflict.estimatedDurationMin} min de duração estimada) — pode disparar rajada dupla ou falhar por bot ocupado.
+                  </span>
+                </div>
+              )}
 
               <div className="divider" />
 
