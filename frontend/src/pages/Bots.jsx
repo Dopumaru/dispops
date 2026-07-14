@@ -71,10 +71,14 @@ export function Bots({ toast }) {
 
   function remove(bot) {
     setBots(prev => prev.filter(b => b.id !== bot.id))
-    scheduleDelete(`Bot "${bot.name}"`, async () => {
-      try { await api.deleteBot(bot.id); toast('Bot removido', 'ok') }
-      catch (e) { toast(e.message, 'err'); load() } // reverte a remoção otimista se a exclusão real falhar
-    })
+    scheduleDelete(
+      `Bot "${bot.name}"`,
+      async () => {
+        try { await api.deleteBot(bot.id); toast('Bot removido', 'ok') }
+        catch (e) { toast(e.message, 'err'); load() } // reverte a remoção otimista se a exclusão real falhar
+      },
+      () => load() // desfazer — o bot nunca foi apagado no servidor, só recarrega a lista
+    )
   }
 
   async function releaseLock(bot) {
