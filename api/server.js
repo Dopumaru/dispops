@@ -173,8 +173,22 @@ async function requireAuth(req, res, next) {
 
 function requireInternal(req, res, next) {
   const key = req.headers['x-internal-key']
-  if (key !== INTERNAL_KEY) return res.status(403).json({ ok: false, error: 'Proibido' })
+  if (typeof key !== 'string' || !timingSafeEqualStr(key, INTERNAL_KEY)) {
+    return res.status(403).json({ ok: false, error: 'Proibido' })
+  }
   next()
+}
+
+// Compara duas strings em tempo constante, evitando vazar informação por timing.
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(a)
+  const bufB = Buffer.from(b)
+  if (bufA.length !== bufB.length) {
+    // Ainda gasta o tempo de uma comparação, para não vazar o tamanho da chave por timing.
+    crypto.timingSafeEqual(bufA, bufA)
+    return false
+  }
+  return crypto.timingSafeEqual(bufA, bufB)
 }
 
 // ── Utilitários ───────────────────────────────────────────────────────────────────────
@@ -2579,4 +2593,13 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   log.boot('API', `dispops-api rodando`, { porta: PORT, env: process.env.NODE_ENV || 'development' })
+})
+
+// ── Rede de segurança contra crash ───────────────────────────────────────────────────────
+// Evita que um erro assíncrono não tratado derrube o processo inteiro sem deixar rastro.
+process.on('unhandledRejection', (reason) => {
+  log.error('API', 'unhandledRejection', { erro: reason instanceof Error ? reason.stack : String(reason) })
+})
+process.on('uncaughtException', (err) => {
+  log.error('API', 'uncaughtException', { erro: err.stack || String(err) })
 })
