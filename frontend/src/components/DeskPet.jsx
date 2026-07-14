@@ -32,9 +32,9 @@ function weightedPick(items) {
 }
 
 const PINGPONG_DIFFICULTY = {
-  facil:   { chaseSpeed: 0.75, speedUp: 1.045, baseSpeed: 0.18 },
-  normal:  { chaseSpeed: 0.55, speedUp: 1.07,  baseSpeed: 0.22 },
-  dificil: { chaseSpeed: 0.40, speedUp: 1.10,  baseSpeed: 0.28 },
+  facil:   { chaseSpeed: 0.75, speedUp: 1.045, baseSpeed: 0.18, chaseFactor: 1.9  },
+  normal:  { chaseSpeed: 0.55, speedUp: 1.07,  baseSpeed: 0.22, chaseFactor: 1.45 },
+  dificil: { chaseSpeed: 0.40, speedUp: 1.10,  baseSpeed: 0.28, chaseFactor: 1.15 },
 }
 
 export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
@@ -121,7 +121,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
         if (modeRef.current === 'pingpong') {
           const b = ballRef.current
           const targetX = b ? b.x - 20 : prev.x
-          const chaseSpeed = ppDiff.chaseSpeed * dt
+          // Escala com a velocidade ATUAL da bolinha (que cresce exponencialmente
+          // a cada rebatida) — senão uma velocidade fixa vira "impossível" em
+          // poucas trocas de bola, já que a bolinha acelera muito mais rápido
+          // do que qualquer valor fixo aguenta.
+          const ballSpeed = b ? Math.hypot(b.vx, b.vy) : 0
+          const chaseSpeed = Math.max(ppDiff.chaseSpeed, ballSpeed * ppDiff.chaseFactor) * dt
           const dx = targetX - prev.x
           const step = Math.max(-chaseSpeed, Math.min(chaseSpeed, dx))
           const nx = Math.min(Math.max(prev.x + step, 20), w - 60)
