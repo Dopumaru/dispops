@@ -256,10 +256,14 @@ export function Templates({ toast }) {
 
   function handleDelete(tpl) {
     setTemplates(prev => prev.filter(t => t.id !== tpl.id))
-    scheduleDelete(`Template "${tpl.name}"`, async () => {
-      try { await api.deleteTemplate(tpl.id); toast('Template excluído', 'ok') }
-      catch (err) { toast(`Erro ao excluir template: ${err.message}`, 'err'); fetchTemplates() }
-    })
+    scheduleDelete(
+      `Template "${tpl.name}"`,
+      async () => {
+        try { await api.deleteTemplate(tpl.id); toast('Template excluído', 'ok') }
+        catch (err) { toast(`Erro ao excluir template: ${err.message}`, 'err'); fetchTemplates() }
+      },
+      () => fetchTemplates() // desfazer — nunca foi apagado no servidor, só recarrega
+    )
   }
 
   const filtered = templates.filter(t =>
