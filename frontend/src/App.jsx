@@ -14,6 +14,7 @@ import { Settings } from './pages/Settings'
 import { ToastList } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
 import { AnimatedNumber } from './components/AnimatedNumber'
+import { NotificationBell } from './components/NotificationCenter'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import { useSettings } from './hooks/useSettings'
@@ -40,7 +41,7 @@ export default function App() {
   const [page, setPage]           = useState('dashboard')
   const [pageKey, setPageKey]     = useState(0)
   const [sidebarOpen, setSidebar] = useState(false)
-  const { toasts, toast }         = useToast()
+  const { toasts, toast, notifications, unreadCount, markAllRead, clearNotifications } = useToast()
   const { settings, updateSetting } = useSettings()
   const activeCampaigns           = useActiveCampaigns(
     settings.autoRefreshActive === false ? null : (settings.autoRefreshInterval || 8) * 1000,
@@ -134,6 +135,12 @@ export default function App() {
             </button>
           )}
           {currentPage && <span className="topbar-page-label">{currentPage.label}</span>}
+          <NotificationBell
+            notifications={notifications}
+            unreadCount={unreadCount}
+            onOpen={markAllRead}
+            onClear={clearNotifications}
+          />
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => window.dispatchEvent(new Event('dispops:open-command-palette'))}
