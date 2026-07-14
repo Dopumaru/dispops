@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users } from 'lucide-react'
@@ -1194,6 +1194,19 @@ useEffect(() => {
     toast('Campanha copiada — selecione os leads e dispare', 'ok')
   }
 
+  const formErrors = useMemo(() => {
+    const errs = {}
+    if (!form.botId) errs.botId = 'Selecione um bot'
+    if (form.fileType === 'text' && !(form.message || '').trim()) errs.message = 'Mensagem obrigatória'
+    if (form.fileType !== 'text' && !form.fileUrl) errs.fileUrl = 'Capture ou informe um file_id'
+    if (leadsSource === 'list') {
+      if (!listId) errs.listId = 'Selecione uma lista'
+      else if (selectedList && (selectedList.leads_count ?? 0) === 0) errs.listId = 'Lista vazia'
+    }
+    return errs
+  }, [form.botId, form.fileType, form.message, form.fileUrl, leadsSource, listId, selectedList])
+  const hasBlockingErrors = Object.keys(formErrors).length > 0
+
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
 
@@ -1320,10 +1333,16 @@ useEffect(() => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>
                   <label className="label">Bot *</label>
-                  <select className="select" value={form.botId} onChange={e => setF('botId', e.target.value)}>
+                  <select
+                    className="select"
+                    value={form.botId}
+                    onChange={e => setF('botId', e.target.value)}
+                    style={formErrors.botId ? { borderColor: 'var(--red)' } : undefined}
+                  >
                     <option value="">Selecionar bot</option>
                     {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.username ? ` (@${b.username})` : ''}</option>)}
                   </select>
+                  {formErrors.botId && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 4 }}>{formErrors.botId}</div>}
                 </div>
                 <div>
                   <label className="label">Tipo de mensagem</label>
@@ -1376,6 +1395,7 @@ useEffect(() => {
                 botId={form.botId}
                 onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
               />
+              {formErrors.message && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.message}</div>}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 10px' }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>Botões inline</span>
@@ -1428,6 +1448,7 @@ useEffect(() => {
                     onListId={id => { setListId(id); setLaunchEta(null) }}
                     botId={form.botId}
                   />
+                  {formErrors.listId && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.listId}</div>}
                 </div>
               )}
 
@@ -1539,7 +1560,7 @@ useEffect(() => {
                 Testar variantes (A/B)
               </button>
 
-              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading} onClick={submit}>
+              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading || hasBlockingErrors} onClick={submit}>
                 {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
               </button>
             </div>
@@ -1563,6 +1584,7 @@ useEffect(() => {
               selectedFile={selectedFile} onSelectedFile={setSelectedFile}
               message={form.message} buttons={buttons} toast={toast}
             />
+            {formErrors.fileUrl && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.fileUrl}</div>}
           </div>
         </div>
       )}
