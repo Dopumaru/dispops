@@ -6,6 +6,7 @@ const DEFAULTS = {
   // Geral
   deskpetEnabled: true,
   deskpetFrequency: 'normal',   // raro | normal | frequente
+  pingpongDifficulty: 'normal', // facil | normal | dificil
   soundEnabled: true,
   videoPreviewEnabled: true,
   browserNotifications: false,
