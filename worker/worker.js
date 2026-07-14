@@ -863,6 +863,16 @@ worker.on('error', err => {
   log.error('WORKER', 'Erro interno do worker BullMQ', { erro: err.message, worker: WORKER_NAME })
 })
 
+// ── Rede de segurança contra crash ───────────────────────────────────────────────────────
+// Evita que um erro assíncrono não tratado derrube o processo (e as campanhas em andamento)
+// sem deixar rastro nos logs.
+process.on('unhandledRejection', (reason) => {
+  log.error('WORKER', 'unhandledRejection', { erro: reason instanceof Error ? reason.stack : String(reason), worker: WORKER_NAME })
+})
+process.on('uncaughtException', (err) => {
+  log.error('WORKER', 'uncaughtException', { erro: err.stack || String(err), worker: WORKER_NAME })
+})
+
 // ── CRON: agendamentos ──────────────────────────────────────────────────────────────
 
 const CRON_LOCK_KEY = 'dispops:cron:lock'
