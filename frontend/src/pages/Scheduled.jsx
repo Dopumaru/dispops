@@ -1070,6 +1070,9 @@ export function Scheduled({ toast, registerNew }) {
     trackClicks: false,
   }
   const [form, setForm]         = useState(initForm)
+  const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
+  const [buttons, setButtons]   = useState([])
+  const [csvFile, setCsvFile]   = useState(null)
 
   // Recalcula sempre que os campos relevantes do form mudam — aviso não
   // bloqueia, só alerta antes de confirmar.
@@ -1082,9 +1085,6 @@ export function Scheduled({ toast, registerNew }) {
     const target = { ...form, leads_count: estimatedLeads, rate_per_sec: ratePerSecond }
     return findScheduleConflict(target, list, null)
   }, [form.botId, form.scheduledAt, form.isRecurring, form.recurrenceType, form.recurrenceDays, form.recurrenceTime, form.leadsSource, form.listId, savedLists, contactsTotal, ratePerSecond, list])
-  const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
-  const [buttons, setButtons]   = useState([])
-  const [csvFile, setCsvFile]   = useState(null)
 
   useEffect(() => {
     registerNew?.(openModal)
