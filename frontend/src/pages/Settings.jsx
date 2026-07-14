@@ -132,6 +132,22 @@ export function Settings({ settings, updateSetting }) {
             }
           />
           <SettingCard
+            icon={Zap}
+            title="Dificuldade do pingue-pongue"
+            description="Velocidade da bolinha e do DeskPet no minigame (clique duplo nele)"
+            control={
+              <Select
+                value={settings.pingpongDifficulty}
+                onChange={v => updateSetting('pingpongDifficulty', v)}
+                options={[
+                  { value: 'facil', label: 'Fácil' },
+                  { value: 'normal', label: 'Normal' },
+                  { value: 'dificil', label: 'Difícil' },
+                ]}
+              />
+            }
+          />
+          <SettingCard
             icon={settings.soundEnabled ? Volume2 : VolumeX}
             title="Sons do sistema"
             description="Alertas sonoros de notificações e ações"
