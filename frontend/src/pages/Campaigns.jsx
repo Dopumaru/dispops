@@ -902,6 +902,9 @@ function ListLeadsPicker({ lists, listId, onListId, botId }) {
 /* ── Campaigns ──────────────────────────────────────────────────────────────────────── */
 export function Campaigns({ toast, registerNew, settings }) {
   const [tab, setTab]         = useState('new')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyDateFrom, setHistoryDateFrom] = useState('')
+  const [historyDateTo, setHistoryDateTo]     = useState('')
   const [bots, setBots]       = useState([])
   const [sheets, setSheets]   = useState([])
   const [lists, setLists]     = useState([])
@@ -1634,14 +1637,68 @@ useEffect(() => {
       {/* Aba Histórico */}
       {tab === 'history' && (
         <div className="card">
-          {history.length === 0
-            ? <div className="empty"><History size={32} /><div className="empty-title">Sem histórico</div></div>
-            : (
+          {(() => {
+            const q = historySearch.trim().toLowerCase()
+            const fromTs = historyDateFrom ? new Date(historyDateFrom + 'T00:00:00').getTime() : null
+            const toTs   = historyDateTo   ? new Date(historyDateTo   + 'T23:59:59').getTime() : null
+
+            const filteredHistory = history.filter(c => {
+              if (q) {
+                const bot = bots.find(b => b.id === c.bot_id)
+                const haystack = `${bot?.username || ''} ${bot?.name || ''} ${c.status || ''}`.toLowerCase()
+                if (!haystack.includes(q)) return false
+              }
+              const created = new Date(c.created_at).getTime()
+              if (fromTs && created < fromTs) return false
+              if (toTs && created > toTs) return false
+              return true
+            })
+
+            return (
+              <>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                  <input
+                    className="input"
+                    placeholder="Buscar por bot ou status..."
+                    value={historySearch}
+                    onChange={e => setHistorySearch(e.target.value)}
+                    style={{ maxWidth: 260 }}
+                  />
+                  <input
+                    className="input" type="date" value={historyDateFrom}
+                    onChange={e => setHistoryDateFrom(e.target.value)}
+                    style={{ maxWidth: 160 }}
+                    title="De"
+                  />
+                  <input
+                    className="input" type="date" value={historyDateTo}
+                    onChange={e => setHistoryDateTo(e.target.value)}
+                    style={{ maxWidth: 160 }}
+                    title="Até"
+                  />
+                  {(historySearch || historyDateFrom || historyDateTo) && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => { setHistorySearch(''); setHistoryDateFrom(''); setHistoryDateTo('') }}
+                    >
+                      Limpar filtro
+                    </button>
+                  )}
+                  {(historySearch || historyDateFrom || historyDateTo) && (
+                    <span style={{ fontSize: 12, color: 'var(--muted)', alignSelf: 'center' }}>
+                      {filteredHistory.length} de {history.length}
+                    </span>
+                  )}
+                </div>
+
+                {filteredHistory.length === 0
+                  ? <div className="empty"><History size={32} /><div className="empty-title">{history.length === 0 ? 'Sem histórico' : 'Nenhum resultado para esse filtro'}</div></div>
+                  : (
               <div className={`table-wrap${settings?.tableDensity === 'compact' ? ' density-compact' : ''}`}>
                 <table>
                   <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Cliques</th><th>Duração</th><th>Data</th><th></th></tr></thead>
                   <tbody>
-                    {history.map(c => (
+                    {filteredHistory.map(c => (
                       <tr key={c.id}>
                         <td>
                           {(() => {
@@ -1688,8 +1745,10 @@ useEffect(() => {
                   </tbody>
                 </table>
               </div>
+                  )}
+              </>
             )
-          }
+          })()}
         </div>
       )}
 
