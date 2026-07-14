@@ -4,18 +4,18 @@ import { useState, useRef, useCallback } from 'react'
 // otimisticamente e só executa a exclusão de verdade depois de alguns
 // segundos, dando tempo da pessoa desfazer por engano.
 export function useUndoableDelete(delayMs = 5000) {
-  const [pending, setPending] = useState(null) // { label, onConfirm }
+  const [pending, setPending] = useState(null) // { label, onConfirm, onRestore }
   const timerRef = useRef(null)
   const pendingRef = useRef(null)
 
-  const scheduleDelete = useCallback((label, onConfirm) => {
+  const scheduleDelete = useCallback((label, onConfirm, onRestore) => {
     // Se já tinha uma exclusão pendente, confirma ela antes de agendar a nova
     // (evita perder a exclusão anterior silenciosamente)
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       pendingRef.current?.onConfirm?.()
     }
-    const entry = { label, onConfirm }
+    const entry = { label, onConfirm, onRestore }
     pendingRef.current = entry
     setPending(entry)
     timerRef.current = setTimeout(() => {
@@ -29,6 +29,7 @@ export function useUndoableDelete(delayMs = 5000) {
   const undo = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = null
+    pendingRef.current?.onRestore?.() // devolve o item pra lista visível
     pendingRef.current = null
     setPending(null)
   }, [])
