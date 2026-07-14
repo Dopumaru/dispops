@@ -1039,6 +1039,9 @@ function findScheduleConflict(target, candidates, excludeId) {
 
 export function Scheduled({ toast, registerNew }) {
   const [tab, setTab]         = useState('active')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyDateFrom, setHistoryDateFrom] = useState('')
+  const [historyDateTo, setHistoryDateTo]     = useState('')
   const [list, setList]       = useState([])
   const [history, setHistory] = useState([])
   const [bots, setBots]       = useState([])
@@ -1669,14 +1672,67 @@ export function Scheduled({ toast, registerNew }) {
 
       {tab === 'history' && (
         <div className="card">
-          {history.length === 0
-            ? <div className="empty"><History size={32} /><div className="empty-title">Sem histórico</div></div>
-            : (
+          {(() => {
+            const q = historySearch.trim().toLowerCase()
+            const fromTs = historyDateFrom ? new Date(historyDateFrom + 'T00:00:00').getTime() : null
+            const toTs   = historyDateTo   ? new Date(historyDateTo   + 'T23:59:59').getTime() : null
+
+            const filteredHistory = history.filter(s => {
+              if (q) {
+                const haystack = `${s.bot_username || ''} ${s.label || ''} ${s.status || ''}`.toLowerCase()
+                if (!haystack.includes(q)) return false
+              }
+              const at = new Date(s.scheduled_at).getTime()
+              if (fromTs && at < fromTs) return false
+              if (toTs && at > toTs) return false
+              return true
+            })
+
+            return (
+              <>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                  <input
+                    className="input"
+                    placeholder="Buscar por label, bot ou status..."
+                    value={historySearch}
+                    onChange={e => setHistorySearch(e.target.value)}
+                    style={{ maxWidth: 260 }}
+                  />
+                  <input
+                    className="input" type="date" value={historyDateFrom}
+                    onChange={e => setHistoryDateFrom(e.target.value)}
+                    style={{ maxWidth: 160 }}
+                    title="De"
+                  />
+                  <input
+                    className="input" type="date" value={historyDateTo}
+                    onChange={e => setHistoryDateTo(e.target.value)}
+                    style={{ maxWidth: 160 }}
+                    title="Até"
+                  />
+                  {(historySearch || historyDateFrom || historyDateTo) && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => { setHistorySearch(''); setHistoryDateFrom(''); setHistoryDateTo('') }}
+                    >
+                      Limpar filtro
+                    </button>
+                  )}
+                  {(historySearch || historyDateFrom || historyDateTo) && (
+                    <span style={{ fontSize: 12, color: 'var(--muted)', alignSelf: 'center' }}>
+                      {filteredHistory.length} de {history.length}
+                    </span>
+                  )}
+                </div>
+
+                {filteredHistory.length === 0
+                  ? <div className="empty"><History size={32} /><div className="empty-title">{history.length === 0 ? 'Sem histórico' : 'Nenhum resultado para esse filtro'}</div></div>
+                  : (
               <div className="table-wrap">
                 <table>
                   <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Cliques</th><th>Agendado</th><th>Recorrência</th><th></th></tr></thead>
                   <tbody>
-                    {history.map(s => (
+                    {filteredHistory.map(s => (
                       <tr key={s.id}>
                         <td style={{ fontWeight: 600 }}>{s.label || <span style={{ color: 'var(--muted)' }}>—</span>}</td>
                         <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
@@ -1718,8 +1774,10 @@ export function Scheduled({ toast, registerNew }) {
                   </tbody>
                 </table>
               </div>
+                  )}
+              </>
             )
-          }
+          })()}
         </div>
       )}
 
