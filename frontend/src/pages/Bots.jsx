@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
+import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
 import { Bot, Plus, Trash2, X, Unlock, AlertTriangle, Pencil } from 'lucide-react'
 
 export function Bots({ toast }) {
@@ -17,6 +18,7 @@ export function Bots({ toast }) {
   const [aiMaxParagraphs, setAiMaxParagraphs] = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
+  const { pending, scheduleDelete, undo } = useUndoableDelete()
 
   useEffect(() => { load() }, [])
 
@@ -67,10 +69,12 @@ export function Bots({ toast }) {
     finally { setLoading(false) }
   }
 
-  async function remove(id) {
-    if (!confirm('Remover este bot?')) return
-    try { await api.deleteBot(id); toast('Bot removido', 'ok'); load() }
-    catch (e) { toast(e.message, 'err') }
+  function remove(bot) {
+    setBots(prev => prev.filter(b => b.id !== bot.id))
+    scheduleDelete(`Bot "${bot.name}"`, async () => {
+      try { await api.deleteBot(bot.id); toast('Bot removido', 'ok') }
+      catch (e) { toast(e.message, 'err'); load() } // reverte a remoção otimista se a exclusão real falhar
+    })
   }
 
   async function releaseLock(bot) {
@@ -174,7 +178,7 @@ export function Bots({ toast }) {
                       <button className="btn btn-ghost btn-sm" title="Editar bot" onClick={() => openEdit(b)}>
                         <Pencil size={12} />
                       </button>
-                      <button className="btn btn-danger btn-sm" onClick={() => remove(b.id)}>
+                      <button className="btn btn-danger btn-sm" onClick={() => remove(b)}>
                         <Trash2 size={12} />
                       </button>
                     </td>
@@ -315,6 +319,7 @@ export function Bots({ toast }) {
         </div>,
         document.body
       )}
+      <UndoBar pending={pending} onUndo={undo} />
     </div>
   )
 }
