@@ -24,6 +24,7 @@ const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
 const { validateTelegramHtml } = require('../shared/htmlValidator')
+const { timingSafeEqualStr } = require('../shared/security')
 
 const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
@@ -177,18 +178,6 @@ function requireInternal(req, res, next) {
     return res.status(403).json({ ok: false, error: 'Proibido' })
   }
   next()
-}
-
-// Compara duas strings em tempo constante, evitando vazar informação por timing.
-function timingSafeEqualStr(a, b) {
-  const bufA = Buffer.from(a)
-  const bufB = Buffer.from(b)
-  if (bufA.length !== bufB.length) {
-    // Ainda gasta o tempo de uma comparação, para não vazar o tamanho da chave por timing.
-    crypto.timingSafeEqual(bufA, bufA)
-    return false
-  }
-  return crypto.timingSafeEqual(bufA, bufB)
 }
 
 // ── Utilitários ───────────────────────────────────────────────────────────────────────
@@ -2591,15 +2580,22 @@ app.use((err, req, res, next) => {
   next(err)
 })
 
-app.listen(PORT, () => {
-  log.boot('API', `dispops-api rodando`, { porta: PORT, env: process.env.NODE_ENV || 'development' })
-})
+// Só sobe o servidor de verdade quando o arquivo é executado diretamente (node api/server.js).
+// Quando é importado (ex: pelos testes automatizados), apenas exporta `app` sem abrir porta
+// nem conectar em serviços externos de verdade.
+if (require.main === module) {
+  app.listen(PORT, () => {
+    log.boot('API', `dispops-api rodando`, { porta: PORT, env: process.env.NODE_ENV || 'development' })
+  })
 
-// ── Rede de segurança contra crash ───────────────────────────────────────────────────────
-// Evita que um erro assíncrono não tratado derrube o processo inteiro sem deixar rastro.
-process.on('unhandledRejection', (reason) => {
-  log.error('API', 'unhandledRejection', { erro: reason instanceof Error ? reason.stack : String(reason) })
-})
-process.on('uncaughtException', (err) => {
-  log.error('API', 'uncaughtException', { erro: err.stack || String(err) })
-})
+  // ── Rede de segurança contra crash ─────────────────────────────────────────────────────
+  // Evita que um erro assíncrono não tratado derrube o processo inteiro sem deixar rastro.
+  process.on('unhandledRejection', (reason) => {
+    log.error('API', 'unhandledRejection', { erro: reason instanceof Error ? reason.stack : String(reason) })
+  })
+  process.on('uncaughtException', (err) => {
+    log.error('API', 'uncaughtException', { erro: err.stack || String(err) })
+  })
+}
+
+module.exports = app
