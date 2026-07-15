@@ -1060,11 +1060,15 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
     const active  = await db.getActiveCampaigns()
     const history = await db.getCampaignHistory(50)
 
-    // Auto-fix: campanhas em 'running' cujos contadores indicam conclusão
-    for (const c of active) {
-      if (c.status !== 'running') continue
-      const key = `dispops:campaign:${c.id}:counters`
-      const raw = await redis.hgetall(key).catch(() => null)
+    // Auto-fix: campanhas em 'running' cujos contadores indicam conclusão.
+    // As leituras no Redis são independentes entre si — buscar em paralelo em vez de
+    // uma de cada vez evita que o tempo de resposta cresça a cada campanha ativa.
+    const runningCampaigns = active.filter(c => c.status === 'running')
+    const runningCounters = await Promise.all(
+      runningCampaigns.map(c => redis.hgetall(`dispops:campaign:${c.id}:counters`).catch(() => null))
+    )
+    runningCampaigns.forEach((c, i) => {
+      const raw = runningCounters[i]
       const sent     = parseInt(raw?.sent     || c.sent     || 0)
       const failed   = parseInt(raw?.failed   || c.failed   || 0)
       const canceled = parseInt(raw?.canceled || c.canceled || 0)
@@ -1085,7 +1089,7 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
         if (c.bot_token) releaseBotLock(c.bot_token, c.id).catch(() => {})
         c.status = 'completed'
       }
-    }
+    })
 
     // Anexa contagem de cliques só para campanhas com rastreamento ligado —
     // uma query leve extra, sem impacto pras demais (maioria não tem a flag).
@@ -1146,9 +1150,14 @@ app.post('/api/campaigns/:id/clicks/create-list', requireAuth, async (req, res) 
 
 app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
   try {
-    const c = await db.getCampaign(req.params.id)
+    // getCampaign (Supabase) e hgetall (Redis) são independentes — busca em
+    // paralelo em vez de em série, essa rota é chamada a cada poucos segundos
+    // por campanha ativa e cada ida a mais em série soma no tempo de resposta.
+    const [c, raw] = await Promise.all([
+      db.getCampaign(req.params.id),
+      redis.hgetall(`dispops:campaign:${req.params.id}:counters`),
+    ])
     if (!c) return res.status(404).json({ ok: false, error: 'Não encontrado' })
-    const raw  = await redis.hgetall(`dispops:campaign:${req.params.id}:counters`)
     const sent     = parseInt(raw?.sent     || c.sent     || 0)
     const failed   = parseInt(raw?.failed   || c.failed   || 0)
     const canceled = parseInt(raw?.canceled || c.canceled || 0)
