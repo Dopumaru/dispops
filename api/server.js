@@ -25,6 +25,7 @@ const fetch        = require('node-fetch')
 const log          = require('../shared/log')
 const { validateTelegramHtml } = require('../shared/htmlValidator')
 const { timingSafeEqualStr } = require('../shared/security')
+const createTemplatesRouter = require('./routes/templates')
 
 const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
@@ -1915,54 +1916,7 @@ app.get('/api/dashboard/workspace-health', requireAuth, async (req, res) => {
 })
 
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
-app.get('/api/templates', requireAuth, async (req, res) => {
-  try {
-    const botId     = req.query.botId || null
-    const templates = await db.listTemplates(botId)
-    return res.json({ ok: true, templates })
-  } catch (e) {
-    log.error('API', 'GET /api/templates', { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
-  }
-})
-
-app.post('/api/templates', requireAuth, async (req, res) => {
-  try {
-    const { name, file_type, message, file_url, buttons, bot_id } = req.body
-    if (!name || !name.trim())
-      return res.status(400).json({ ok: false, error: 'name é obrigatório' })
-    const parsedButtons = parseButtons(buttons)
-    const template = await db.saveTemplate({
-      name:      name.trim(),
-      file_type: file_type || 'text',
-      message:   message  || '',
-      file_url:  file_url || null,
-      buttons:   parsedButtons,
-      bot_id:    bot_id   || null,
-      createdBy: getOperator(req),
-    })
-    log.ok('API', 'Template salvo', {
-      nome: template.name,
-      tipo: template.file_type,
-      bot:  bot_id ? bot_id.slice(0, 8) + '…' : 'global',
-    })
-    return res.status(201).json({ ok: true, template })
-  } catch (e) {
-    log.error('API', 'POST /api/templates', { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
-  }
-})
-
-app.delete('/api/templates/:id', requireAuth, async (req, res) => {
-  try {
-    await db.deleteTemplate(req.params.id)
-    log.ok('API', 'Template removido', { id: req.params.id })
-    return res.json({ ok: true })
-  } catch (e) {
-    log.error('API', 'DELETE /api/templates/:id', { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
-  }
-})
+app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }))
 
 // ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
 

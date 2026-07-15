@@ -1,0 +1,62 @@
+// api/routes/templates.js — rotas de templates de mensagem
+// Extraído de server.js sem mudar nenhum comportamento — mesmas validações,
+// mesmas respostas, mesmos logs. Dependências vêm por parâmetro (em vez de
+// importar server.js) pra não criar dependência circular.
+'use strict'
+
+const express = require('express')
+
+module.exports = function createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }) {
+  const router = express.Router()
+
+  router.get('/', requireAuth, async (req, res) => {
+    try {
+      const botId     = req.query.botId || null
+      const templates = await db.listTemplates(botId)
+      return res.json({ ok: true, templates })
+    } catch (e) {
+      log.error('API', 'GET /api/templates', { erro: e.message })
+      return res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  router.post('/', requireAuth, async (req, res) => {
+    try {
+      const { name, file_type, message, file_url, buttons, bot_id } = req.body
+      if (!name || !name.trim())
+        return res.status(400).json({ ok: false, error: 'name é obrigatório' })
+      const parsedButtons = parseButtons(buttons)
+      const template = await db.saveTemplate({
+        name:      name.trim(),
+        file_type: file_type || 'text',
+        message:   message  || '',
+        file_url:  file_url || null,
+        buttons:   parsedButtons,
+        bot_id:    bot_id   || null,
+        createdBy: getOperator(req),
+      })
+      log.ok('API', 'Template salvo', {
+        nome: template.name,
+        tipo: template.file_type,
+        bot:  bot_id ? bot_id.slice(0, 8) + '…' : 'global',
+      })
+      return res.status(201).json({ ok: true, template })
+    } catch (e) {
+      log.error('API', 'POST /api/templates', { erro: e.message })
+      return res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  router.delete('/:id', requireAuth, async (req, res) => {
+    try {
+      await db.deleteTemplate(req.params.id)
+      log.ok('API', 'Template removido', { id: req.params.id })
+      return res.json({ ok: true })
+    } catch (e) {
+      log.error('API', 'DELETE /api/templates/:id', { erro: e.message })
+      return res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
+  return router
+}
