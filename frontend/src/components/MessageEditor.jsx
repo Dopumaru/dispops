@@ -301,6 +301,18 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
     setShowEmoji(false)
   }
 
+  // Sem isso, Enter puro cria um novo <div>/<p> (bloco), que some com a quebra
+  // de linha já implícita do bloco e vira uma linha em branco a mais — daí o
+  // "Enter pula duas linhas". Shift+Enter já insere um <br> simples e funciona
+  // certo, então normalizamos o Enter puro pra fazer a mesma coisa.
+  function handleEditorKeyDown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      document.execCommand('insertLineBreak')
+      emitChange()
+    }
+  }
+
   const btns = [
     { key: 'bold',      l: 'B',  title: 'Negrito',    s: { fontWeight: 700 },                 onClick: () => toggleFormat('bold') },
     { key: 'italic',    l: 'I',  title: 'Itálico',    s: { fontStyle: 'italic' },              onClick: () => toggleFormat('italic') },
@@ -367,6 +379,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
             contentEditable
             suppressContentEditableWarning
             onInput={emitChange}
+            onKeyDown={handleEditorKeyDown}
             onKeyUp={updateActiveFormats}
             onMouseUp={updateActiveFormats}
             onFocus={updateActiveFormats}
