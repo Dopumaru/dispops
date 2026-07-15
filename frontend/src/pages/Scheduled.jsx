@@ -1784,7 +1784,7 @@ export function Scheduled({ toast, registerNew }) {
                   : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Cliques</th><th>Agendado</th><th>Recorrência</th><th></th></tr></thead>
+                  <thead><tr><th>Label</th><th>Bot</th><th>Status</th><th>Leads</th><th>Cliques</th><th>Agendado</th><th>Recorrência</th><th>Por</th><th></th></tr></thead>
                   <tbody>
                     {filteredHistory.map(s => (
                       <tr key={s.id}>
@@ -1812,6 +1812,12 @@ export function Scheduled({ toast, registerNew }) {
                           {s.is_recurring
                             ? <span className="badge badge-blue">{s.recurrence_type === 'weekly' ? '↺ Semanal' : '↺ Diário'}</span>
                             : <span style={{ color: 'var(--muted)', fontSize: 12 }}>'Único'</span>}
+                        </td>
+                        <td style={{ color: 'var(--muted)', fontSize: 12 }}>
+                          {s.created_by || '—'}
+                          {s.status === 'canceled' && s.canceled_by && (
+                            <div style={{ fontSize: 10.5, color: 'var(--red)' }}>cancelado por {s.canceled_by}</div>
+                          )}
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6 }}>

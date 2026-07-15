@@ -1,6 +1,6 @@
 import {
   Volume2, VolumeX, Video, VideoOff, Bot as PetIcon, BellRing,
-  StopCircle, Gauge, RefreshCw, Table2, Zap,
+  StopCircle, Gauge, RefreshCw, Table2, Zap, User,
 } from 'lucide-react'
 
 function Toggle({ checked, onChange }) {
@@ -64,6 +64,20 @@ function SettingCard({ icon: Icon, title, description, control }) {
   )
 }
 
+function TextInput({ value, onChange, placeholder }) {
+  return (
+    <input
+      className="input"
+      type="text"
+      value={value}
+      placeholder={placeholder}
+      onChange={e => onChange(e.target.value)}
+      maxLength={60}
+      style={{ width: 180, fontSize: 12.5, padding: '6px 10px', flexShrink: 0 }}
+    />
+  )
+}
+
 function SectionTitle({ children }) {
   return (
     <div style={{
@@ -107,6 +121,22 @@ export function Settings({ settings, updateSetting }) {
       </div>
 
       <div style={{ marginTop: 4 }}>
+        <SectionTitle>Identificação</SectionTitle>
+        <div style={GRID_STYLE}>
+          <SettingCard
+            icon={User}
+            title="Seu nome"
+            description="Aparece como autor de ações nas telas — não é login (salvo neste navegador)"
+            control={
+              <TextInput
+                value={settings.operatorName || ''}
+                onChange={v => updateSetting('operatorName', v)}
+                placeholder="Ex: Maria"
+              />
+            }
+          />
+        </div>
+
         <SectionTitle>Geral</SectionTitle>
         <div style={GRID_STYLE}>
           <SettingCard

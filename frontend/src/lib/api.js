@@ -1,10 +1,24 @@
 // src/lib/api.js — wrapper de fetch para a API dispops
 
+// Nome de quem está operando (Configurações), enviado em toda requisição pra
+// aparecer como "criado/cancelado/pausado por" no histórico. Não é autenticação.
+function getOperatorName() {
+  try {
+    const raw = localStorage.getItem('dispops:settings')
+    const name = raw ? JSON.parse(raw)?.operatorName : ''
+    return typeof name === 'string' ? name.trim() : ''
+  } catch { return '' }
+}
+
 async function req(method, path, body, isForm = false) {
+  const operatorName = getOperatorName()
   const opts = {
     method,
     credentials: 'include',
-    headers: isForm ? {} : { 'Content-Type': 'application/json' },
+    headers: {
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }),
+      ...(operatorName ? { 'x-operator-name': operatorName } : {}),
+    },
   }
   if (body) opts.body = isForm ? body : JSON.stringify(body)
   const res = await fetch(path, opts)

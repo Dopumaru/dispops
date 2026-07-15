@@ -180,6 +180,16 @@ function requireInternal(req, res, next) {
   next()
 }
 
+// Nome de quem está operando o sistema, informado voluntariamente em Configurações
+// (não é autenticação — a senha continua única e compartilhada). Usado só para
+// mostrar "criado/cancelado/pausado por Fulano" no histórico.
+function getOperator(req) {
+  const raw = req.headers['x-operator-name']
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim().slice(0, 60)
+  return trimmed || null
+}
+
 // ── Utilitários ───────────────────────────────────────────────────────────────────────
 function parseButtons(raw) {
   if (!raw) return []
@@ -845,6 +855,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
       isReengage: source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
       trackClicks: isTruthy(req.body.trackClicks),
+      createdBy: getOperator(req),
     })
 
     if (source === 'contacts') {
@@ -1010,6 +1021,7 @@ app.post('/api/campaigns/ab-test', requireAuth, campaignLimiter, requestTimeout(
       fileUrl: first.fileUrl, fileType: first.fileType, buttons: first.buttons,
       parseMode: first.parseMode, leadsSource: source, leadsCount: groups[0].length, ratePerSec,
       trackClicks: true,
+      createdBy: getOperator(req),
     })
 
     const { queued } = await enqueueCampaign({
@@ -1223,7 +1235,7 @@ app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeo
     const durationSec = c?.created_at
       ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
       : 0
-    await db.finalizeCampaign(id, { sent, failed, canceled, status: 'canceled', durationSec })
+    await db.finalizeCampaign(id, { sent, failed, canceled, status: 'canceled', durationSec, canceledBy: getOperator(req) })
     if (c?.bot_token) await releaseBotLock(c.bot_token, id)
     log.warn('API', 'Campanha cancelada manualmente', {
       id:      id.slice(0, 8) + '…',
@@ -1245,7 +1257,7 @@ app.post('/api/campaigns/:id/pause', requireAuth, campaignLimiter, requestTimeou
     if (!c)                     return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
     if (c.status !== 'running') return res.status(400).json({ ok: false, error: `Campanha não está em andamento (status: ${c.status})` })
     await redis.set(`dispops:campaign:${id}:paused`, '1', 'EX', 86400)
-    await db.pauseCampaign(id)
+    await db.pauseCampaign(id, getOperator(req))
     log.warn('API', 'Campanha pausada', { id: id.slice(0, 8) + '…' })
     return res.json({ ok: true, status: 'paused' })
   } catch (e) {
@@ -1471,6 +1483,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       recurrence_type: recurrenceType || null, recurrence_time: recurrenceTime || null,
       recurrence_days: recDays.length ? recDays : null, recurrence_end_date: recurrenceEndDate || null,
       track_clicks: isTruthy(req.body.trackClicks),
+      created_by: getOperator(req),
     })
 
     if (leadsJson?.length > 0) {
@@ -1609,7 +1622,7 @@ app.patch('/api/scheduled/:id', requireAuth, async (req, res) => {
 app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const sc = await db.getScheduled(req.params.id)
-    await db.cancelScheduled(req.params.id)
+    await db.cancelScheduled(req.params.id, getOperator(req))
     log.warn('API', 'Agendamento cancelado', { id: req.params.id.slice(0, 8) + '…' })
 
     // Se era recorrente e era o único pending da série, cria a próxima ocorrência
@@ -1637,7 +1650,7 @@ app.post('/api/scheduled/:id/cancel', requireAuth, campaignLimiter, requestTimeo
 
 app.post('/api/scheduled/:id/cancel-series', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
-    await db.cancelScheduledSeries(req.params.id)
+    await db.cancelScheduledSeries(req.params.id, getOperator(req))
     log.warn('API', 'Série de agendamento cancelada', { id: req.params.id.slice(0, 8) + '…' })
     return res.json({ ok: true })
   } catch (e) {
@@ -1926,6 +1939,7 @@ app.post('/api/templates', requireAuth, async (req, res) => {
       file_url:  file_url || null,
       buttons:   parsedButtons,
       bot_id:    bot_id   || null,
+      createdBy: getOperator(req),
     })
     log.ok('API', 'Template salvo', {
       nome: template.name,
@@ -2126,6 +2140,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       ratePerSec:  effectiveRps,
       isReengage:  sc.leads_source === 'contacts' && isReengageStatuses(parseContactStatuses(sc.contact_status)),
       trackClicks: !!sc.track_clicks,
+      createdBy:   sc.created_by || null,
     })
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
@@ -2215,6 +2230,7 @@ app.post('/internal/ab-test-advance', requireInternal, async (req, res) => {
       fileUrl: nextVariant.fileUrl, fileType: nextVariant.fileType, buttons: nextVariant.buttons,
       parseMode: nextVariant.parseMode, leadsSource: 'ab_test', leadsCount: leadsRow.leads.length,
       ratePerSec: test.rate_per_sec || 10, trackClicks: true,
+      createdBy: currentCampaign.created_by || null,
     })
 
     await enqueueCampaign({
@@ -2504,6 +2520,7 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       sequenceSteps: normalizedSteps,
       isReengage:    source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
       trackClicks:   !!req.body.trackClicks,
+      createdBy:     getOperator(req),
     })
 
     // Confirma criação antes de enfileirar — se falhar (ex: migration não aplicada),

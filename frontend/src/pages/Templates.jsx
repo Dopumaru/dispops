@@ -171,6 +171,7 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
             <span className="badge badge-gray" style={{ fontSize: 10 }}>{fileType}</span>
             {botName && <span className="badge badge-blue" style={{ fontSize: 10 }}>{botName}</span>}
             {validBtns.length > 0 && <span className="badge badge-blue" style={{ fontSize: 10 }}>{validBtns.length} botão{validBtns.length > 1 ? 'ões' : ''}</span>}
+            {tpl.created_by && <span style={{ fontSize: 10, color: 'var(--muted)' }}>por {tpl.created_by}</span>}
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{message.replace(/<[^>]+>/g, '').slice(0, 60)}{message.length > 60 ? '…' : ''}</span>
           </div>
         </div>

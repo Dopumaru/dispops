@@ -1657,6 +1657,12 @@ useEffect(() => {
                         </div>
                         <StatusBadge status={c.status} />
                       </div>
+                      {(c.created_by || (isPaused && c.paused_by)) && (
+                        <div style={{ fontSize: 10.5, color: 'var(--muted)', marginBottom: 6 }}>
+                          {c.created_by && <>criada por {c.created_by}</>}
+                          {isPaused && c.paused_by && <>{c.created_by ? ' · ' : ''}pausada por {c.paused_by}</>}
+                        </div>
+                      )}
                       {c.is_reengage && (
                         <div style={{ marginBottom: 8 }}><ReengageBadge /></div>
                       )}
@@ -1760,7 +1766,7 @@ useEffect(() => {
                   : (
               <div className={`table-wrap${settings?.tableDensity === 'compact' ? ' density-compact' : ''}`}>
                 <table>
-                  <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Cliques</th><th>Duração</th><th>Data</th><th></th></tr></thead>
+                  <thead><tr><th>Bot</th><th>Status</th><th>Total</th><th>Enviados</th><th>Falhas</th><th>Cliques</th><th>Duração</th><th>Data</th><th>Por</th><th></th></tr></thead>
                   <tbody>
                     {filteredHistory.map(c => (
                       <tr key={c.id}>
@@ -1798,6 +1804,13 @@ useEffect(() => {
                         </td>
                         <td className="mono" style={{ color: 'var(--muted)', fontSize: 12 }}>{fmtDur(c.duration_sec)}</td>
                         <td style={{ color: 'var(--muted)', fontSize: 12 }}>{new Date(c.created_at).toLocaleString('pt-BR')}</td>
+                        <td style={{ color: 'var(--muted)', fontSize: 12 }}
+                          title={c.status === 'canceled' && c.canceled_by ? `Cancelada por ${c.canceled_by}` : undefined}>
+                          {c.created_by || '—'}
+                          {c.status === 'canceled' && c.canceled_by && (
+                            <div style={{ fontSize: 10.5, color: 'var(--red)' }}>cancelada por {c.canceled_by}</div>
+                          )}
+                        </td>
                         <td>
                           <div className="row-actions" style={{ display: 'flex', gap: 4 }}>
                             <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>

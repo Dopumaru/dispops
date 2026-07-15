@@ -3,6 +3,10 @@ import { useState, useEffect, useCallback } from 'react'
 const STORAGE_KEY = 'dispops:settings'
 
 const DEFAULTS = {
+  // Identificação (mostrado como "criado/cancelado/pausado por" nas telas —
+  // não é autenticação, só atribuição voluntária; a senha continua única)
+  operatorName: '',
+
   // Geral
   deskpetEnabled: true,
   deskpetFrequency: 'normal',   // raro | normal | frequente
