@@ -147,7 +147,8 @@ async function deleteSheet(id) {
 
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec,
-  isSequence = false, sequenceSteps = null, isReengage = false, trackClicks = false }) {
+  isSequence = false, sequenceSteps = null, isReengage = false, trackClicks = false,
+  createdBy = null }) {
   if (!enabled()) return;
 
   // Campos base — presentes em toda campanha
@@ -188,7 +189,15 @@ async function createCampaign({ id, botId, botToken, type, message, caption,
     row.track_clicks = true;
   }
 
-  const { error } = await db().from("dops_campaigns").insert(row);
+  const { error } = await db().from("dops_campaigns").insert({ ...row, created_by: createdBy || null });
+  if (error?.code === "42703") {
+    // Coluna created_by ainda não existe (migration não aplicada) — grava sem
+    // atribuição em vez de quebrar a criação da campanha inteira.
+    console.warn("⚠️  Coluna created_by ainda não existe em dops_campaigns — rode a migration. Gravando sem atribuição.");
+    const { error: error2 } = await db().from("dops_campaigns").insert(row);
+    if (error2) console.error("❌ createCampaign:", error2.message);
+    return;
+  }
   if (error) console.error("❌ createCampaign:", error.message);
 }
 
@@ -260,23 +269,44 @@ async function updateCampaignCounters(id, { sent, failed, canceled }) {
   }).eq("id", id);
 }
 
-async function finalizeCampaign(id, { sent, failed, canceled, status, durationSec }) {
+async function finalizeCampaign(id, { sent, failed, canceled, status, durationSec, canceledBy = null }) {
   if (!enabled()) return;
-  const { error } = await db().from("dops_campaigns").update({
+  const base = {
     sent, failed, canceled,
     status,
     duration_sec: durationSec,
     updated_at:   new Date().toISOString(),
-  }).eq("id", id);
+  };
+  // canceled_by só faz sentido quando alguém cancelou de propósito — não grava
+  // nada nesse campo quando a campanha só terminou normalmente (completed/failed).
+  const withAttribution = status === "canceled" && canceledBy
+    ? { ...base, canceled_by: canceledBy }
+    : base;
+  const { error } = await db().from("dops_campaigns").update(withAttribution).eq("id", id);
+  if (error?.code === "42703") {
+    console.warn("⚠️  Coluna canceled_by ainda não existe em dops_campaigns — rode a migration. Gravando sem atribuição.");
+    const { error: error2 } = await db().from("dops_campaigns").update(base).eq("id", id);
+    if (error2) console.error("❌ finalizeCampaign:", error2.message);
+    return;
+  }
   if (error) console.error("❌ finalizeCampaign:", error.message);
 }
 
-async function pauseCampaign(id) {
+async function pauseCampaign(id, pausedBy = null) {
   if (!enabled()) return;
-  const { error } = await db().from("dops_campaigns").update({
+  const base = {
     status:     "paused",
     updated_at: new Date().toISOString(),
-  }).eq("id", id);
+  };
+  const { error } = await db().from("dops_campaigns")
+    .update(pausedBy ? { ...base, paused_by: pausedBy } : base)
+    .eq("id", id);
+  if (error?.code === "42703") {
+    console.warn("⚠️  Coluna paused_by ainda não existe em dops_campaigns — rode a migration. Gravando sem atribuição.");
+    const { error: error2 } = await db().from("dops_campaigns").update(base).eq("id", id);
+    if (error2) console.error("❌ pauseCampaign:", error2.message);
+    return;
+  }
   if (error) console.error("❌ pauseCampaign:", error.message);
 }
 
@@ -309,17 +339,24 @@ async function getCampaignHistory(limit = 50) {
   if (!enabled()) return [];
   // Colunas explícitas em vez de "*" — evita puxar bot_token (nunca usado no
   // histórico) e sequence_steps (JSON grande de sequências) a cada poll da tela.
-  const { data, error } = await db()
-    .from("dops_campaigns")
-    .select(`
+  const baseCols = `
       id, bot_id, status, type, message, caption,
       file_url, file_type, buttons, parse_mode, leads_source, leads_count,
       sent, failed, canceled, rate_per_sec, duration_sec,
       created_at, updated_at, is_reengage, track_clicks
-    `)
+    `;
+  const query = (cols) => db().from("dops_campaigns").select(cols)
     .in("status", ["completed", "canceled", "failed"])
     .order("created_at", { ascending: false })
     .limit(limit);
+
+  const { data, error } = await query(`${baseCols}, created_by, canceled_by, paused_by`);
+  if (error?.code === "42703") {
+    // Colunas de atribuição ainda não existem — segue mostrando o histórico sem elas.
+    const { data: data2, error: error2 } = await query(baseCols);
+    if (error2) console.error("❌ getCampaignHistory:", error2.message);
+    return data2 || [];
+  }
   if (error) console.error("❌ getCampaignHistory:", error.message);
   return data || [];
 }
@@ -366,6 +403,19 @@ async function createScheduled(fields) {
     .insert(fields)
     .select()
     .single();
+  if (error?.code === "42703" && "created_by" in fields) {
+    // Coluna created_by ainda não existe — grava sem atribuição em vez de
+    // impedir a criação do agendamento inteiro.
+    console.warn("⚠️  Coluna created_by ainda não existe em dops_scheduled — rode a migration. Gravando sem atribuição.");
+    const { created_by, ...withoutAttribution } = fields;
+    const { data: data2, error: error2 } = await db()
+      .from("dops_scheduled")
+      .insert(withoutAttribution)
+      .select()
+      .single();
+    if (error2) throw error2;
+    return data2;
+  }
   if (error) throw error;
   return data;
 }
@@ -540,21 +590,34 @@ async function updateScheduledOccurrence(id, body = {}) {
   if (error) console.error("❌ updateScheduledOccurrence:", error.message);
 }
 
-async function cancelScheduled(id) {
+async function cancelScheduled(id, canceledBy = null) {
   if (!enabled()) return;
-  await db().from("dops_scheduled")
-    .update({ status: "canceled", updated_at: new Date().toISOString() })
+  const base = { status: "canceled", updated_at: new Date().toISOString() };
+  const { error } = await db().from("dops_scheduled")
+    .update(canceledBy ? { ...base, canceled_by: canceledBy } : base)
     .eq("id", id);
+  if (error?.code === "42703") {
+    console.warn("⚠️  Coluna canceled_by ainda não existe em dops_scheduled — rode a migration. Gravando sem atribuição.");
+    await db().from("dops_scheduled").update(base).eq("id", id);
+  }
 }
 
-async function cancelScheduledSeries(rootId) {
+async function cancelScheduledSeries(rootId, canceledBy = null) {
   if (!enabled()) return;
   // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
   const safeId = assertUUID(rootId, "cancelScheduledSeries.rootId");
-  await db().from("dops_scheduled")
-    .update({ status: "canceled", updated_at: new Date().toISOString() })
+  const base = { status: "canceled", updated_at: new Date().toISOString() };
+  const { error } = await db().from("dops_scheduled")
+    .update(canceledBy ? { ...base, canceled_by: canceledBy } : base)
     .or(`id.eq.${safeId},recurring_parent_id.eq.${safeId}`)
     .in("status", ["pending", "fetching_leads"]);
+  if (error?.code === "42703") {
+    console.warn("⚠️  Coluna canceled_by ainda não existe em dops_scheduled — rode a migration. Gravando sem atribuição.");
+    await db().from("dops_scheduled")
+      .update(base)
+      .or(`id.eq.${safeId},recurring_parent_id.eq.${safeId}`)
+      .in("status", ["pending", "fetching_leads"]);
+  }
 }
 
 async function countActiveSchedules() {
@@ -966,36 +1029,49 @@ async function getDashboardStats() {
 
 async function listTemplates(botId) {
   if (!enabled()) return [];
-  let query = db()
-    .from("dops_templates")
-    .select("id, name, file_type, message, file_url, buttons, bot_id, created_at")
-    .order("created_at", { ascending: false });
+  const baseCols = "id, name, file_type, message, file_url, buttons, bot_id, created_at";
 
-  if (botId) {
-    // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
-    const safeBotId = assertUUID(botId, "listTemplates.botId");
-    query = query.or(`bot_id.eq.${safeBotId},bot_id.is.null`);
+  function buildQuery(cols) {
+    let q = db().from("dops_templates").select(cols).order("created_at", { ascending: false });
+    if (botId) {
+      // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
+      const safeBotId = assertUUID(botId, "listTemplates.botId");
+      q = q.or(`bot_id.eq.${safeBotId},bot_id.is.null`);
+    }
+    return q;
   }
 
-  const { data, error } = await query;
+  const { data, error } = await buildQuery(`${baseCols}, created_by`);
+  if (error?.code === "42703") {
+    // Coluna created_by ainda não existe — lista normalmente sem ela.
+    const { data: data2, error: error2 } = await buildQuery(baseCols);
+    if (error2) throw error2;
+    return data2 || [];
+  }
   if (error) throw error;
   return data || [];
 }
 
-async function saveTemplate({ name, file_type, message, file_url, buttons, bot_id }) {
+async function saveTemplate({ name, file_type, message, file_url, buttons, bot_id, createdBy = null }) {
   if (!enabled()) return null;
-  const { data, error } = await db()
-    .from("dops_templates")
-    .insert({
-      name:      name || "Sem nome",
-      file_type: file_type || "text",
-      message:   message || "",
-      file_url:  file_url || null,
-      buttons:   buttons || [],
-      bot_id:    bot_id  || null,
-    })
+  const row = {
+    name:      name || "Sem nome",
+    file_type: file_type || "text",
+    message:   message || "",
+    file_url:  file_url || null,
+    buttons:   buttons || [],
+    bot_id:    bot_id  || null,
+  };
+  const { data, error } = await db().from("dops_templates")
+    .insert({ ...row, created_by: createdBy || null })
     .select()
     .single();
+  if (error?.code === "42703") {
+    console.warn("⚠️  Coluna created_by ainda não existe em dops_templates — rode a migration. Gravando sem atribuição.");
+    const { data: data2, error: error2 } = await db().from("dops_templates").insert(row).select().single();
+    if (error2) throw error2;
+    return data2;
+  }
   if (error) throw error;
   return data;
 }
