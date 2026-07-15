@@ -793,7 +793,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   overflow: hidden;
 }
 
-.modal-wide { max-width: 720px; }
+.modal-wide { max-width: 900px; }
 
 .modal-header {
   display: flex;
@@ -1074,7 +1074,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 ═══════════════════════════════════════ */
 .sched-modal-grid {
   display: grid;
-  grid-template-columns: 1fr 280px;
+  grid-template-columns: 1fr 320px;
   min-height: 0;
 }
 
