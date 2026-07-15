@@ -1257,6 +1257,11 @@ export function Scheduled({ toast, registerNew }) {
       if (vb.length) fd.append('buttons', JSON.stringify(vb))
       await api.createScheduled(fd)
       toast('Agendamento criado', 'ok')
+      // Depois de criar, some com o modal e mostra o calendário na aba/data
+      // do agendamento recém-criado — em vez de deixar a pessoa numa aba
+      // (ex: Histórico) onde o novo agendamento nem aparece.
+      if (form.scheduledAt) setCalDate(new Date(form.scheduledAt))
+      setTab('active')
       setModal(false); setForm(initForm); setButtons([]); setCsvFile(null); setSelectedFile(null); loadList()
     } catch (e) { toast(e.message, 'err') }
     finally { setLoading(false) }
@@ -1297,7 +1302,9 @@ export function Scheduled({ toast, registerNew }) {
   const selectedList = savedLists.find(l => l.id === form.listId)
 
   const newScheduleModal = modal && createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
+    // Sem fechar ao clicar fora — formulário longo, clique acidental no fundo
+    // não deve descartar o que já foi preenchido. Só fecha pelo X ou "Cancelar".
+    <div className="modal-backdrop">
       <div className="modal modal-wide">
         <div className="modal-header">
           <span className="modal-title">Novo agendamento</span>
