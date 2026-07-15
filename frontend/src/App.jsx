@@ -57,7 +57,7 @@ export default function App() {
     if (el) {
       setNavIndicator({ top: el.offsetTop, height: el.offsetHeight, opacity: 1 })
     }
-  }, [page, sidebarOpen])
+  }, [page, sidebarOpen, auth])
 
   useEffect(() => {
     api.checkAuth()

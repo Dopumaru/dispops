@@ -93,9 +93,9 @@ function CardRowSkeleton() {
 
 function StatCard({ icon, label, value, sub, color, tooltip }) {
   return (
-    <div className="stat-card" title={tooltip}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 12, color }}>
-        {icon}
+    <div className="stat-card" style={{ '--stat-c': color }} title={tooltip}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+        <span className="stat-icon" style={{ marginBottom: 0 }}>{icon}</span>
         <span className="stat-label" style={{ margin: 0 }}>{label}</span>
       </div>
       <div className="stat-value">
