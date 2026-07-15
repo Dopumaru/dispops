@@ -1,5 +1,10 @@
 // shared/supabase.js — camada de banco para dispops
 const { createClient } = require("@supabase/supabase-js");
+// O client do Supabase monta um RealtimeClient internamente mesmo sem usarmos
+// nenhum recurso de realtime, e versões recentes exigem WebSocket nativo (Node 22+).
+// Em Node < 22 isso derruba createClient() com "native WebSocket not found".
+// Passamos o `ws` explicitamente como transporte para funcionar em qualquer versão do Node.
+const WebSocket = require("ws");
 
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || "";
@@ -11,7 +16,9 @@ function db() {
       console.warn("⚠️  SUPABASE_URL / SUPABASE_SERVICE_KEY não configurados");
       return null;
     }
-    _client = createClient(SUPABASE_URL, SUPABASE_KEY);
+    _client = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      realtime: { transport: WebSocket },
+    });
   }
   return _client;
 }
@@ -1503,6 +1510,7 @@ async function getAbTestDetail(id) {
 }
 
 module.exports = {
+  enabled,
   // bots
   listBots, getBot, getBotByToken, createBot, updateBot, deleteBot,
   // planilhas
