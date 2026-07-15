@@ -5,7 +5,13 @@ import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Im
 import { MsgEditor } from '../components/MessageEditor'
 import { AnimatedNumber } from '../components/AnimatedNumber'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
+import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 import { TemplatePickerModal } from './Templates'
+
+export const FILE_TYPE_LABEL = {
+  text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
+  document: 'Documento', video_note: 'Vídeo circular', voice: 'Voz',
+}
 
 /* ── StatusBadge ───────────────────────────────────────────────────────────────────────── */
 function StatusBadge({ status }) {
@@ -914,6 +920,7 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [ratePerSecond, setRatePerSecond] = useState(settings?.defaultRatePerSecond ?? getDefaultRate('text'))
   const [trackClicks, setTrackClicks]     = useState(false)
   const [buttons, setButtons] = useState([])
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
   // leads source: 'csv' | 'sheets' | 'list'
   const [leadsSource, setLeadsSource]   = useState('list')
@@ -1206,6 +1213,22 @@ useEffect(() => {
     return errs
   }, [form.botId, form.fileType, form.message, form.fileUrl, leadsSource, listId, selectedList])
   const hasBlockingErrors = Object.keys(formErrors).length > 0
+
+  function openConfirm() {
+    if (!form.botId) { toast('Selecione um bot', 'err'); return }
+    if (leadsSource === 'list') {
+      if (!listId) { toast('Selecione uma lista', 'err'); return }
+      if (!selectedList) { toast('Lista não encontrada', 'err'); return }
+      if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
+    }
+    if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
+    setConfirmOpen(true)
+  }
+
+  async function confirmAndSubmit() {
+    setConfirmOpen(false)
+    await submit()
+  }
 
   async function submit() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
@@ -1560,9 +1583,28 @@ useEffect(() => {
                 Testar variantes (A/B)
               </button>
 
-              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading || hasBlockingErrors} onClick={submit}>
+              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading || hasBlockingErrors} onClick={openConfirm}>
                 {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
               </button>
+
+              {confirmOpen && (
+                <ConfirmLaunchModal
+                  title="Confirmar disparo"
+                  confirmLabel={<><Send size={14} /> Disparar agora</>}
+                  confirming={loading}
+                  onConfirm={confirmAndSubmit}
+                  onClose={() => setConfirmOpen(false)}
+                  rows={[
+                    { label: 'Bot', value: selectedBot ? `${selectedBot.name}${selectedBot.username ? ` (@${selectedBot.username})` : ''}` : '—' },
+                    { label: 'Tipo de mensagem', value: FILE_TYPE_LABEL[form.fileType] || form.fileType },
+                    leadsSource === 'list'
+                      ? { label: 'Base de leads', value: `Lista "${selectedList?.name || '—'}" · ${(selectedList?.leads_count ?? 0).toLocaleString('pt-BR')} leads` }
+                      : { label: 'Base de leads', value: `Contatos · ${contactsTotal != null ? contactsTotal.toLocaleString('pt-BR') : '—'} leads${contactStatuses.length > 0 ? ` (${contactStatuses.join(', ')})` : ''}` },
+                    { label: 'Velocidade', value: `${ratePerSecond} msg/s` },
+                    { label: 'Rastrear cliques', value: trackClicks ? 'Sim' : 'Não' },
+                  ]}
+                />
+              )}
             </div>
           </div>
 

@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight, Users } from 'lucide-react'
 import { MsgEditor, TestSender } from '../components/MessageEditor'
-import { MessagePreviewModal, ClickBreakdownModal } from './Campaigns'
+import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
+import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 
 function StatusBadge({ status }) {
   const map = {
@@ -1061,6 +1062,7 @@ export function Scheduled({ toast, registerNew }) {
   const [contactsTotal, setContactsTotal]     = useState(null)
   const [availableStatuses, setAvailableStatuses] = useState([])
   const [contactsLoading, setContactsLoading] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const fileRef    = useRef()
   const pollRef    = useRef()
 
@@ -1220,7 +1222,7 @@ export function Scheduled({ toast, registerNew }) {
     setList(l => l.map(s => s.id === id ? { ...s, message: updated.message, buttons: updated.buttons } : s))
   }
 
-  async function create(e) {
+  function create(e) {
     e.preventDefault()
     if (form.leadsSource === 'list' && !form.listId) { toast('Selecione uma lista', 'err'); return }
     if (form.leadsSource === 'contacts' && !bots.find(b => b.id === form.botId)?.workspace_id) { toast('Bot sem workspace vinculado', 'err'); return }
@@ -1230,6 +1232,15 @@ export function Scheduled({ toast, registerNew }) {
       )
       if (!ok) return
     }
+    setConfirmOpen(true)
+  }
+
+  async function confirmAndCreate() {
+    setConfirmOpen(false)
+    await doCreate()
+  }
+
+  async function doCreate() {
     setLoading(true)
     try {
       const fd = new FormData()
@@ -1629,8 +1640,44 @@ export function Scheduled({ toast, registerNew }) {
     document.body
   )
 
+  const leadsSourceLabel = () => {
+    if (form.leadsSource === 'list') {
+      return `Lista "${selectedList?.name || '—'}" · ${(selectedList?.leads_count ?? 0).toLocaleString('pt-BR')} leads`
+    }
+    if (form.leadsSource === 'contacts') {
+      const statuses = form.contactStatuses || []
+      return `Contatos · ${contactsTotal != null ? contactsTotal.toLocaleString('pt-BR') : '—'} leads${statuses.length > 0 ? ` (${statuses.join(', ')})` : ''}`
+    }
+    if (form.leadsSource === 'sheets') {
+      return `Planilha Google${form.sheetsTag ? ` · tag "${form.sheetsTag}"` : ''}`
+    }
+    return csvFile ? `Arquivo CSV "${csvFile.name}"` : 'Arquivo CSV'
+  }
+
+  const scheduleTimeLabel = form.scheduledAt
+    ? new Date(form.scheduledAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+    : '—'
+
+  const confirmLaunchModal = confirmOpen && (
+    <ConfirmLaunchModal
+      title="Confirmar agendamento"
+      confirmLabel={<><Calendar size={14} /> Agendar</>}
+      confirming={loading}
+      onConfirm={confirmAndCreate}
+      onClose={() => setConfirmOpen(false)}
+      rows={[
+        { label: 'Bot', value: bots.find(b => b.id === form.botId)?.name || '—' },
+        { label: 'Tipo de mensagem', value: FILE_TYPE_LABEL[form.type] || form.type },
+        { label: 'Base de leads', value: leadsSourceLabel() },
+        { label: 'Horário', value: form.isRecurring ? `Recorrente (${form.recurrenceType === 'weekly' ? 'semanal' : 'diário'}) às ${form.recurrenceTime || '—'}` : scheduleTimeLabel },
+        { label: 'Velocidade', value: `${ratePerSecond} msg/s` },
+      ]}
+    />
+  )
+
   return (
     <div className="page">
+      {confirmLaunchModal}
       <div className="page-header flex justify-between items-center">
         <div>
           <div className="page-title">Agendamentos</div>
