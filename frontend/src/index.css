@@ -795,6 +795,20 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
 .modal-wide { max-width: 900px; }
 
+/* Quando o corpo + rodapé ficam dentro de um <form> (ex: editar bot), o form
+   passa a ser o filho flex do .modal — não o .modal-body. Sem isto, o form
+   empilha corpo+rodapé em fluxo normal, estoura a altura e o rodapé (botão
+   Salvar) é cortado pelo overflow:hidden do modal. Fazendo o form ser uma
+   coluna flex que preenche o modal, o .modal-body volta a rolar e o rodapé
+   fica sempre visível. */
+.modal > form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .modal-header {
   display: flex;
   align-items: center;
@@ -830,6 +844,11 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   padding: 22px 24px;
   overflow-y: auto;
   flex: 1;
+  /* min-height: 0 é essencial: sem isso, o min-height:auto padrão do flex
+     impede o corpo de encolher abaixo do conteúdo, o scroll não ativa e o
+     rodapé (com o botão Salvar) é empurrado pra fora e cortado pelo
+     overflow:hidden do .modal — some da tela em modais altos (ex: editar bot). */
+  min-height: 0;
 }
 
 .modal-footer {
