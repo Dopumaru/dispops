@@ -87,12 +87,26 @@ async function updateBot(id, { name, workspace_id, color, ai_persona, ai_knowled
   if (ai_persona !== undefined) updates.ai_persona = ai_persona || null
   if (ai_knowledge !== undefined) updates.ai_knowledge = ai_knowledge || null
   if (ai_max_paragraphs !== undefined) updates.ai_max_paragraphs = ai_max_paragraphs || null
-  const { data, error } = await db()
+
+  const attempt = (payload) => db()
     .from("dops_bots")
-    .update(updates)
+    .update(payload)
     .eq("id", id)
     .select()
     .single()
+
+  let { data, error } = await attempt(updates)
+  if (error?.code === "42703") {
+    // Alguma coluna opcional (as de IA foram adicionadas depois) ainda não
+    // existe no banco. Em vez de falhar a edição inteira, tenta de novo só
+    // com o essencial — assim nome, workspace e cor sempre são salvos.
+    console.warn("⚠️ updateBot: coluna ausente no banco, salvando só o essencial:", error.message)
+    const safe = {}
+    if ("name" in updates) safe.name = updates.name
+    if ("workspace_id" in updates) safe.workspace_id = updates.workspace_id
+    if ("color" in updates) safe.color = updates.color
+    ;({ data, error } = await attempt(safe))
+  }
   if (error) throw error
   return data
 }
