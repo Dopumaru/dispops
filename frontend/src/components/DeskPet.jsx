@@ -1,7 +1,20 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 
-const REACTIONS = ['text', '⚡', '🔥', '👀', '✨', '💪']
+// Reações não são mais emoji flutuando — viram uma expressão desenhada no
+// próprio rosto (olho/boca) por um instante. 'text' é a exceção: mantém o
+// balãozinho de fala, já que é uma piadinha de texto, não um emoji.
+const REACTIONS = ['text', 'excited', 'curious', 'proud']
+
+function getFaceExpression(reaction) {
+  switch (reaction) {
+    case 'excited': return { eye: 'happy', mouth: 'smileBig' }
+    case 'proud':   return { eye: 'happy', mouth: 'smile', sparkle: true }
+    case 'worried': return { eye: 'sad',   mouth: 'frown' }
+    case 'curious': return { eye: 'wide',  mouth: 'o' }
+    default:        return { eye: 'normal', mouth: 'neutral' }
+  }
+}
 
 const ACCESSORIES = [
   { value: null,         weight: 30 },
@@ -82,6 +95,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const [ball, setBall] = useState(null) // { x, y, vx, vy } — só existe durante o modo pingue-pongue
   const [paddleX, setPaddleX] = useState(null) // posição do mouse (raquete do jogador)
   const [ppScore, setPpScore] = useState(0)
+  const [paddleHit, setPaddleHit] = useState(false)
   const [ppBest, setPpBest] = useState(() => {
     try { return parseInt(localStorage.getItem('dispops:pingpong-best')) || 0 } catch { return 0 }
   })
@@ -94,11 +108,17 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const dragOffset = useRef({ x: 0, y: 0 })
   const modeRef = useRef(mode)
   modeRef.current = mode
+  const dirRef = useRef(dir)
+  dirRef.current = dir
+  const walkingRef = useRef(walking)
+  walkingRef.current = walking
   const posRef = useRef(pos)
   const swingRef = useRef(null)
+  const hopRef = useRef(null) // { startX, distance, startTime, duration } — deslocamento horizontal de um pulo pra frente, quando o pulo não é estático
   const throwVelRef = useRef({ vx: 0, vy: 0 })
   const dragSamplesRef = useRef([])
   const ballRef = useRef(null)
+  const paddleHitTimerRef = useRef(null)
   const paddleXRef = useRef(typeof window !== 'undefined' ? window.innerWidth / 2 : 0)
 
   const VEHICLE_MODES = ['skating', 'biking', 'scootering', 'cart']
@@ -205,7 +225,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           return { x: nx, y: ny }
         }
 
-        if (!walking || dizzy) return prev
+        if (!walking || dizzy) { hopRef.current = null; return prev }
 
         const vehicle = VEHICLES.find(v => v.value === modeRef.current)
 
@@ -229,6 +249,16 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
         const SPEED = 0.035 * dt
         switch (modeRef.current) {
           case 'floor': {
+            const hop = hopRef.current
+            if (hop) {
+              const t = Math.min(1, (now - hop.startTime) / hop.duration)
+              const eased = 1 - Math.pow(1 - t, 3) // ease-out: acelera no começo, suaviza ao pousar
+              let nx = hop.startX + hop.distance * eased
+              if (t >= 1) hopRef.current = null
+              if (nx >= w - 60) { setMode('wallRight'); setDir(Math.random() < 0.5 ? 1 : -1); hopRef.current = null; return { x: w - 60, y: prev.y } }
+              if (nx <= 20)     { setMode('wallLeft');  setDir(Math.random() < 0.5 ? 1 : -1);  hopRef.current = null; return { x: 20, y: prev.y } }
+              return { x: nx, y: prev.y }
+            }
             let nx = prev.x + dir * SPEED
             if (nx >= w - 60) { setMode('wallRight'); setDir(Math.random() < 0.5 ? 1 : -1); return { x: w - 60, y: prev.y } }
             if (nx <= 20)     { setMode('wallLeft');  setDir(Math.random() < 0.5 ? 1 : -1);  return { x: 20, y: prev.y } }
@@ -288,6 +318,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             vx = (vx + (nx - petX) * 0.015) * SPEED_UP
             ppScoreRef.current += 1
             setPpScore(ppScoreRef.current)
+            triggerPaddleHit()
           }
 
           // Raquete de baixo — o cursor do mouse
@@ -371,8 +402,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   useEffect(() => {
     function jumpRandomly() {
       if (mode !== 'floor') return
-      setJumping(true)
-      setTimeout(() => setJumping(false), 400)
+      doJump(0.6)
     }
     const t = setInterval(jumpRandomly, 8000 + Math.random() * 6000)
     return () => clearInterval(t)
@@ -440,13 +470,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     if (['dragging', 'pingpong', 'sleeping'].includes(modeRef.current)) return
 
     if (latest.type === 'ok') {
-      setReaction('🎉')
-      setJumping(true)
-      setTimeout(() => setJumping(false), 400)
+      setReaction('excited')
+      doJump()
     } else if (latest.type === 'err') {
-      setReaction('😟')
+      setReaction('worried')
     } else {
-      setReaction('👀')
+      setReaction('curious')
     }
     setTimeout(() => setReaction(null), 1400)
   }, [notifications])
@@ -470,9 +499,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           return next
         })
         // Comemora o desbloqueio mais "alto" entre os que acabaram de abrir
-        setReaction('🏅')
-        setJumping(true)
-        setTimeout(() => setJumping(false), 400)
+        setReaction('proud')
+        doJump()
         setTimeout(() => setReaction(null), 1800)
       } catch { /* cosmético — falha silenciosa, tenta de novo no próximo ciclo */ }
     }
@@ -481,21 +509,43 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     return () => clearInterval(t)
   }, [unlocked])
 
+  // Gesto de rebater no ping-pong: sincronizado com o instante exato da
+  // colisão da bolinha com a raquete de cima (o próprio DeskPet).
+  function triggerPaddleHit() {
+    setPaddleHit(true)
+    if (paddleHitTimerRef.current) clearTimeout(paddleHitTimerRef.current)
+    paddleHitTimerRef.current = setTimeout(() => setPaddleHit(false), 170)
+  }
+
+  // Dispara um pulo — às vezes parado (pulinho no lugar), às vezes um salto
+  // pra frente na direção em que já está olhando, com distância e duração
+  // levemente variadas a cada vez pra não parecer sempre o mesmo movimento.
+  function doJump(forwardChance = 0) {
+    const duration = 360 + Math.random() * 140
+    if (forwardChance > 0 && modeRef.current === 'floor' && walkingRef.current && Math.random() < forwardChance) {
+      const distance = (36 + Math.random() * 70) * dirRef.current
+      hopRef.current = { startX: posRef.current?.x ?? 0, distance, startTime: performance.now(), duration }
+    } else {
+      hopRef.current = null
+    }
+    setJumping(true)
+    setTimeout(() => setJumping(false), duration)
+  }
+
   function handleClick() {
     if (mode === 'dragging' || mode === 'pingpong') return
     if (mode === 'sleeping') {
       setMode('floor')
       setWalking(true)
       setDir(Math.random() < 0.5 ? 1 : -1)
-      setReaction('👀')
+      setReaction('curious')
       setTimeout(() => setReaction(null), 1400)
       return
     }
     const r = REACTIONS[Math.floor(Math.random() * REACTIONS.length)]
     setReaction(r)
     setTimeout(() => setReaction(null), 1400)
-    setJumping(true)
-    setTimeout(() => setJumping(false), 400)
+    doJump(0.55)
   }
 
   function handleDoubleClick() {
@@ -616,8 +666,10 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const flipY = 1
   const tilt = mode === 'skating' ? -6 : mode === 'scootering' ? -8 : mode === 'cart' ? -4 : mode === 'biking' ? -3 : 0
   const isWalkingInPlace = !isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping
-  // Squash-and-stretch no pulo (prioridade), balanço leve de corpo enquanto anda — nunca os dois juntos.
-  const bodyAnimClass = jumping ? 'dp-jump' : (isWalkingInPlace ? 'dp-walk-bob' : '')
+  // Squash-and-stretch no pulo (prioridade), rebatida no ping-pong, balanço leve de corpo enquanto anda — nunca dois juntos.
+  const bodyAnimClass = jumping ? 'dp-jump' : (isPlayingPingpong && paddleHit) ? 'dp-paddle-hit' : (isWalkingInPlace ? 'dp-walk-bob' : '')
+  // Expressão facial atual — substitui as reações em emoji por olhos/boca desenhados.
+  const face = getFaceExpression(reaction)
 
   return (
     <>
@@ -711,14 +763,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
               fontSize: 13, animation: 'dpZzz 2.4s ease-in-out infinite',
             }}>💤</div>
           )}
-          {isPlayingPingpong && (
-            <div style={{
-              position: 'absolute', top: -20, left: '50%',
-              transform: `translateX(-50%) scaleX(${flip})`,
-              fontSize: 13,
-            }}>🏓</div>
-          )}
-          {reaction && (
+          {reaction === 'text' && (
             <div style={{
               position: 'absolute', top: -30, left: '50%',
               transform: `translateX(-50%) scaleX(${flip}) rotate(${-rotation}deg)`,
@@ -726,13 +771,13 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             }}>
               <div style={{
                 transform: `scaleX(${flip})`,
-                fontSize: reaction === 'text' ? 12 : 16, fontWeight: 700,
-                color: '#3b82f6', background: reaction === 'text' ? '#0b0e1a' : 'transparent',
-                border: reaction === 'text' ? '1px solid #3b82f6' : 'none',
-                borderRadius: 6, padding: reaction === 'text' ? '3px 7px' : 0,
+                fontSize: 12, fontWeight: 700,
+                color: '#3b82f6', background: '#0b0e1a',
+                border: '1px solid #3b82f6',
+                borderRadius: 6, padding: '3px 7px',
                 whiteSpace: 'nowrap',
               }}>
-                {reaction === 'text' ? 'Trampo forte sem pino' : reaction}
+                Trampo forte sem pino
               </div>
             </div>
           )}
@@ -778,9 +823,56 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
             <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
             <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
-            <circle cx="27" cy="17" r="3.2" fill="#fff" />
-            <circle cx="28" cy="17" r="1.6" fill="#3b82f6" />
             <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
+
+            {/* ── Olho: muda de forma conforme a expressão da reação atual ── */}
+            {(face.eye === 'normal' || face.eye === 'wide') && (
+              <>
+                <circle cx="27" cy="17" r={face.eye === 'wide' ? 3.6 : 3.2} fill="#fff" />
+                <circle cx="28" cy="17" r={face.eye === 'wide' ? 1.9 : 1.6} fill="#3b82f6" />
+              </>
+            )}
+            {face.eye === 'happy' && (
+              <path d="M24 17.5 Q27 14 30 17.5" fill="none" stroke="#3b82f6" strokeWidth="1.6" strokeLinecap="round" />
+            )}
+            {face.eye === 'sad' && (
+              <>
+                <line x1="24" y1="14.5" x2="29.5" y2="13.2" stroke="#3b82f6" strokeWidth="1.3" strokeLinecap="round" />
+                <path d="M24.5 17.8 Q27 20.3 29.5 17.8" fill="none" stroke="#3b82f6" strokeWidth="1.6" strokeLinecap="round" />
+              </>
+            )}
+
+            {/* ── Boca: acompanha a expressão junto com o olho ── */}
+            {face.mouth === 'neutral' && (
+              <path d="M23 21.5 Q25.5 22.6 28 21.3" stroke="#3b82f6" strokeWidth="1" fill="none" strokeLinecap="round" opacity="0.55" />
+            )}
+            {face.mouth === 'smile' && (
+              <path d="M22.5 21 Q25.5 24.5 28.5 20.8" stroke="#3b82f6" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+            )}
+            {face.mouth === 'smileBig' && (
+              <path d="M21.5 20.5 Q25.5 26.5 29.5 20.3 Q25.5 23.3 21.5 20.5" fill="#3b82f6" opacity="0.9" />
+            )}
+            {face.mouth === 'frown' && (
+              <path d="M22.5 23.2 Q25.5 20.2 28.5 23" stroke="#3b82f6" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+            )}
+            {face.mouth === 'o' && (
+              <circle cx="25.5" cy="21.8" r="1.5" fill="#3b82f6" opacity="0.85" />
+            )}
+            {face.sparkle && (
+              <g opacity="0.9">
+                <circle cx="33" cy="6" r="1" fill="#facc15" />
+                <circle cx="30" cy="2" r="0.8" fill="#facc15" />
+                <circle cx="35" cy="10" r="0.7" fill="#facc15" />
+              </g>
+            )}
+
+            {/* ── Raquete: só aparece durante o ping-pong, rebate no instante do contato ── */}
+            {isPlayingPingpong && (
+              <g className={`dp-paddle${paddleHit ? ' dp-paddle-swing' : ''}`}>
+                <rect x="28" y="12" width="3" height="9" rx="1.5" fill="#3b82f6" />
+                <ellipse cx="29.5" cy="10.5" rx="4" ry="2.6" fill="#3b82f6" opacity="0.85" />
+              </g>
+            )}
 
             {/* ── Acessórios ── */}
             {accessory === 'cap' && (
@@ -899,6 +991,21 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           @keyframes dpWalkBob {
             0%, 100% { transform: translateY(0)     scaleY(1); }
             50%      { transform: translateY(-1.5px) scaleY(1.02); }
+          }
+          /* Raquete de ping-pong: parada em repouso, rebate rápido no instante do contato com a bolinha */
+          .dp-paddle { transform-origin: 29.5px 20px; }
+          .dp-paddle-swing { animation: dpPaddleSwing 0.17s ease-out; }
+          @keyframes dpPaddleSwing {
+            0%   { transform: rotate(0deg); }
+            35%  { transform: rotate(-38deg); }
+            100% { transform: rotate(0deg); }
+          }
+          /* Corpo reage junto com a rebatida — um recuo bem curto, não confundir com o pulo */
+          .dp-paddle-hit { animation: dpPaddleHitBody 0.17s ease-out; }
+          @keyframes dpPaddleHitBody {
+            0%   { transform: scaleY(1)    translateY(0); }
+            40%  { transform: scaleY(0.9)  translateY(1px); }
+            100% { transform: scaleY(1)    translateY(0); }
           }
         `}</style>
       </div>
