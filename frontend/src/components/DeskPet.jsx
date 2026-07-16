@@ -94,8 +94,13 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const dragOffset = useRef({ x: 0, y: 0 })
   const modeRef = useRef(mode)
   modeRef.current = mode
+  const dirRef = useRef(dir)
+  dirRef.current = dir
+  const walkingRef = useRef(walking)
+  walkingRef.current = walking
   const posRef = useRef(pos)
   const swingRef = useRef(null)
+  const hopRef = useRef(null) // { startX, distance, startTime, duration } — deslocamento horizontal de um pulo pra frente, quando o pulo não é estático
   const throwVelRef = useRef({ vx: 0, vy: 0 })
   const dragSamplesRef = useRef([])
   const ballRef = useRef(null)
@@ -205,7 +210,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           return { x: nx, y: ny }
         }
 
-        if (!walking || dizzy) return prev
+        if (!walking || dizzy) { hopRef.current = null; return prev }
 
         const vehicle = VEHICLES.find(v => v.value === modeRef.current)
 
@@ -229,6 +234,16 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
         const SPEED = 0.035 * dt
         switch (modeRef.current) {
           case 'floor': {
+            const hop = hopRef.current
+            if (hop) {
+              const t = Math.min(1, (now - hop.startTime) / hop.duration)
+              const eased = 1 - Math.pow(1 - t, 3) // ease-out: acelera no começo, suaviza ao pousar
+              let nx = hop.startX + hop.distance * eased
+              if (t >= 1) hopRef.current = null
+              if (nx >= w - 60) { setMode('wallRight'); setDir(Math.random() < 0.5 ? 1 : -1); hopRef.current = null; return { x: w - 60, y: prev.y } }
+              if (nx <= 20)     { setMode('wallLeft');  setDir(Math.random() < 0.5 ? 1 : -1);  hopRef.current = null; return { x: 20, y: prev.y } }
+              return { x: nx, y: prev.y }
+            }
             let nx = prev.x + dir * SPEED
             if (nx >= w - 60) { setMode('wallRight'); setDir(Math.random() < 0.5 ? 1 : -1); return { x: w - 60, y: prev.y } }
             if (nx <= 20)     { setMode('wallLeft');  setDir(Math.random() < 0.5 ? 1 : -1);  return { x: 20, y: prev.y } }
@@ -371,8 +386,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   useEffect(() => {
     function jumpRandomly() {
       if (mode !== 'floor') return
-      setJumping(true)
-      setTimeout(() => setJumping(false), 400)
+      doJump(0.6)
     }
     const t = setInterval(jumpRandomly, 8000 + Math.random() * 6000)
     return () => clearInterval(t)
@@ -441,8 +455,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
 
     if (latest.type === 'ok') {
       setReaction('🎉')
-      setJumping(true)
-      setTimeout(() => setJumping(false), 400)
+      doJump()
     } else if (latest.type === 'err') {
       setReaction('😟')
     } else {
@@ -471,8 +484,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
         })
         // Comemora o desbloqueio mais "alto" entre os que acabaram de abrir
         setReaction('🏅')
-        setJumping(true)
-        setTimeout(() => setJumping(false), 400)
+        doJump()
         setTimeout(() => setReaction(null), 1800)
       } catch { /* cosmético — falha silenciosa, tenta de novo no próximo ciclo */ }
     }
@@ -480,6 +492,21 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     const t = setInterval(checkMilestones, 2 * 60 * 1000)
     return () => clearInterval(t)
   }, [unlocked])
+
+  // Dispara um pulo — às vezes parado (pulinho no lugar), às vezes um salto
+  // pra frente na direção em que já está olhando, com distância e duração
+  // levemente variadas a cada vez pra não parecer sempre o mesmo movimento.
+  function doJump(forwardChance = 0) {
+    const duration = 360 + Math.random() * 140
+    if (forwardChance > 0 && modeRef.current === 'floor' && walkingRef.current && Math.random() < forwardChance) {
+      const distance = (36 + Math.random() * 70) * dirRef.current
+      hopRef.current = { startX: posRef.current?.x ?? 0, distance, startTime: performance.now(), duration }
+    } else {
+      hopRef.current = null
+    }
+    setJumping(true)
+    setTimeout(() => setJumping(false), duration)
+  }
 
   function handleClick() {
     if (mode === 'dragging' || mode === 'pingpong') return
@@ -494,8 +521,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     const r = REACTIONS[Math.floor(Math.random() * REACTIONS.length)]
     setReaction(r)
     setTimeout(() => setReaction(null), 1400)
-    setJumping(true)
-    setTimeout(() => setJumping(false), 400)
+    doJump(0.55)
   }
 
   function handleDoubleClick() {
