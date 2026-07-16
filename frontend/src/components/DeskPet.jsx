@@ -88,6 +88,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const ppScoreRef = useRef(0)
   const [accessory, setAccessory] = useState(null)
   const [unlocked, setUnlocked] = useState(loadUnlocked)
+  const [leaderboard, setLeaderboard] = useState([])
   const lastNotifIdRef = useRef(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
@@ -105,6 +106,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
 
   useEffect(() => {
     setPos({ x: 40, y: window.innerHeight - 40 })
+  }, [])
+
+  // Busca o placar geral uma vez ao montar, pra já mostrar o topo assim que
+  // alguém começar a jogar, sem precisar esperar bater um recorde primeiro.
+  useEffect(() => {
+    api.getPingpongLeaderboard().then(d => setLeaderboard(d.leaderboard || [])).catch(() => {})
   }, [])
 
   useEffect(() => { posRef.current = pos }, [pos])
@@ -297,6 +304,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             if (ppScoreRef.current > ppBest) {
               setPpBest(ppScoreRef.current)
               try { localStorage.setItem('dispops:pingpong-best', String(ppScoreRef.current)) } catch {}
+              // Manda pro placar geral (se a pessoa tiver preenchido o nome em
+              // Configurações) — silencioso, é só cosmético, não deve travar o jogo.
+              api.submitPingpongScore(ppScoreRef.current)
+                .then(() => api.getPingpongLeaderboard())
+                .then(d => setLeaderboard(d.leaderboard || []))
+                .catch(() => {})
             }
             ppScoreRef.current = 0
             setPpScore(0)
@@ -625,7 +638,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             fontFamily: 'monospace', color: '#3b82f6', textShadow: '0 0 8px rgba(59,130,246,0.6)',
           }}>
             <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{ppScore}</div>
-            <div style={{ fontSize: 10, opacity: 0.75 }}>recorde: {ppBest}</div>
+            <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {ppBest}</div>
+            {leaderboard[0] && (
+              <div style={{ fontSize: 10, opacity: 0.75 }}>
+                🏆 {leaderboard[0].operator_name}: {leaderboard[0].best_score}
+              </div>
+            )}
           </div>
         </>
       )}

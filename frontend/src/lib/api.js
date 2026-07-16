@@ -78,6 +78,10 @@ export const api = {
   getDashboard: () => req('GET', '/api/dashboard'),
   getWorkspaceHealth: () => req('GET', '/api/dashboard/workspace-health'),
 
+  // Placar do pingue-pongue (DeskPet)
+  getPingpongLeaderboard: () => req('GET', '/api/pingpong/leaderboard'),
+  submitPingpongScore: (score) => req('POST', '/api/pingpong/score', { score }),
+
   // IA — geração de copy
   generateCopy: (prompt, botId) => req('POST', '/api/generate-copy', { prompt, botId }),
   getCopyUsage: () => req('GET', '/api/generate-copy/usage'),
