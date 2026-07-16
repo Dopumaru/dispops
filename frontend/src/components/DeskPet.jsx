@@ -615,6 +615,9 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   // Ao rotacionar 90/-90/180, o sprite fica "de costas" pro movimento — corrige com scaleY extra
   const flipY = 1
   const tilt = mode === 'skating' ? -6 : mode === 'scootering' ? -8 : mode === 'cart' ? -4 : mode === 'biking' ? -3 : 0
+  const isWalkingInPlace = !isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping
+  // Squash-and-stretch no pulo (prioridade), balanço leve de corpo enquanto anda — nunca os dois juntos.
+  const bodyAnimClass = jumping ? 'dp-jump' : (isWalkingInPlace ? 'dp-walk-bob' : '')
 
   return (
     <>
@@ -683,7 +686,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             width: '100%', height: '100%',
             cursor: mode === 'dragging' ? 'grabbing' : 'grab',
             pointerEvents: 'auto',
-            transform: `scaleX(${flip}) scaleY(${flipY}) translateY(${jumping ? -14 : 0}px) rotate(${tilt}deg)`,
+            transform: `scaleX(${flip}) scaleY(${flipY}) rotate(${tilt}deg)`,
             transition: mode === 'dragging' ? 'none' : 'transform 0.18s ease-out',
           }}
         >
@@ -734,6 +737,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             </div>
           )}
 
+          <div className={bodyAnimClass} style={{ transformOrigin: '50% 100%' }}>
           <svg viewBox="0 0 40 34" width="40" height="34" style={{ overflow: 'visible' }}>
             {/* ── Veículos (desenhados atrás do corpo) ── */}
             {mode === 'skating' && (
@@ -769,8 +773,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
               </g>
             )}
 
-            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping) ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-            <rect className={(!isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping) ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+            <rect className={isWalkingInPlace ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
+            <rect className={isWalkingInPlace ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
             <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
             <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
             <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
@@ -852,6 +856,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
               </g>
             )}
           </svg>
+          </div>
         </div>
 
         <style>{`
@@ -879,6 +884,21 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           @keyframes dpZzz {
             0%, 100% { opacity: 0.4; transform: translateX(-50%) translateY(0); }
             50%      { opacity: 1;   transform: translateX(-50%) translateY(-5px); }
+          }
+          /* Squash-and-stretch no pulo: agacha antes de subir, estica no ar, achata ao aterrissar */
+          .dp-jump { animation: dpJumpArc 0.4s cubic-bezier(.33,1,.68,1) both; }
+          @keyframes dpJumpArc {
+            0%   { transform: translateY(0)     scaleY(0.82) scaleX(1.12); }
+            20%  { transform: translateY(-14px) scaleY(1.18) scaleX(0.9); }
+            55%  { transform: translateY(-14px) scaleY(1.05) scaleX(0.97); }
+            80%  { transform: translateY(-2px)  scaleY(0.85) scaleX(1.1); }
+            100% { transform: translateY(0)      scaleY(1)    scaleX(1); }
+          }
+          /* Leve balanço de corpo enquanto anda, no mesmo ritmo das pernas (0.3s) */
+          .dp-walk-bob { animation: dpWalkBob 0.3s infinite ease-in-out; }
+          @keyframes dpWalkBob {
+            0%, 100% { transform: translateY(0)     scaleY(1); }
+            50%      { transform: translateY(-1.5px) scaleY(1.02); }
           }
         `}</style>
       </div>
