@@ -100,6 +100,22 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     try { return parseInt(localStorage.getItem('dispops:pingpong-best')) || 0 } catch { return 0 }
   })
   const ppScoreRef = useRef(0)
+  // ── Esquiva: obstáculos caem, o pet foge de um lado a outro seguindo o mouse ──
+  const [obstacles, setObstacles] = useState([])
+  const [dodgeScore, setDodgeScore] = useState(0) // ms sobrevividos na rodada atual
+  const [dodgeBest, setDodgeBest] = useState(() => {
+    try { return parseInt(localStorage.getItem('dispops:dodge-best')) || 0 } catch { return 0 }
+  })
+  const obstacleIdRef = useRef(0)
+  const dodgeStartRef = useRef(0)
+  // ── Corrida de reação: espera o sinal e clica o mais rápido possível ──
+  const [reactionState, setReactionState] = useState(null) // null | 'waiting' | 'go' | 'early' | 'result'
+  const [reactionResultMs, setReactionResultMs] = useState(null)
+  const [reactionBest, setReactionBest] = useState(() => {
+    try { const v = parseInt(localStorage.getItem('dispops:reaction-best')); return Number.isFinite(v) ? v : null } catch { return null }
+  })
+  const reactionTimeoutRef = useRef(null)
+  const reactionGoTimeRef = useRef(0)
   const [accessory, setAccessory] = useState(null)
   const [unlocked, setUnlocked] = useState(loadUnlocked)
   const [leaderboard, setLeaderboard] = useState([])
@@ -188,6 +204,16 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           const nx = Math.min(Math.max(prev.x + step, 20), w - 60)
           setDir(dx >= 0 ? 1 : -1)
           return { x: nx, y: 30 }
+        }
+
+        if (modeRef.current === 'dodge') {
+          // Segue o mouse no eixo x, suavizado (não gruda instantâneo, mas é ágil)
+          const targetX = Math.min(Math.max(paddleXRef.current - 20, 20), w - 60)
+          const dx = targetX - prev.x
+          const follow = Math.min(1, dt * 0.012)
+          const nx = prev.x + dx * follow
+          if (Math.abs(dx) > 1) setDir(dx > 0 ? 1 : -1)
+          return { x: nx, y: h - 40 }
         }
 
         if (modeRef.current === 'thrown') {
@@ -355,6 +381,47 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
         })
       }
 
+      if (modeRef.current === 'dodge') {
+        const elapsed = now - dodgeStartRef.current
+        setDodgeScore(elapsed)
+
+        const diffT = Math.min(1, elapsed / 30000) // dificuldade sobe até os 30s de sobrevivência
+        const fallSpeed = 0.09 + 0.12 * diffT // px/ms
+        const spawnChance = (0.10 + 0.18 * diffT) * (dt / 100)
+
+        setObstacles(prevObs => {
+          let next = prevObs
+            .map(o => ({ ...o, y: o.y + fallSpeed * dt }))
+            .filter(o => o.y < h + 20)
+
+          if (Math.random() < spawnChance) {
+            next = [...next, { id: obstacleIdRef.current++, x: 24 + Math.random() * (w - 48), y: -16, size: 14 + Math.random() * 10 }]
+          }
+
+          const petX = posRef.current ? posRef.current.x + 20 : w / 2
+          const groundY = h - 32
+          const hit = next.some(o => o.y >= groundY - 12 && o.y <= groundY + 14 && Math.abs(o.x - petX) < (o.size / 2 + 13))
+
+          if (hit) {
+            const rounded = Math.round(elapsed)
+            setDodgeBest(prevBest => {
+              if (rounded > prevBest) {
+                try { localStorage.setItem('dispops:dodge-best', String(rounded)) } catch {}
+                return rounded
+              }
+              return prevBest
+            })
+            setMode('floor')
+            setWalking(true)
+            setReaction('worried')
+            setTimeout(() => setReaction(null), 1400)
+            return []
+          }
+
+          return next
+        })
+      }
+
       rafRef.current = requestAnimationFrame(tick)
     }
     rafRef.current = requestAnimationFrame(tick)
@@ -390,7 +457,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   // Pausa aleatória (só no chão/paredes/teto, não durante queda, arrasto, veículo/voo ou swing)
   useEffect(() => {
     function pauseRandomly() {
-      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || mode === 'sleeping' || mode === 'pingpong' || isVehicleMode(mode) || mode === 'flying') return
+      if (mode === 'falling' || mode === 'dragging' || mode === 'swinging' || mode === 'sleeping' || mode === 'pingpong' || mode === 'dodge' || mode === 'reaction' || isVehicleMode(mode) || mode === 'flying') return
       setWalking(false)
       setTimeout(() => setWalking(true), 1200 + Math.random() * 2500)
     }
@@ -467,7 +534,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     if (latest.id === lastNotifIdRef.current) return
     lastNotifIdRef.current = latest.id
 
-    if (['dragging', 'pingpong', 'sleeping'].includes(modeRef.current)) return
+    if (['dragging', 'pingpong', 'dodge', 'reaction', 'sleeping'].includes(modeRef.current)) return
 
     if (latest.type === 'ok') {
       setReaction('excited')
@@ -533,7 +600,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   }
 
   function handleClick() {
-    if (mode === 'dragging' || mode === 'pingpong') return
+    if (mode === 'reaction') { handleReactionClick(); return }
+    if (mode === 'dragging' || mode === 'pingpong' || mode === 'dodge') return
     if (mode === 'sleeping') {
       setMode('floor')
       setWalking(true)
@@ -548,23 +616,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     doJump(0.55)
   }
 
-  function handleDoubleClick() {
-    // Só bloqueia se o mouse ainda estiver segurando o pet (arrastando de verdade).
-    // "falling"/"thrown" quase sempre está presente aqui por causa do próprio
-    // mousedown do primeiro clique do duplo-clique (ele já solta uma queda rápida) —
-    // não é motivo pra travar o início do jogo.
-    if (mode === 'dragging' || mode === 'sleeping') return
-
-    if (mode === 'pingpong') {
-      // Encerra o jogo — volta a andar normalmente de onde estava
-      setMode('floor')
-      setBall(null)
-      setWalking(true)
-      ppScoreRef.current = 0
-      setPpScore(0)
-      return
-    }
-
+  function startPingpong() {
     const w = window.innerWidth, h = window.innerHeight
     setBall({
       x: w / 2, y: h / 2,
@@ -579,10 +631,96 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     setWalking(true)
   }
 
+  function startDodge() {
+    setObstacles([])
+    obstacleIdRef.current = 0
+    dodgeStartRef.current = performance.now()
+    setDodgeScore(0)
+    paddleXRef.current = posRef.current ? posRef.current.x + 20 : window.innerWidth / 2
+    setPaddleX(paddleXRef.current)
+    setMode('dodge')
+    setWalking(true)
+  }
+
+  function exitDodge() {
+    setObstacles([])
+    setMode('floor')
+    setWalking(true)
+  }
+
+  // Sorteia o tempo de espera e arma o "JÁ!" — chamada tanto ao entrar no
+  // jogo quanto a cada nova rodada (clicar cedo demais ou no resultado reinicia).
+  function armReactionRound() {
+    setReactionState('waiting')
+    setReactionResultMs(null)
+    if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current)
+    const delay = 1200 + Math.random() * 2600
+    reactionTimeoutRef.current = setTimeout(() => {
+      reactionGoTimeRef.current = performance.now()
+      setReactionState('go')
+    }, delay)
+  }
+
+  function startReaction() {
+    setMode('reaction')
+    setWalking(false)
+    armReactionRound()
+  }
+
+  function exitReaction() {
+    if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current)
+    setReactionState(null)
+    setMode('floor')
+    setWalking(true)
+  }
+
+  function handleReactionClick() {
+    if (reactionState === 'waiting') {
+      // Clicou antes do sinal — falso início, reinicia a rodada em instantes
+      if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current)
+      setReactionState('early')
+      setTimeout(() => armReactionRound(), 1100)
+      return
+    }
+    if (reactionState === 'go') {
+      const ms = Math.round(performance.now() - reactionGoTimeRef.current)
+      setReactionResultMs(ms)
+      setReactionState('result')
+      setReactionBest(prev => {
+        if (prev == null || ms < prev) {
+          try { localStorage.setItem('dispops:reaction-best', String(ms)) } catch {}
+          return ms
+        }
+        return prev
+      })
+      return
+    }
+    if (reactionState === 'result') armReactionRound() // clicar de novo no resultado começa outra rodada
+  }
+
+  function handleDoubleClick() {
+    // Só bloqueia se o mouse ainda estiver segurando o pet (arrastando de verdade).
+    // "falling"/"thrown" quase sempre está presente aqui por causa do próprio
+    // mousedown do primeiro clique do duplo-clique (ele já solta uma queda rápida) —
+    // não é motivo pra travar o início do jogo.
+    if (mode === 'dragging' || mode === 'sleeping') return
+
+    // Duplo-clique alterna entre os minigames em sequência: ping-pong → esquiva
+    // → corrida de reação → volta a andar normal.
+    if (mode === 'pingpong') { setBall(null); startDodge(); return }
+    if (mode === 'dodge') { exitDodge(); startReaction(); return }
+    if (mode === 'reaction') { exitReaction(); return }
+
+    startPingpong()
+  }
+
   function handleMouseDown(e) {
     e.preventDefault()
     if (!pos) return
-    if (mode === 'sleeping') return // acorda pelo onClick, não inicia arrasto
+    // Não inicia arrasto durante minigames nem enquanto dorme — senão o
+    // próprio mousedown do duplo-clique (pra trocar/sair de jogo) tira o pet
+    // do modo do jogo bem no meio do gesto, antes do dblclick ser avaliado.
+    if (mode === 'sleeping' || mode === 'pingpong' || mode === 'dodge' || mode === 'reaction') return
     setMode('dragging')
     setWalking(false)
     const rect = e.currentTarget.getBoundingClientRect()
@@ -639,9 +777,10 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     }
   }, [mode])
 
-  // Rastreia o mouse durante o pingue-pongue — vira a raquete do jogador
+  // Rastreia o mouse durante o pingue-pongue (raquete do jogador) e a esquiva
+  // (controla o pet no chão) — mesmo mecanismo de mouse-tracking pros dois.
   useEffect(() => {
-    if (mode !== 'pingpong') return
+    if (mode !== 'pingpong' && mode !== 'dodge') return
     function onMove(e) {
       paddleXRef.current = e.clientX
       setPaddleX(e.clientX)
@@ -655,6 +794,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const isAirborne = mode === 'dragging' || mode === 'falling' || mode === 'thrown'
   const isSleeping = mode === 'sleeping'
   const isPlayingPingpong = mode === 'pingpong'
+  const isPlayingDodge = mode === 'dodge'
+  const isPlayingReaction = mode === 'reaction'
   const isRiding = isVehicleMode(mode)
   const isFlying = mode === 'flying'
   const isSwinging = mode === 'swinging'
@@ -665,11 +806,17 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   // Ao rotacionar 90/-90/180, o sprite fica "de costas" pro movimento — corrige com scaleY extra
   const flipY = 1
   const tilt = mode === 'skating' ? -6 : mode === 'scootering' ? -8 : mode === 'cart' ? -4 : mode === 'biking' ? -3 : 0
-  const isWalkingInPlace = !isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && walking && !jumping
+  const isWalkingInPlace = !isAirborne && !isRiding && !isFlying && !isSwinging && !isPlayingPingpong && !isPlayingReaction && walking && !jumping
   // Squash-and-stretch no pulo (prioridade), rebatida no ping-pong, balanço leve de corpo enquanto anda — nunca dois juntos.
   const bodyAnimClass = jumping ? 'dp-jump' : (isPlayingPingpong && paddleHit) ? 'dp-paddle-hit' : (isWalkingInPlace ? 'dp-walk-bob' : '')
   // Expressão facial atual — substitui as reações em emoji por olhos/boca desenhados.
-  const face = getFaceExpression(reaction)
+  // Durante a corrida de reação, a expressão acompanha o estado da rodada em vez da reação ambiente.
+  const reactionGameFace = !isPlayingReaction ? null
+    : reactionState === 'go'     ? { eye: 'wide',  mouth: 'o' }
+    : reactionState === 'early'  ? { eye: 'sad',   mouth: 'frown' }
+    : reactionState === 'result' ? { eye: 'happy', mouth: 'smile' }
+    : { eye: 'normal', mouth: 'neutral' }
+  const face = reactionGameFace || getFaceExpression(reaction)
 
   return (
     <>
@@ -701,6 +848,43 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             )}
           </div>
         </>
+      )}
+      {isPlayingDodge && (
+        <>
+          <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
+            {obstacles.map(o => (
+              <circle key={o.id} cx={o.x} cy={o.y} r={o.size / 2} fill="#ef4444" opacity="0.9" />
+            ))}
+          </svg>
+          <div style={{
+            position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)',
+            zIndex: 9998, pointerEvents: 'none', textAlign: 'center',
+            fontFamily: 'monospace', color: '#ef4444', textShadow: '0 0 8px rgba(239,68,68,0.6)',
+          }}>
+            <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{(dodgeScore / 1000).toFixed(1)}s</div>
+            <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {(dodgeBest / 1000).toFixed(1)}s</div>
+          </div>
+        </>
+      )}
+      {isPlayingReaction && reactionState === 'go' && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(34,197,94,0.18)', zIndex: 9997, pointerEvents: 'none' }} />
+      )}
+      {isPlayingReaction && (
+        <div style={{
+          position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)',
+          zIndex: 9998, pointerEvents: 'none', textAlign: 'center',
+          fontFamily: 'monospace', color: '#facc15', textShadow: '0 0 8px rgba(250,204,21,0.6)',
+        }}>
+          {reactionState === 'waiting' && <div style={{ fontSize: 13 }}>espera o sinal…</div>}
+          {reactionState === 'go' && <div style={{ fontSize: 24, fontWeight: 700, color: '#22c55e' }}>JÁ!</div>}
+          {reactionState === 'early' && <div style={{ fontSize: 13, color: '#ef4444' }}>cedo demais! de novo…</div>}
+          {reactionState === 'result' && (
+            <>
+              <div style={{ fontSize: 20, fontWeight: 700 }}>{reactionResultMs}ms</div>
+              <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {reactionBest}ms — clique pra jogar de novo</div>
+            </>
+          )}
+        </div>
       )}
       {isSwinging && swingRef.current && (
         <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
