@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { api } from '../lib/api'
 
 const REACTIONS = ['text', '⚡', '🔥', '👀', '✨', '💪']
 
@@ -12,6 +13,32 @@ const ACCESSORIES = [
   { value: 'headphones', weight: 10 },
   { value: 'backpack',   weight: 8  },
 ]
+
+// Acessórios de época — só entram no sorteio durante o período do ano certo.
+function getSeasonalAccessories() {
+  const now = new Date()
+  const month = now.getMonth() // 0 = jan
+  const extra = []
+  if (month === 11) extra.push({ value: 'santa',  weight: 16 }) // dezembro
+  if (month === 5)  extra.push({ value: 'junina', weight: 14 }) // junho — festa junina
+  return extra
+}
+
+// Acessórios desbloqueados por marco (mensagens enviadas no total). Ficam de
+// fora do sorteio até a marca ser atingida; depois de desbloqueado, o
+// navegador guarda isso pra sempre (não "tranca" de novo).
+const MILESTONE_ACCESSORIES = [
+  { value: 'medal',  weight: 6, threshold: 1000   },
+  { value: 'trophy', weight: 4, threshold: 10000  },
+]
+const UNLOCKED_STORAGE_KEY = 'dispops:deskpet-unlocked'
+
+function loadUnlocked() {
+  try { return JSON.parse(localStorage.getItem(UNLOCKED_STORAGE_KEY)) || {} } catch { return {} }
+}
+function saveUnlocked(unlocked) {
+  try { localStorage.setItem(UNLOCKED_STORAGE_KEY, JSON.stringify(unlocked)) } catch {}
+}
 
 const VEHICLES = [
   { value: 'skating',    weight: 22, speed: 0.11,  minMs: 8000, maxMs: 14000 },
@@ -37,7 +64,7 @@ const PINGPONG_DIFFICULTY = {
   dificil: { chaseSpeed: 0.40, speedUp: 1.10,  baseSpeed: 0.28, chaseFactor: 1.15 },
 }
 
-export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
+export function DeskPet({ frequency = 'normal', difficulty = 'normal', notifications = [] } = {}) {
   // Multiplicador aplicado aos intervalos de troca de veículo/acessório/homem-aranha.
   // >1 = eventos mais espaçados (raro), <1 = mais frequentes.
   const FREQ_MULTIPLIER = { raro: 1.8, normal: 1, frequente: 0.5 }
@@ -60,6 +87,9 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
   })
   const ppScoreRef = useRef(0)
   const [accessory, setAccessory] = useState(null)
+  const [unlocked, setUnlocked] = useState(loadUnlocked)
+  const [leaderboard, setLeaderboard] = useState([])
+  const lastNotifIdRef = useRef(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
   const modeRef = useRef(mode)
@@ -76,6 +106,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
 
   useEffect(() => {
     setPos({ x: 40, y: window.innerHeight - 40 })
+  }, [])
+
+  // Busca o placar geral uma vez ao montar, pra já mostrar o topo assim que
+  // alguém começar a jogar, sem precisar esperar bater um recorde primeiro.
+  useEffect(() => {
+    api.getPingpongLeaderboard().then(d => setLeaderboard(d.leaderboard || [])).catch(() => {})
   }, [])
 
   useEffect(() => { posRef.current = pos }, [pos])
@@ -268,6 +304,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
             if (ppScoreRef.current > ppBest) {
               setPpBest(ppScoreRef.current)
               try { localStorage.setItem('dispops:pingpong-best', String(ppScoreRef.current)) } catch {}
+              // Manda pro placar geral (se a pessoa tiver preenchido o nome em
+              // Configurações) — silencioso, é só cosmético, não deve travar o jogo.
+              api.submitPingpongScore(ppScoreRef.current)
+                .then(() => api.getPingpongLeaderboard())
+                .then(d => setLeaderboard(d.leaderboard || []))
+                .catch(() => {})
             }
             ppScoreRef.current = 0
             setPpScore(0)
@@ -360,11 +402,16 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
   // Troca de acessório aleatoriamente de tempos em tempos
   useEffect(() => {
     function swapAccessory() {
-      setAccessory(weightedPick(ACCESSORIES).value)
+      const pool = [
+        ...ACCESSORIES,
+        ...getSeasonalAccessories(),
+        ...MILESTONE_ACCESSORIES.filter(m => unlocked[m.value]),
+      ]
+      setAccessory(weightedPick(pool).value)
     }
     const t = setInterval(swapAccessory, (45000 + Math.random() * 45000) * freqMult)
     return () => clearInterval(t)
-  }, [freqMult])
+  }, [freqMult, unlocked])
 
   // Dorme raramente — só quando parado no chão. Não acorda sozinho, só ao toque.
   useEffect(() => {
@@ -378,6 +425,61 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
     const t = setInterval(sleepRandomly, 30000)
     return () => clearInterval(t)
   }, [mode])
+
+  // Reage a notificações novas (sucesso comemora, erro fica preocupado) — a
+  // central de notificações e os toasts vêm da mesma fonte, então isso já
+  // cobre tanto "reagir a eventos do sistema" quanto "reagir ao sino".
+  useEffect(() => {
+    if (!notifications || notifications.length === 0) return
+    const latest = notifications[0]
+    // notifications começa vazio a cada carregamento de página (não é
+    // persistido) — então a primeira notificação já é sempre uma de verdade.
+    if (latest.id === lastNotifIdRef.current) return
+    lastNotifIdRef.current = latest.id
+
+    if (['dragging', 'pingpong', 'sleeping'].includes(modeRef.current)) return
+
+    if (latest.type === 'ok') {
+      setReaction('🎉')
+      setJumping(true)
+      setTimeout(() => setJumping(false), 400)
+    } else if (latest.type === 'err') {
+      setReaction('😟')
+    } else {
+      setReaction('👀')
+    }
+    setTimeout(() => setReaction(null), 1400)
+  }, [notifications])
+
+  // Desbloqueia acessórios de marco (mensagens enviadas no total) — checa de
+  // tempos em tempos, sem pressa, é só cosmético. Uma vez desbloqueado, fica
+  // valendo pra sempre neste navegador, mesmo que o total mude depois.
+  useEffect(() => {
+    async function checkMilestones() {
+      const toCheck = MILESTONE_ACCESSORIES.filter(m => !unlocked[m.value])
+      if (toCheck.length === 0) return
+      try {
+        const d = await api.getDashboard()
+        const total = d?.totalSentAllTime || 0
+        const newlyUnlocked = toCheck.filter(m => total >= m.threshold)
+        if (newlyUnlocked.length === 0) return
+        setUnlocked(prev => {
+          const next = { ...prev }
+          newlyUnlocked.forEach(m => { next[m.value] = true })
+          saveUnlocked(next)
+          return next
+        })
+        // Comemora o desbloqueio mais "alto" entre os que acabaram de abrir
+        setReaction('🏅')
+        setJumping(true)
+        setTimeout(() => setJumping(false), 400)
+        setTimeout(() => setReaction(null), 1800)
+      } catch { /* cosmético — falha silenciosa, tenta de novo no próximo ciclo */ }
+    }
+    checkMilestones()
+    const t = setInterval(checkMilestones, 2 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [unlocked])
 
   function handleClick() {
     if (mode === 'dragging' || mode === 'pingpong') return
@@ -536,7 +638,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
             fontFamily: 'monospace', color: '#3b82f6', textShadow: '0 0 8px rgba(59,130,246,0.6)',
           }}>
             <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{ppScore}</div>
-            <div style={{ fontSize: 10, opacity: 0.75 }}>recorde: {ppBest}</div>
+            <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {ppBest}</div>
+            {leaderboard[0] && (
+              <div style={{ fontSize: 10, opacity: 0.75 }}>
+                🏆 {leaderboard[0].operator_name}: {leaderboard[0].best_score}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -712,6 +819,36 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal' } = {}) {
               <g>
                 <rect x="0" y="11" width="7" height="14" rx="3" fill="#e63946" />
                 <rect x="1.5" y="14" width="4" height="3" rx="1" fill="#0b0e1a" />
+              </g>
+            )}
+            {accessory === 'santa' && (
+              <g>
+                <path d="M6 8 Q20 -4 32 6 L34 10 L6 11 Z" fill="#e63946" />
+                <rect x="4" y="8" width="30" height="3.5" rx="1.5" fill="#fff" />
+                <circle cx="33" cy="4" r="3" fill="#fff" />
+              </g>
+            )}
+            {accessory === 'junina' && (
+              <g>
+                <ellipse cx="20" cy="10" rx="19" ry="3.5" fill="#d4a017" stroke="#a3760f" strokeWidth="0.5" />
+                <path d="M11 10 Q20 -3 29 10 Z" fill="#e2b53a" stroke="#a3760f" strokeWidth="0.5" />
+                <rect x="11" y="7.5" width="18" height="2.6" fill="#e63946" />
+              </g>
+            )}
+            {accessory === 'medal' && (
+              <g>
+                <path d="M17 22 L20 30 L23 22 Z" fill="#e63946" />
+                <circle cx="20" cy="24" r="5.5" fill="#facc15" stroke="#ca8a04" strokeWidth="1" />
+                <circle cx="20" cy="24" r="2.4" fill="#ca8a04" />
+              </g>
+            )}
+            {accessory === 'trophy' && (
+              <g>
+                <path d="M15 20 h10 l-1.5 8 a4 4 0 0 1 -7 0 Z" fill="#facc15" stroke="#ca8a04" strokeWidth="0.6" />
+                <rect x="17.5" y="28" width="5" height="2.5" fill="#ca8a04" />
+                <rect x="15" y="30.2" width="10" height="2" rx="1" fill="#ca8a04" />
+                <path d="M15 20.5 q-4 0 -3 5" fill="none" stroke="#ca8a04" strokeWidth="1.3" />
+                <path d="M25 20.5 q4 0 3 5" fill="none" stroke="#ca8a04" strokeWidth="1.3" />
               </g>
             )}
           </svg>

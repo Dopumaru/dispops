@@ -1585,6 +1585,56 @@ async function getAbTestDetail(id) {
   return { ...test, campaigns: withClicks };
 }
 
+// ── Placar do pingue-pongue do DeskPet (por pessoa, via dops_pingpong_scores) ─────────────
+// Tabela pode ainda não existir (migration não aplicada) — nesse caso os erros
+// 42P01 (tabela) / 42703 (coluna) são engolidos e a função devolve um estado
+// "vazio", sem quebrar o minigame só porque o placar em si não está disponível.
+function isMissingSchemaError(error) {
+  return error && (error.code === "42P01" || error.code === "42703");
+}
+
+async function getPingpongLeaderboard(limit = 10) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_pingpong_scores")
+    .select("operator_name, best_score, updated_at")
+    .order("best_score", { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ getPingpongLeaderboard:", error.message);
+    return [];
+  }
+  return data || [];
+}
+
+async function submitPingpongScore(operatorName, score) {
+  if (!enabled()) return null;
+  const name = String(operatorName || "").trim().slice(0, 60);
+  if (!name || !Number.isFinite(score) || score <= 0) return null;
+
+  const { data: existing, error: readError } = await db()
+    .from("dops_pingpong_scores")
+    .select("best_score")
+    .eq("operator_name", name)
+    .maybeSingle();
+  if (readError) {
+    if (!isMissingSchemaError(readError)) console.error("❌ submitPingpongScore (leitura):", readError.message);
+    return null;
+  }
+  if (existing && existing.best_score >= score) return { operator_name: name, best_score: existing.best_score };
+
+  const { data, error } = await db()
+    .from("dops_pingpong_scores")
+    .upsert({ operator_name: name, best_score: score, updated_at: new Date().toISOString() }, { onConflict: "operator_name" })
+    .select()
+    .single();
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ submitPingpongScore (gravação):", error.message);
+    return null;
+  }
+  return data;
+}
+
 module.exports = {
   enabled,
   // bots
@@ -1623,4 +1673,6 @@ module.exports = {
   deleteList, countListLeads,
   // contatos
   listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads, listContactStatuses, restoreContactsFromBlocked,
+  // placar do pingue-pongue (DeskPet)
+  getPingpongLeaderboard, submitPingpongScore,
 };

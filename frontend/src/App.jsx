@@ -204,7 +204,7 @@ export default function App() {
 
       <ToastList toasts={toasts} />
       <CommandPalette pages={PAGES} onNavigate={navigate} />
-      {settings.deskpetEnabled && <DeskPet frequency={settings.deskpetFrequency} difficulty={settings.pingpongDifficulty} />}
+      {settings.deskpetEnabled && <DeskPet frequency={settings.deskpetFrequency} difficulty={settings.pingpongDifficulty} notifications={notifications} />}
     </div>
   )
 }

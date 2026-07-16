@@ -26,6 +26,7 @@ const log          = require('../shared/log')
 const { validateTelegramHtml } = require('../shared/htmlValidator')
 const { timingSafeEqualStr } = require('../shared/security')
 const createTemplatesRouter = require('./routes/templates')
+const createPingpongRouter = require('./routes/pingpong')
 
 const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
@@ -1917,6 +1918,9 @@ app.get('/api/dashboard/workspace-health', requireAuth, async (req, res) => {
 
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
 app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }))
+
+// ── Placar do pingue-pongue (DeskPet) ─────────────────────────────────────────────────────
+app.use('/api/pingpong', createPingpongRouter({ db, log, requireAuth, getOperator }))
 
 // ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
 
