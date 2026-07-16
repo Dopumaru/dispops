@@ -100,6 +100,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     try { return parseInt(localStorage.getItem('dispops:pingpong-best')) || 0 } catch { return 0 }
   })
   const ppScoreRef = useRef(0)
+  const [gameMenuOpen, setGameMenuOpen] = useState(false) // menu de seleção entre os minigames
   // ── Esquiva: obstáculos caem, o pet foge de um lado a outro seguindo o mouse ──
   const [obstacles, setObstacles] = useState([])
   const [dodgeScore, setDodgeScore] = useState(0) // ms sobrevividos na rodada atual
@@ -698,6 +699,14 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     if (reactionState === 'result') armReactionRound() // clicar de novo no resultado começa outra rodada
   }
 
+  // Encerra o minigame em andamento, seja ele qual for — usado pelo botão
+  // "encerrar" (sempre visível, em posição fixa na tela) e pelo duplo-clique.
+  function endCurrentGame() {
+    if (mode === 'pingpong') { setBall(null); setMode('floor'); setWalking(true); ppScoreRef.current = 0; setPpScore(0); return }
+    if (mode === 'dodge') { exitDodge(); return }
+    if (mode === 'reaction') { exitReaction(); return }
+  }
+
   function handleDoubleClick() {
     // Só bloqueia se o mouse ainda estiver segurando o pet (arrastando de verdade).
     // "falling"/"thrown" quase sempre está presente aqui por causa do próprio
@@ -705,13 +714,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     // não é motivo pra travar o início do jogo.
     if (mode === 'dragging' || mode === 'sleeping') return
 
-    // Duplo-clique alterna entre os minigames em sequência: ping-pong → esquiva
-    // → corrida de reação → volta a andar normal.
-    if (mode === 'pingpong') { setBall(null); startDodge(); return }
-    if (mode === 'dodge') { exitDodge(); startReaction(); return }
-    if (mode === 'reaction') { exitReaction(); return }
+    // Duplo-clique no bichinho (pequeno e em movimento, difícil de acertar de
+    // novo pra encerrar) só abre o menu de seleção — encerrar sempre é feito
+    // pelo botão fixo na tela, não por outro duplo-clique.
+    if (mode === 'pingpong' || mode === 'dodge' || mode === 'reaction') return
 
-    startPingpong()
+    setGameMenuOpen(true)
   }
 
   function handleMouseDown(e) {
@@ -884,6 +892,69 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
               <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {reactionBest}ms — clique pra jogar de novo</div>
             </>
           )}
+        </div>
+      )}
+      {(isPlayingPingpong || isPlayingDodge || isPlayingReaction) && (
+        <button
+          onClick={endCurrentGame}
+          title="Encerrar minigame"
+          style={{
+            position: 'fixed', top: 12, right: 16, zIndex: 10000,
+            background: 'rgba(11,14,26,0.9)',
+            border: `1px solid ${isPlayingDodge ? '#ef4444' : isPlayingReaction ? '#facc15' : '#3b82f6'}`,
+            color: isPlayingDodge ? '#ef4444' : isPlayingReaction ? '#facc15' : '#3b82f6',
+            borderRadius: 8, padding: '5px 12px', fontSize: 12, fontFamily: 'monospace',
+            fontWeight: 700, cursor: 'pointer',
+          }}
+        >
+          ✕ encerrar
+        </button>
+      )}
+      {gameMenuOpen && (
+        <div
+          onClick={() => setGameMenuOpen(false)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 10001,
+            background: 'rgba(0,0,0,0.4)',
+            display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: 120,
+          }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{
+              background: '#0b0e1a', border: '1px solid #3b82f6', borderRadius: 12,
+              padding: 16, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 220,
+              fontFamily: 'monospace', boxShadow: '0 8px 28px rgba(0,0,0,0.55)',
+            }}
+          >
+            <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center', marginBottom: 4 }}>
+              escolha um minigame
+            </div>
+            <button
+              onClick={() => { setGameMenuOpen(false); startPingpong() }}
+              style={{ background: 'transparent', border: '1px solid #3b82f6', color: '#3b82f6', borderRadius: 8, padding: '8px 12px', fontFamily: 'monospace', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Ping-pong
+            </button>
+            <button
+              onClick={() => { setGameMenuOpen(false); startDodge() }}
+              style={{ background: 'transparent', border: '1px solid #ef4444', color: '#ef4444', borderRadius: 8, padding: '8px 12px', fontFamily: 'monospace', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Esquiva
+            </button>
+            <button
+              onClick={() => { setGameMenuOpen(false); startReaction() }}
+              style={{ background: 'transparent', border: '1px solid #facc15', color: '#facc15', borderRadius: 8, padding: '8px 12px', fontFamily: 'monospace', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Corrida de reação
+            </button>
+            <button
+              onClick={() => setGameMenuOpen(false)}
+              style={{ background: 'transparent', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '6px 12px', fontFamily: 'monospace', fontSize: 12, cursor: 'pointer', marginTop: 4 }}
+            >
+              Cancelar
+            </button>
+          </div>
         </div>
       )}
       {isSwinging && swingRef.current && (
