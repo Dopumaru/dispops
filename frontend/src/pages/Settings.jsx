@@ -115,7 +115,7 @@ function requestNotificationPermission(enable, updateSetting) {
 
 export function Settings({ settings, updateSetting }) {
   return (
-    <div>
+    <div className="page">
       <div className="section-header">
         <div className="section-title">Configurações do sistema</div>
       </div>
