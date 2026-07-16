@@ -126,7 +126,7 @@ export function Settings({ settings, updateSetting }) {
           <SettingCard
             icon={User}
             title="Seu nome"
-            description="Aparece como autor de ações nas telas — não é login (salvo neste navegador)"
+            description="Mostrado como autor das suas ações — não é login"
             control={
               <TextInput
                 value={settings.operatorName || ''}
