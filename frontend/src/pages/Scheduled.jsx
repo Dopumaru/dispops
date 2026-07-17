@@ -157,10 +157,10 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
     }
   }, [campaignId])
 
-  // Poll rápido (3s) enquanto running/paused, mais lento quando aguardando início
+  // Poll rápido (5s) enquanto running/paused, mais lento quando aguardando início
   useEffect(() => {
     fetchStats()
-    intervalRef.current = setInterval(fetchStats, 3000)
+    intervalRef.current = setInterval(fetchStats, 5000)
     return () => clearInterval(intervalRef.current)
   }, [fetchStats])
 

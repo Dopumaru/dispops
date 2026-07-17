@@ -161,7 +161,7 @@ function EtaCell({ campaignId, status }) {
   useEffect(() => {
     fetchEta()
     if (status !== 'running') return
-    const t = setInterval(fetchEta, 5000)
+    const t = setInterval(fetchEta, 8000)
     return () => clearInterval(t)
   }, [fetchEta, status])
   if (!eta) return <span style={{ color: 'var(--muted2)', fontSize: 11 }}>—</span>
