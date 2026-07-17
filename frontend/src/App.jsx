@@ -8,6 +8,7 @@ import { Scheduled } from './pages/Scheduled'
 import { Sequences } from './pages/Sequences'
 import { Templates } from './pages/Templates'
 import { ImageGen } from './pages/ImageGen'
+import { History } from './pages/History'
 import { DeskPet } from './components/DeskPet'
 import { Lists } from './pages/Lists'
 import { Settings } from './pages/Settings'
@@ -19,7 +20,7 @@ import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import { useSettings } from './hooks/useSettings'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon
 } from 'lucide-react'
 
 const PAGES = [
@@ -31,6 +32,7 @@ const PAGES = [
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
   { id: 'images',    label: 'Imagens',      icon: ImageIcon },
+  { id: 'history',   label: 'Histórico',    icon: HistoryIcon },
   { id: 'settings',  label: 'Configurações', icon: SlidersHorizontal },
 ]
 
@@ -198,6 +200,7 @@ export default function App() {
           {page === 'bots'      && <Bots toast={toast} />}
           {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'images'    && <ImageGen toast={toast} />}
+          {page === 'history'   && <History toast={toast} />}
           {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
         </div>
       </main>

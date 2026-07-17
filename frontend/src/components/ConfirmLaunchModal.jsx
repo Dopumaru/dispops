@@ -4,7 +4,7 @@
 import { createPortal } from 'react-dom'
 import { AlertTriangle, X } from 'lucide-react'
 
-export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onConfirm, onClose }) {
+export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onConfirm, onClose, warning }) {
   return createPortal(
     <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && !confirming && onClose()}>
       <div className="modal" style={{ maxWidth: 440, width: '100%' }}>
@@ -15,6 +15,17 @@ export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onCo
           </span>
           <button className="btn btn-ghost btn-sm" onClick={onClose} disabled={confirming}><X size={14} /></button>
         </div>
+
+        {warning && (
+          <div style={{
+            margin: '16px 24px 0', padding: '10px 12px', borderRadius: 8,
+            background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.35)',
+            display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, color: 'var(--red, #ef4444)',
+          }}>
+            <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{warning}</span>
+          </div>
+        )}
 
         <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {rows.map((r, i) => (

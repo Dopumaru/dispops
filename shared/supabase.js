@@ -1772,6 +1772,87 @@ async function getOverallLeaderboard(limit = 10) {
   return computeOverallPoints([pingpong, dodge, osu], limit);
 }
 
+// ── Histórico de ações — "quem fez o quê" em campanhas, agendamentos e templates ─────────
+// Junta os eventos de atribuição (created_by/canceled_by/paused_by) que já
+// existem em cada tabela num único feed cronológico. Tolerante a colunas
+// ainda não migradas (mesmo padrão do resto do módulo) — nesse caso a tabela
+// simplesmente não contribui eventos, sem quebrar o restante.
+async function selectForActionLog(table, colsFull, colsBase, orderCol, limit) {
+  const { data, error } = await db().from(table).select(colsFull).order(orderCol, { ascending: false }).limit(limit);
+  if (error) {
+    if (isMissingSchemaError(error)) {
+      const { data: data2, error: error2 } = await db().from(table).select(colsBase).order(orderCol, { ascending: false }).limit(limit);
+      if (error2) {
+        if (!isMissingSchemaError(error2)) console.error(`❌ getActionLog (${table}):`, error2.message);
+        return [];
+      }
+      return data2 || [];
+    }
+    console.error(`❌ getActionLog (${table}):`, error.message);
+    return [];
+  }
+  return data || [];
+}
+
+function campaignLabel(c) {
+  const msg = (c.message || "").replace(/<[^>]+>/g, "").trim();
+  if (msg) return msg.slice(0, 50) + (msg.length > 50 ? "…" : "");
+  return c.type === "sequence" ? "Sequência sem mensagem" : "Campanha sem mensagem";
+}
+
+// Função pura (sem I/O) — recebe as linhas cruas das 3 tabelas e devolve o
+// feed cronológico de eventos. Separada da busca no banco só pra ficar fácil
+// de testar sem precisar de um Supabase de verdade.
+function buildActionEvents(campaigns, scheduled, templates, limit = 50) {
+  const events = [];
+  for (const c of campaigns) {
+    const label = campaignLabel(c);
+    if (c.created_by)  events.push({ at: c.created_at, by: c.created_by,  action: "created",  entity: "campaign", label });
+    if (c.paused_by)   events.push({ at: c.updated_at, by: c.paused_by,   action: "paused",   entity: "campaign", label });
+    if (c.canceled_by) events.push({ at: c.updated_at, by: c.canceled_by, action: "canceled", entity: "campaign", label });
+  }
+  for (const s of scheduled) {
+    const label = s.label || "Agendamento sem nome";
+    if (s.created_by)  events.push({ at: s.created_at, by: s.created_by,  action: "created",  entity: "scheduled", label });
+    if (s.canceled_by) events.push({ at: s.updated_at, by: s.canceled_by, action: "canceled", entity: "scheduled", label });
+  }
+  for (const t of templates) {
+    if (t.created_by) events.push({ at: t.created_at, by: t.created_by, action: "created", entity: "template", label: t.name });
+  }
+
+  return events
+    .filter(e => e.at && e.by)
+    .sort((a, b) => new Date(b.at) - new Date(a.at))
+    .slice(0, limit);
+}
+
+async function getActionLog(limit = 50) {
+  if (!enabled()) return [];
+
+  const [campaigns, scheduled, templates] = await Promise.all([
+    selectForActionLog(
+      "dops_campaigns",
+      "id, type, message, created_at, updated_at, created_by, canceled_by, paused_by",
+      "id, type, message, created_at, updated_at",
+      "updated_at", limit
+    ),
+    selectForActionLog(
+      "dops_scheduled",
+      "id, label, created_at, updated_at, created_by, canceled_by",
+      "id, label, created_at, updated_at",
+      "updated_at", limit
+    ),
+    selectForActionLog(
+      "dops_templates",
+      "id, name, created_at, created_by",
+      "id, name, created_at",
+      "created_at", limit
+    ),
+  ]);
+
+  return buildActionEvents(campaigns, scheduled, templates, limit);
+}
+
 module.exports = {
   enabled,
   // bots
@@ -1815,4 +1896,5 @@ module.exports = {
   getDodgeLeaderboard, submitDodgeScore,
   getOsuLeaderboard, submitOsuScore,
   getOverallLeaderboard, computeOverallPoints,
+  getActionLog, buildActionEvents,
 };

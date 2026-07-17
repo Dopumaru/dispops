@@ -157,10 +157,10 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
     }
   }, [campaignId])
 
-  // Poll rápido (3s) enquanto running/paused, mais lento quando aguardando início
+  // Poll rápido (5s) enquanto running/paused, mais lento quando aguardando início
   useEffect(() => {
     fetchStats()
-    intervalRef.current = setInterval(fetchStats, 3000)
+    intervalRef.current = setInterval(fetchStats, 5000)
     return () => clearInterval(intervalRef.current)
   }, [fetchStats])
 
@@ -1067,6 +1067,8 @@ export function Scheduled({ toast, registerNew }) {
   const [availableStatuses, setAvailableStatuses] = useState([])
   const [contactsLoading, setContactsLoading] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [checkingBotHealth, setCheckingBotHealth] = useState(false)
+  const [botHealthWarning, setBotHealthWarning] = useState(null)
   const fileRef    = useRef()
   const pollRef    = useRef()
 
@@ -1226,7 +1228,7 @@ export function Scheduled({ toast, registerNew }) {
     setList(l => l.map(s => s.id === id ? { ...s, message: updated.message, buttons: updated.buttons } : s))
   }
 
-  function create(e) {
+  async function create(e) {
     e.preventDefault()
     if (form.leadsSource === 'list' && !form.listId) { toast('Selecione uma lista', 'err'); return }
     if (form.leadsSource === 'contacts' && !bots.find(b => b.id === form.botId)?.workspace_id) { toast('Bot sem workspace vinculado', 'err'); return }
@@ -1236,6 +1238,19 @@ export function Scheduled({ toast, registerNew }) {
       )
       if (!ok) return
     }
+
+    // Mesma checagem feita em Disparos — detecta token revogado/bloqueado antes
+    // de agendar. Best-effort: se a checagem falhar, não impede o agendamento.
+    setBotHealthWarning(null)
+    setCheckingBotHealth(true)
+    try {
+      const health = await api.getBotHealth(form.botId)
+      if (!health.healthy) {
+        setBotHealthWarning(`O Telegram recusou o bot (${health.reason || 'motivo desconhecido'}) — o token pode estar revogado ou o bot removido. Confira antes de agendar.`)
+      }
+    } catch { /* checagem é best-effort, não impede o agendamento */ }
+    finally { setCheckingBotHealth(false) }
+
     setConfirmOpen(true)
   }
 
@@ -1642,8 +1657,8 @@ export function Scheduled({ toast, registerNew }) {
 
         <div className="modal-footer">
           <button type="button" className="btn btn-ghost" onClick={() => setModal(false)}>Cancelar</button>
-          <button type="submit" form="sched-form" className="btn btn-primary" disabled={loading}>
-            {loading ? 'Salvando...' : <><Calendar size={14} /> Agendar</>}
+          <button type="submit" form="sched-form" className="btn btn-primary" disabled={loading || checkingBotHealth}>
+            {loading ? 'Salvando...' : checkingBotHealth ? 'Verificando bot...' : <><Calendar size={14} /> Agendar</>}
           </button>
         </div>
       </div>
@@ -1676,6 +1691,7 @@ export function Scheduled({ toast, registerNew }) {
       confirming={loading}
       onConfirm={confirmAndCreate}
       onClose={() => setConfirmOpen(false)}
+      warning={botHealthWarning}
       rows={[
         { label: 'Bot', value: bots.find(b => b.id === form.botId)?.name || '—' },
         { label: 'Tipo de mensagem', value: FILE_TYPE_LABEL[form.type] || form.type },
