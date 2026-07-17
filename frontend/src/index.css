@@ -90,7 +90,17 @@ html, body {
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   box-shadow: var(--shadow-sm);
-  z-index: 50;
+  /* Sempre acima do menu lateral (z-index 90) e do seu overlay (89) — no
+     mobile o menu é fixo com top:0 e cobre geometricamente a área da
+     topbar (mesmo onde não desenha nada visível), então sem isso o botão
+     de hambúrguer ficava atrás do menu e não dava pra fechá-lo clicando
+     nele de novo. */
+  z-index: 100;
+  /* Item de grid (grid-column:1/-1) sem min-width:0 encolhe só até o
+     min-content do próprio conteúdo (nowrap por padrão) — no mobile isso
+     estourava a única coluna da página inteira pra caber os botões da
+     topbar sem quebrar linha, empurrando todo o conteúdo pra fora da tela. */
+  min-width: 0;
 }
 
 .topbar-brand {
@@ -295,7 +305,11 @@ html, body {
 .sidebar-overlay {
   display: none;
   position: fixed;
-  inset: 0;
+  /* Começa abaixo da topbar (não usa inset:0) pra nunca cobrir o botão de
+     hambúrguer — antes ficava por cima dele (z-index maior que a topbar) e
+     era impossível fechar o menu clicando nele de novo, só tocando fora. */
+  top: var(--topbar-h);
+  left: 0; right: 0; bottom: 0;
   background: rgba(0,0,0,0.6);
   backdrop-filter: blur(3px);
   z-index: 89;
@@ -309,6 +323,11 @@ html, body {
 .main {
   overflow-y: auto;
   background: var(--bg);
+  /* Item de grid sem min-width:0 encolhe só até o min-content dos filhos
+     (nunca menos) — se algum descendente tiver uma largura mínima maior
+     que a coluna da grid, .main "estoura" pra caber nele, empurrando
+     conteúdo pra fora da tela visível no mobile. */
+  min-width: 0;
 }
 
 .page {
@@ -1147,6 +1166,8 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   }
 
   .topbar-page-label { display: none; }
+  .cmdk-hint { display: none; }
+  .topbar-right { gap: 6px; }
 
   .sidebar {
     position: fixed;
@@ -1371,7 +1392,14 @@ tr:hover .row-actions,
 /* ═══════════════════════════════════════
    SIDEBAR — indicador ativo deslizante
 ═══════════════════════════════════════ */
-.sidebar { position: relative; }
+/* Só em telas ≥769px: no mobile o breakpoint acima já define
+   .sidebar { position: fixed } pra virar um menu flutuante — sem esse
+   guard, esta regra (sem media query, mais abaixo no arquivo) sempre
+   vencia a cascata e forçava position:relative de volta, quebrando todo
+   o grid da página no mobile (conteúdo empurrado pra fora da tela). */
+@media (min-width: 769px) {
+  .sidebar { position: relative; }
+}
 
 .nav-active-indicator {
   position: absolute;
