@@ -255,7 +255,9 @@ export function Settings({ settings, updateSetting }) {
                     { value: '5', label: '5s' },
                     { value: '8', label: '8s' },
                     { value: '15', label: '15s' },
+                    { value: '20', label: '20s' },
                     { value: '30', label: '30s' },
+                    { value: '60', label: '60s' },
                   ]}
                 />
               }

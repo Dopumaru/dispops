@@ -19,7 +19,7 @@ const DEFAULTS = {
   confirmBeforeCancel: true,
   defaultRatePerSecond: 10,
   autoRefreshActive: true,
-  autoRefreshInterval: 8,       // segundos
+  autoRefreshInterval: 20,      // segundos — padrão mais conservador pra reduzir carga no banco quando várias pessoas usam o painel ao mesmo tempo
 
   // Interface
   tableDensity: 'comfortable',  // comfortable | compact
