@@ -846,7 +846,7 @@ function ScheduleCalendar({
             return (
               <div key={s.bot_id} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
                 <div style={{ width: 10, height: 10, borderRadius: 3, background: color }} />
-                <span style={{ color }}>@{s.bot_username || (s.bot_id || '').slice(0,8)}</span>
+                <span style={{ color }}>@{s.bot_username || String(s.bot_id ?? '').slice(0,8)}</span>
               </div>
             )
           })}
@@ -864,8 +864,11 @@ function ScheduleCalendar({
         </div>
       </div>
 
-      {/* Grid de dias */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 10 }}>
+      {/* Grid de dias — rola na horizontal se a tela for estreita demais pras 7 colunas
+          (cada dia tem um conteúdo mínimo: círculo da data + rótulo, não dá pra espremer
+          mais que isso sem cortar, então vira scroll em vez de estourar a página). */}
+      <div className="cal-week-scroll">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(100px, 1fr))', gap: 10, minWidth: 700 }}>
         {days.map((day, di) => {
           const isToday  = calSameDay(day, today)
           const isPast   = day < today && !isToday
@@ -928,6 +931,7 @@ function ScheduleCalendar({
             </div>
           )
         })}
+        </div>
       </div>
 
       {/* Painel de detalhes */}
