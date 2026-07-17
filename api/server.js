@@ -710,6 +710,28 @@ app.delete('/api/bots/:id', requireAuth, async (req, res) => {
   }
 })
 
+// ── Verificação de saúde do bot — detecta token revogado/bloqueado ANTES de
+// começar um disparo, em vez de só descobrir no meio do envio ─────────────
+app.get('/api/bots/:id/health', requireAuth, async (req, res) => {
+  try {
+    const bot = await db.getBot(req.params.id)
+    if (!bot) return res.status(404).json({ ok: false, error: 'Bot não encontrado' })
+    const tgBot = new TelegramBot(bot.token, { polling: false })
+    try {
+      const me = await tgBot.getMe()
+      return res.json({ ok: true, healthy: true, username: me.username })
+    } catch (err) {
+      const statusCode  = err?.response?.statusCode || null
+      const description = err?.response?.body?.description || err.message
+      log.warn('API', 'Bot com problema de saúde detectado', { bot: bot.name, statusCode, description })
+      return res.json({ ok: true, healthy: false, statusCode, reason: description })
+    }
+  } catch (e) {
+    log.error('API', 'GET /api/bots/:id/health', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 // ── Liberar lock preso de um bot (emergência) ─────────────────────────────────────────────
 app.post('/api/bots/:id/release-lock', requireAuth, async (req, res) => {
   try {
@@ -1933,6 +1955,18 @@ app.get('/api/minigames/overall', requireAuth, async (req, res) => {
     return res.json({ ok: true, leaderboard })
   } catch (e) {
     log.error('API', 'GET /api/minigames/overall', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Histórico de ações — "quem fez o quê" em campanhas, agendamentos e templates ─────────
+app.get('/api/history/actions', requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit) || 50, 200)
+    const events = await db.getActionLog(limit)
+    return res.json({ ok: true, events })
+  } catch (e) {
+    log.error('API', 'GET /api/history/actions', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })

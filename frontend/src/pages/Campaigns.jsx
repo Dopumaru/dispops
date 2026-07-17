@@ -921,6 +921,8 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [trackClicks, setTrackClicks]     = useState(false)
   const [buttons, setButtons] = useState([])
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [checkingBotHealth, setCheckingBotHealth] = useState(false)
+  const [botHealthWarning, setBotHealthWarning] = useState(null)
 
   // leads source: 'csv' | 'sheets' | 'list'
   const [leadsSource, setLeadsSource]   = useState('list')
@@ -1214,7 +1216,7 @@ useEffect(() => {
   }, [form.botId, form.fileType, form.message, form.fileUrl, leadsSource, listId, selectedList])
   const hasBlockingErrors = Object.keys(formErrors).length > 0
 
-  function openConfirm() {
+  async function openConfirm() {
     if (!form.botId) { toast('Selecione um bot', 'err'); return }
     if (leadsSource === 'list') {
       if (!listId) { toast('Selecione uma lista', 'err'); return }
@@ -1222,6 +1224,21 @@ useEffect(() => {
       if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
     }
     if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
+
+    // Verifica se o token do bot ainda está válido ANTES de abrir a confirmação —
+    // evita descobrir um token revogado/bloqueado só depois de já ter começado o
+    // envio. Se a checagem falhar por qualquer motivo (rede, timeout), não bloqueia
+    // o disparo — é só um alerta a mais, não uma trava.
+    setBotHealthWarning(null)
+    setCheckingBotHealth(true)
+    try {
+      const health = await api.getBotHealth(form.botId)
+      if (!health.healthy) {
+        setBotHealthWarning(`O Telegram recusou o bot (${health.reason || 'motivo desconhecido'}) — o token pode estar revogado ou o bot removido. Confira antes de disparar.`)
+      }
+    } catch { /* checagem é best-effort, não impede o disparo */ }
+    finally { setCheckingBotHealth(false) }
+
     setConfirmOpen(true)
   }
 
@@ -1583,8 +1600,8 @@ useEffect(() => {
                 Testar variantes (A/B)
               </button>
 
-              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading || hasBlockingErrors} onClick={openConfirm}>
-                {loading ? 'Enfileirando...' : <><Send size={14} /> Disparar agora</>}
+              <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading || hasBlockingErrors || checkingBotHealth} onClick={openConfirm}>
+                {loading ? 'Enfileirando...' : checkingBotHealth ? 'Verificando bot...' : <><Send size={14} /> Disparar agora</>}
               </button>
 
               {confirmOpen && (
@@ -1594,6 +1611,7 @@ useEffect(() => {
                   confirming={loading}
                   onConfirm={confirmAndSubmit}
                   onClose={() => setConfirmOpen(false)}
+                  warning={botHealthWarning}
                   rows={[
                     { label: 'Bot', value: selectedBot ? `${selectedBot.name}${selectedBot.username ? ` (@${selectedBot.username})` : ''}` : '—' },
                     { label: 'Tipo de mensagem', value: FILE_TYPE_LABEL[form.fileType] || form.fileType },

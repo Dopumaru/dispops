@@ -42,6 +42,7 @@ export const api = {
   getFileUrl:      (botId, fileId)       => req('GET',   `/api/bots/${botId}/file-url?file_id=${encodeURIComponent(fileId)}`),
   deleteBot:      (id)   => req('DELETE', `/api/bots/${id}`),
   releaseBotLock: (id)   => req('POST',   `/api/bots/${id}/release-lock`),
+  getBotHealth:   (id)   => req('GET',    `/api/bots/${id}/health`),
 
   // Planilhas cadastradas
   listSheets:   ()     => req('GET',    '/api/sheets'),
@@ -77,6 +78,9 @@ export const api = {
   // Dashboard
   getDashboard: () => req('GET', '/api/dashboard'),
   getWorkspaceHealth: () => req('GET', '/api/dashboard/workspace-health'),
+
+  // Histórico de ações (quem criou/cancelou/pausou o quê)
+  getActionLog: (limit = 50) => req('GET', `/api/history/actions?limit=${limit}`),
 
   // Placares dos minigames do DeskPet
   getPingpongLeaderboard: () => req('GET', '/api/pingpong/leaderboard'),
