@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import {
   Volume2, VolumeX, Video, VideoOff, Bot as PetIcon, BellRing,
-  StopCircle, Gauge, RefreshCw, Table2, Zap, User,
+  StopCircle, Gauge, RefreshCw, Table2, Zap, User, Trophy,
 } from 'lucide-react'
+import { DeskPetPanel } from '../components/DeskPetPanel'
 
 function Toggle({ checked, onChange }) {
   return (
@@ -114,8 +116,10 @@ function requestNotificationPermission(enable, updateSetting) {
 }
 
 export function Settings({ settings, updateSetting }) {
+  const [showDeskPetPanel, setShowDeskPetPanel] = useState(false)
   return (
     <div className="page">
+      {showDeskPetPanel && <DeskPetPanel onClose={() => setShowDeskPetPanel(false)} />}
       <div className="section-header">
         <div className="section-title">Configurações do sistema</div>
       </div>
@@ -144,6 +148,16 @@ export function Settings({ settings, updateSetting }) {
             title="DeskPet"
             description="Bichinho decorativo que anda pela tela"
             control={<Toggle checked={settings.deskpetEnabled} onChange={v => updateSetting('deskpetEnabled', v)} />}
+          />
+          <SettingCard
+            icon={Trophy}
+            title="Conquistas e placares do DeskPet"
+            description="Acessórios desbloqueáveis e ranking dos minigames"
+            control={
+              <button className="btn btn-ghost btn-sm" onClick={() => setShowDeskPetPanel(true)}>
+                Ver
+              </button>
+            }
           />
           <SettingCard
             icon={Zap}

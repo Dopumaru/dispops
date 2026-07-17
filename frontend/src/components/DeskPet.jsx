@@ -16,7 +16,7 @@ function getFaceExpression(reaction) {
   }
 }
 
-const ACCESSORIES = [
+export const ACCESSORIES = [
   { value: null,         weight: 30 },
   { value: 'cap',        weight: 12 },
   { value: 'scarf',      weight: 10 },
@@ -28,7 +28,7 @@ const ACCESSORIES = [
 ]
 
 // Acessórios de época — só entram no sorteio durante o período do ano certo.
-function getSeasonalAccessories() {
+export function getSeasonalAccessories() {
   const now = new Date()
   const month = now.getMonth() // 0 = jan
   const extra = []
@@ -40,20 +40,20 @@ function getSeasonalAccessories() {
 // Acessórios desbloqueados por marco (mensagens enviadas no total). Ficam de
 // fora do sorteio até a marca ser atingida; depois de desbloqueado, o
 // navegador guarda isso pra sempre (não "tranca" de novo).
-const MILESTONE_ACCESSORIES = [
+export const MILESTONE_ACCESSORIES = [
   { value: 'medal',  weight: 6, threshold: 1000   },
   { value: 'trophy', weight: 4, threshold: 10000  },
 ]
-const UNLOCKED_STORAGE_KEY = 'dispops:deskpet-unlocked'
+export const UNLOCKED_STORAGE_KEY = 'dispops:deskpet-unlocked'
 
-function loadUnlocked() {
+export function loadUnlocked() {
   try { return JSON.parse(localStorage.getItem(UNLOCKED_STORAGE_KEY)) || {} } catch { return {} }
 }
 function saveUnlocked(unlocked) {
   try { localStorage.setItem(UNLOCKED_STORAGE_KEY, JSON.stringify(unlocked)) } catch {}
 }
 
-const VEHICLES = [
+export const VEHICLES = [
   { value: 'skating',    weight: 22, speed: 0.11,  minMs: 8000, maxMs: 14000 },
   { value: 'biking',     weight: 16, speed: 0.085, minMs: 9000, maxMs: 16000 },
   { value: 'scootering', weight: 16, speed: 0.13,  minMs: 7000, maxMs: 12000 },
@@ -96,6 +96,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const [paddleX, setPaddleX] = useState(null) // posição do mouse (raquete do jogador)
   const [ppScore, setPpScore] = useState(0)
   const [paddleHit, setPaddleHit] = useState(false)
+  const [paddleHitId, setPaddleHitId] = useState(0) // muda a cada rebatida — usado como key pro flash de impacto reiniciar certinho
   const [ppBest, setPpBest] = useState(() => {
     try { return parseInt(localStorage.getItem('dispops:pingpong-best')) || 0 } catch { return 0 }
   })
@@ -124,6 +125,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   const [accessory, setAccessory] = useState(null)
   const [unlocked, setUnlocked] = useState(loadUnlocked)
   const [leaderboard, setLeaderboard] = useState([])
+  const [dodgeLeaderboard, setDodgeLeaderboard] = useState([])
+  const [osuLeaderboard, setOsuLeaderboard] = useState([])
   const lastNotifIdRef = useRef(null)
   const rafRef = useRef()
   const dragOffset = useRef({ x: 0, y: 0 })
@@ -149,10 +152,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     setPos({ x: 40, y: window.innerHeight - 40 })
   }, [])
 
-  // Busca o placar geral uma vez ao montar, pra já mostrar o topo assim que
-  // alguém começar a jogar, sem precisar esperar bater um recorde primeiro.
+  // Busca os placares gerais uma vez ao montar, pra já mostrar o topo assim
+  // que alguém começar a jogar, sem precisar esperar bater um recorde primeiro.
   useEffect(() => {
     api.getPingpongLeaderboard().then(d => setLeaderboard(d.leaderboard || [])).catch(() => {})
+    api.getDodgeLeaderboard().then(d => setDodgeLeaderboard(d.leaderboard || [])).catch(() => {})
+    api.getOsuLeaderboard().then(d => setOsuLeaderboard(d.leaderboard || [])).catch(() => {})
   }, [])
 
   useEffect(() => { posRef.current = pos }, [pos])
@@ -415,6 +420,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             setDodgeBest(prevBest => {
               if (rounded > prevBest) {
                 try { localStorage.setItem('dispops:dodge-best', String(rounded)) } catch {}
+                // Manda pro placar geral (se a pessoa tiver preenchido o nome em
+                // Configurações) — silencioso, é só cosmético.
+                api.submitDodgeScore(rounded)
+                  .then(() => api.getDodgeLeaderboard())
+                  .then(d => setDodgeLeaderboard(d.leaderboard || []))
+                  .catch(() => {})
                 return rounded
               }
               return prevBest
@@ -588,8 +599,9 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   // colisão da bolinha com a raquete de cima (o próprio DeskPet).
   function triggerPaddleHit() {
     setPaddleHit(true)
+    setPaddleHitId(id => id + 1)
     if (paddleHitTimerRef.current) clearTimeout(paddleHitTimerRef.current)
-    paddleHitTimerRef.current = setTimeout(() => setPaddleHit(false), 170)
+    paddleHitTimerRef.current = setTimeout(() => setPaddleHit(false), 220)
   }
 
   // Dispara um pulo — às vezes parado (pulinho no lugar), às vezes um salto
@@ -693,6 +705,10 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     setOsuBest(prevBest => {
       if (combo > prevBest) {
         try { localStorage.setItem('dispops:osu-best', String(combo)) } catch {}
+        api.submitOsuScore(combo)
+          .then(() => api.getOsuLeaderboard())
+          .then(d => setOsuLeaderboard(d.leaderboard || []))
+          .catch(() => {})
         return combo
       }
       return prevBest
@@ -818,6 +834,10 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
 
   if (!pos) return null
 
+  // Skin dourada: desbloqueada junto com o troféu (marco de 10.000 envios) —
+  // reaproveita o mesmo sistema de desbloqueio dos acessórios de marco.
+  const petColor = unlocked.trophy ? '#facc15' : '#3b82f6'
+
   const isAirborne = mode === 'dragging' || mode === 'falling' || mode === 'thrown'
   const isSleeping = mode === 'sleeping'
   const isPlayingPingpong = mode === 'pingpong'
@@ -885,6 +905,11 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           }}>
             <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{(dodgeScore / 1000).toFixed(1)}s</div>
             <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {(dodgeBest / 1000).toFixed(1)}s</div>
+            {dodgeLeaderboard[0] && (
+              <div style={{ fontSize: 10, opacity: 0.75 }}>
+                🏆 {dodgeLeaderboard[0].operator_name}: {(dodgeLeaderboard[0].best_score / 1000).toFixed(1)}s
+              </div>
+            )}
           </div>
         </>
       )}
@@ -915,6 +940,11 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           }}>
             <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{osuCombo}</div>
             <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {osuBest}</div>
+            {osuLeaderboard[0] && (
+              <div style={{ fontSize: 10, opacity: 0.75 }}>
+                🏆 {osuLeaderboard[0].operator_name}: {osuLeaderboard[0].best_score}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1066,76 +1096,76 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             {/* ── Veículos (desenhados atrás do corpo) ── */}
             {mode === 'skating' && (
               <g>
-                <rect x="2" y="30" width="36" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
-                <circle cx="9"  cy="34" r="2.4" fill="#3b82f6" />
-                <circle cx="31" cy="34" r="2.4" fill="#3b82f6" />
+                <rect x="2" y="30" width="36" height="3" rx="1.5" fill="#0f1424" stroke={petColor} strokeWidth="1" />
+                <circle cx="9"  cy="34" r="2.4" fill={petColor} />
+                <circle cx="31" cy="34" r="2.4" fill={petColor} />
               </g>
             )}
             {mode === 'scootering' && (
               <g>
-                <rect x="4" y="29" width="28" height="3" rx="1.5" fill="#0f1424" stroke="#3b82f6" strokeWidth="1" />
-                <line x1="6" y1="29" x2="6" y2="10" stroke="#3b82f6" strokeWidth="2" />
-                <line x1="1" y1="9" x2="11" y2="9" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" />
-                <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
-                <circle cx="30" cy="34" r="2.6" fill="#3b82f6" />
+                <rect x="4" y="29" width="28" height="3" rx="1.5" fill="#0f1424" stroke={petColor} strokeWidth="1" />
+                <line x1="6" y1="29" x2="6" y2="10" stroke={petColor} strokeWidth="2" />
+                <line x1="1" y1="9" x2="11" y2="9" stroke={petColor} strokeWidth="2" strokeLinecap="round" />
+                <circle cx="8"  cy="34" r="2.6" fill={petColor} />
+                <circle cx="30" cy="34" r="2.6" fill={petColor} />
               </g>
             )}
             {mode === 'biking' && (
               <g>
-                <circle cx="8"  cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
-                <circle cx="32" cy="30" r="6" fill="none" stroke="#3b82f6" strokeWidth="2" />
-                <line x1="8" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
-                <line x1="32" y1="30" x2="20" y2="18" stroke="#3b82f6" strokeWidth="2" />
-                <line x1="20" y1="18" x2="20" y2="30" stroke="#3b82f6" strokeWidth="2" />
+                <circle cx="8"  cy="30" r="6" fill="none" stroke={petColor} strokeWidth="2" />
+                <circle cx="32" cy="30" r="6" fill="none" stroke={petColor} strokeWidth="2" />
+                <line x1="8" y1="30" x2="20" y2="18" stroke={petColor} strokeWidth="2" />
+                <line x1="32" y1="30" x2="20" y2="18" stroke={petColor} strokeWidth="2" />
+                <line x1="20" y1="18" x2="20" y2="30" stroke={petColor} strokeWidth="2" />
               </g>
             )}
             {mode === 'cart' && (
               <g>
-                <rect x="1" y="24" width="38" height="8" rx="2" fill="#0f1424" stroke="#3b82f6" strokeWidth="1.5" />
-                <circle cx="8"  cy="34" r="2.6" fill="#3b82f6" />
-                <circle cx="32" cy="34" r="2.6" fill="#3b82f6" />
+                <rect x="1" y="24" width="38" height="8" rx="2" fill="#0f1424" stroke={petColor} strokeWidth="1.5" />
+                <circle cx="8"  cy="34" r="2.6" fill={petColor} />
+                <circle cx="32" cy="34" r="2.6" fill={petColor} />
               </g>
             )}
 
-            <rect className={isWalkingInPlace ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-            <rect className={isWalkingInPlace ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill="#3b82f6" />
-            <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke="#3b82f6" strokeWidth="1.5" />
+            <rect className={isWalkingInPlace ? 'dp-leg dp-leg-a' : (isAirborne ? 'dp-leg dp-leg-panic-a' : '')} x="10" y="24" width="5" height="8" rx="2" fill={petColor} />
+            <rect className={isWalkingInPlace ? 'dp-leg dp-leg-b' : (isAirborne ? 'dp-leg dp-leg-panic-b' : '')} x="25" y="24" width="5" height="8" rx="2" fill={petColor} />
+            <rect x="4" y="8" width="32" height="20" rx="9" fill="#1a1f36" stroke={petColor} strokeWidth="1.5" />
             <line x1="20" y1="8" x2="20" y2="2" stroke="#1a1f36" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="20" cy="2" r="2.4" fill="#3b82f6" className="dp-blink" />
-            <circle cx="7" cy="18" r="2.2" fill="#3b82f6" opacity="0.7" />
+            <circle cx="20" cy="2" r="2.4" fill={petColor} className="dp-blink" />
+            <circle cx="7" cy="18" r="2.2" fill={petColor} opacity="0.7" />
 
             {/* ── Olho: muda de forma conforme a expressão da reação atual ── */}
             {(face.eye === 'normal' || face.eye === 'wide') && (
               <>
                 <circle cx="27" cy="17" r={face.eye === 'wide' ? 3.6 : 3.2} fill="#fff" />
-                <circle cx="28" cy="17" r={face.eye === 'wide' ? 1.9 : 1.6} fill="#3b82f6" />
+                <circle cx="28" cy="17" r={face.eye === 'wide' ? 1.9 : 1.6} fill={petColor} />
               </>
             )}
             {face.eye === 'happy' && (
-              <path d="M24 17.5 Q27 14 30 17.5" fill="none" stroke="#3b82f6" strokeWidth="1.6" strokeLinecap="round" />
+              <path d="M24 17.5 Q27 14 30 17.5" fill="none" stroke={petColor} strokeWidth="1.6" strokeLinecap="round" />
             )}
             {face.eye === 'sad' && (
               <>
-                <line x1="24" y1="14.5" x2="29.5" y2="13.2" stroke="#3b82f6" strokeWidth="1.3" strokeLinecap="round" />
-                <path d="M24.5 17.8 Q27 20.3 29.5 17.8" fill="none" stroke="#3b82f6" strokeWidth="1.6" strokeLinecap="round" />
+                <line x1="24" y1="14.5" x2="29.5" y2="13.2" stroke={petColor} strokeWidth="1.3" strokeLinecap="round" />
+                <path d="M24.5 17.8 Q27 20.3 29.5 17.8" fill="none" stroke={petColor} strokeWidth="1.6" strokeLinecap="round" />
               </>
             )}
 
             {/* ── Boca: acompanha a expressão junto com o olho ── */}
             {face.mouth === 'neutral' && (
-              <path d="M23 21.5 Q25.5 22.6 28 21.3" stroke="#3b82f6" strokeWidth="1" fill="none" strokeLinecap="round" opacity="0.55" />
+              <path d="M23 21.5 Q25.5 22.6 28 21.3" stroke={petColor} strokeWidth="1" fill="none" strokeLinecap="round" opacity="0.55" />
             )}
             {face.mouth === 'smile' && (
-              <path d="M22.5 21 Q25.5 24.5 28.5 20.8" stroke="#3b82f6" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+              <path d="M22.5 21 Q25.5 24.5 28.5 20.8" stroke={petColor} strokeWidth="1.3" fill="none" strokeLinecap="round" />
             )}
             {face.mouth === 'smileBig' && (
-              <path d="M21.5 20.5 Q25.5 26.5 29.5 20.3 Q25.5 23.3 21.5 20.5" fill="#3b82f6" opacity="0.9" />
+              <path d="M21.5 20.5 Q25.5 26.5 29.5 20.3 Q25.5 23.3 21.5 20.5" fill={petColor} opacity="0.9" />
             )}
             {face.mouth === 'frown' && (
-              <path d="M22.5 23.2 Q25.5 20.2 28.5 23" stroke="#3b82f6" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+              <path d="M22.5 23.2 Q25.5 20.2 28.5 23" stroke={petColor} strokeWidth="1.3" fill="none" strokeLinecap="round" />
             )}
             {face.mouth === 'o' && (
-              <circle cx="25.5" cy="21.8" r="1.5" fill="#3b82f6" opacity="0.85" />
+              <circle cx="25.5" cy="21.8" r="1.5" fill={petColor} opacity="0.85" />
             )}
             {face.sparkle && (
               <g opacity="0.9">
@@ -1147,10 +1177,15 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
 
             {/* ── Raquete: só aparece durante o ping-pong, rebate no instante do contato ── */}
             {isPlayingPingpong && (
-              <g className={`dp-paddle${paddleHit ? ' dp-paddle-swing' : ''}`}>
-                <rect x="28" y="12" width="3" height="9" rx="1.5" fill="#3b82f6" />
-                <ellipse cx="29.5" cy="10.5" rx="4" ry="2.6" fill="#3b82f6" opacity="0.85" />
-              </g>
+              <>
+                <g className={`dp-paddle${paddleHit ? ' dp-paddle-swing' : ''}`}>
+                  <rect x="28" y="12" width="3" height="9" rx="1.5" fill={petColor} />
+                  <ellipse cx="29.5" cy="10.5" rx="4" ry="2.6" fill={petColor} opacity="0.85" />
+                </g>
+                {/* Flash de impacto no instante da rebatida — sem isso o gesto é sutil
+                    demais no tamanho real do pet pra notar a olho nu. */}
+                {paddleHit && <circle key={paddleHitId} className="dp-paddle-flash" cx="29.5" cy="10.5" r="2" fill="none" stroke="#93c5fd" strokeWidth="1.5" />}
+              </>
             )}
 
             {/* ── Acessórios ── */}
@@ -1271,16 +1306,24 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             0%, 100% { transform: translateY(0)     scaleY(1); }
             50%      { transform: translateY(-1.5px) scaleY(1.02); }
           }
-          /* Raquete de ping-pong: parada em repouso, rebate rápido no instante do contato com a bolinha */
+          /* Raquete de ping-pong: parada em repouso, rebate rápido no instante do contato com a bolinha.
+             Ângulo maior e duração um pouco mais longa que o original — no tamanho real do pet (40x34px)
+             o gesto sutil de antes praticamente não dava pra notar a olho nu. */
           .dp-paddle { transform-origin: 29.5px 20px; }
-          .dp-paddle-swing { animation: dpPaddleSwing 0.17s ease-out; }
+          .dp-paddle-swing { animation: dpPaddleSwing 0.22s ease-out; }
           @keyframes dpPaddleSwing {
             0%   { transform: rotate(0deg); }
-            35%  { transform: rotate(-38deg); }
+            35%  { transform: rotate(-58deg); }
             100% { transform: rotate(0deg); }
           }
+          /* Anel de impacto que expande e some no instante exato da rebatida — reforça visualmente o gesto */
+          .dp-paddle-flash { animation: dpPaddleFlash 0.22s ease-out both; }
+          @keyframes dpPaddleFlash {
+            0%   { r: 1.5; opacity: 1; stroke-width: 2; }
+            100% { r: 7;   opacity: 0; stroke-width: 0.5; }
+          }
           /* Corpo reage junto com a rebatida — um recuo bem curto, não confundir com o pulo */
-          .dp-paddle-hit { animation: dpPaddleHitBody 0.17s ease-out; }
+          .dp-paddle-hit { animation: dpPaddleHitBody 0.22s ease-out; }
           @keyframes dpPaddleHitBody {
             0%   { transform: scaleY(1)    translateY(0); }
             40%  { transform: scaleY(0.9)  translateY(1px); }

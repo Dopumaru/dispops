@@ -27,6 +27,8 @@ const { validateTelegramHtml } = require('../shared/htmlValidator')
 const { timingSafeEqualStr } = require('../shared/security')
 const createTemplatesRouter = require('./routes/templates')
 const createPingpongRouter = require('./routes/pingpong')
+const createDodgeRouter = require('./routes/dodge')
+const createOsuRouter = require('./routes/osu')
 
 const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
@@ -1919,8 +1921,21 @@ app.get('/api/dashboard/workspace-health', requireAuth, async (req, res) => {
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
 app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }))
 
-// ── Placar do pingue-pongue (DeskPet) ─────────────────────────────────────────────────────
+// ── Placares dos minigames do DeskPet ─────────────────────────────────────────────────────
 app.use('/api/pingpong', createPingpongRouter({ db, log, requireAuth, getOperator }))
+app.use('/api/dodge', createDodgeRouter({ db, log, requireAuth, getOperator }))
+app.use('/api/osu', createOsuRouter({ db, log, requireAuth, getOperator }))
+
+// GET /api/minigames/overall → ranking geral combinando os 3 minigames (por pontos de colocação)
+app.get('/api/minigames/overall', requireAuth, async (req, res) => {
+  try {
+    const leaderboard = await db.getOverallLeaderboard(10)
+    return res.json({ ok: true, leaderboard })
+  } catch (e) {
+    log.error('API', 'GET /api/minigames/overall', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
 
 // ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
 

@@ -1649,6 +1649,129 @@ async function submitPingpongScore(operatorName, score) {
   return data;
 }
 
+// ── Placar da esquiva do DeskPet (por pessoa, via dops_dodge_scores) ──────────────────────
+// Score = ms sobrevividos na melhor rodada. Mesmo padrão tolerante a schema
+// ausente do ping-pong: tabela pode ainda não existir, aí devolve vazio.
+async function getDodgeLeaderboard(limit = 10) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_dodge_scores")
+    .select("operator_name, best_score, updated_at")
+    .order("best_score", { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ getDodgeLeaderboard:", error.message);
+    return [];
+  }
+  return data || [];
+}
+
+async function submitDodgeScore(operatorName, score) {
+  if (!enabled()) return null;
+  const name = String(operatorName || "").trim().slice(0, 60);
+  if (!name || !Number.isFinite(score) || score <= 0) return null;
+
+  const { data: existing, error: readError } = await db()
+    .from("dops_dodge_scores")
+    .select("best_score")
+    .eq("operator_name", name)
+    .maybeSingle();
+  if (readError) {
+    if (!isMissingSchemaError(readError)) console.error("❌ submitDodgeScore (leitura):", readError.message);
+    return null;
+  }
+  if (existing && existing.best_score >= score) return { operator_name: name, best_score: existing.best_score };
+
+  const { data, error } = await db()
+    .from("dops_dodge_scores")
+    .upsert({ operator_name: name, best_score: score, updated_at: new Date().toISOString() }, { onConflict: "operator_name" })
+    .select()
+    .single();
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ submitDodgeScore (gravação):", error.message);
+    return null;
+  }
+  return data;
+}
+
+// ── Placar da corrida de reação do DeskPet (por pessoa, via dops_osu_scores) ─────────────
+// Score = maior combo (bolinhas acertadas em sequência) numa rodada.
+async function getOsuLeaderboard(limit = 10) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_osu_scores")
+    .select("operator_name, best_score, updated_at")
+    .order("best_score", { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ getOsuLeaderboard:", error.message);
+    return [];
+  }
+  return data || [];
+}
+
+async function submitOsuScore(operatorName, score) {
+  if (!enabled()) return null;
+  const name = String(operatorName || "").trim().slice(0, 60);
+  if (!name || !Number.isFinite(score) || score <= 0) return null;
+
+  const { data: existing, error: readError } = await db()
+    .from("dops_osu_scores")
+    .select("best_score")
+    .eq("operator_name", name)
+    .maybeSingle();
+  if (readError) {
+    if (!isMissingSchemaError(readError)) console.error("❌ submitOsuScore (leitura):", readError.message);
+    return null;
+  }
+  if (existing && existing.best_score >= score) return { operator_name: name, best_score: existing.best_score };
+
+  const { data, error } = await db()
+    .from("dops_osu_scores")
+    .upsert({ operator_name: name, best_score: score, updated_at: new Date().toISOString() }, { onConflict: "operator_name" })
+    .select()
+    .single();
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ submitOsuScore (gravação):", error.message);
+    return null;
+  }
+  return data;
+}
+
+// ── Placar geral do DeskPet — combina os 3 minigames num único ranking ───────────────────
+// As métricas de cada jogo são unidades diferentes (combo vs ms), então não dá
+// pra somar os scores brutos. Em vez disso, cada jogo vira pontos por colocação
+// (1º=10, 2º=9, ... 10º=1, resto=0 — estilo campeonato) e a soma dos 3 define
+// o "geral". Quem só jogou 1 ou 2 dos jogos ainda entra no ranking, só que com
+// menos pontos possíveis.
+// Função pura (sem I/O) — recebe as 3 listas já ordenadas por best_score desc
+// e devolve o ranking combinado por pontos de colocação. Separada da busca no
+// banco só pra ficar fácil de testar sem precisar de um Supabase de verdade.
+function computeOverallPoints(lists, limit = 10) {
+  const points = new Map(); // operator_name -> pontos acumulados
+  for (const list of lists) {
+    list.forEach((entry, i) => {
+      const pts = Math.max(0, 11 - (i + 1)); // 1º=10, 2º=9, ... 10º=1, resto=0
+      if (pts <= 0) return;
+      points.set(entry.operator_name, (points.get(entry.operator_name) || 0) + pts);
+    });
+  }
+  return [...points.entries()]
+    .map(([operator_name, total_points]) => ({ operator_name, total_points }))
+    .sort((a, b) => b.total_points - a.total_points)
+    .slice(0, limit);
+}
+
+async function getOverallLeaderboard(limit = 10) {
+  if (!enabled()) return [];
+  const [pingpong, dodge, osu] = await Promise.all([
+    getPingpongLeaderboard(50),
+    getDodgeLeaderboard(50),
+    getOsuLeaderboard(50),
+  ]);
+  return computeOverallPoints([pingpong, dodge, osu], limit);
+}
+
 module.exports = {
   enabled,
   // bots
@@ -1689,4 +1812,7 @@ module.exports = {
   listWorkspaces, countContacts, upsertContacts, updateContactStatus, listContacts, loadContactLeads, listContactStatuses, restoreContactsFromBlocked,
   // placar do pingue-pongue (DeskPet)
   getPingpongLeaderboard, submitPingpongScore,
+  getDodgeLeaderboard, submitDodgeScore,
+  getOsuLeaderboard, submitOsuScore,
+  getOverallLeaderboard, computeOverallPoints,
 };
