@@ -698,6 +698,15 @@ html, body {
 ═══════════════════════════════════════ */
 .table-wrap { overflow-x: auto; }
 
+/* Calendário semanal do agendamento: em telas estreitas as 7 colunas não
+   cabem sem espremer o conteúdo de cada dia — em vez de cortar, rola na
+   horizontal (mesmo padrão do .table-wrap). */
+.cal-week-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
