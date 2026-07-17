@@ -109,14 +109,18 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   })
   const obstacleIdRef = useRef(0)
   const dodgeStartRef = useRef(0)
-  // ── Corrida de reação: espera o sinal e clica o mais rápido possível ──
-  const [reactionState, setReactionState] = useState(null) // null | 'waiting' | 'go' | 'early' | 'result'
-  const [reactionResultMs, setReactionResultMs] = useState(null)
-  const [reactionBest, setReactionBest] = useState(() => {
-    try { const v = parseInt(localStorage.getItem('dispops:reaction-best')); return Number.isFinite(v) ? v : null } catch { return null }
+  // ── Corrida de reação: bolinhas aparecem em pontos aleatórios da tela e vão
+  // fechando (anel de aproximação, estilo osu!) — clique antes de fechar de
+  // todo. A cada acerto a próxima vem mais rápida; deixar fechar sem clicar
+  // encerra a rodada.
+  const [osuTarget, setOsuTarget] = useState(null) // { id, x, y, size, duration }
+  const [osuCombo, setOsuCombo] = useState(0)
+  const [osuBest, setOsuBest] = useState(() => {
+    try { return parseInt(localStorage.getItem('dispops:osu-best')) || 0 } catch { return 0 }
   })
-  const reactionTimeoutRef = useRef(null)
-  const reactionGoTimeRef = useRef(0)
+  const osuTargetIdRef = useRef(0)
+  const osuComboRef = useRef(0)
+  const osuMissTimeoutRef = useRef(null)
   const [accessory, setAccessory] = useState(null)
   const [unlocked, setUnlocked] = useState(loadUnlocked)
   const [leaderboard, setLeaderboard] = useState([])
@@ -154,6 +158,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   useEffect(() => { posRef.current = pos }, [pos])
   useEffect(() => { ballRef.current = ball }, [ball])
   useEffect(() => { ppScoreRef.current = ppScore }, [ppScore])
+  useEffect(() => { osuComboRef.current = osuCombo }, [osuCombo])
 
   useEffect(() => {
     let last = performance.now()
@@ -386,7 +391,9 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
         const elapsed = now - dodgeStartRef.current
         setDodgeScore(elapsed)
 
-        const diffT = Math.min(1, elapsed / 30000) // dificuldade sobe até os 30s de sobrevivência
+        // Sem teto — sobe pra sempre (raiz quadrada: rápido no começo, depois desacelera
+        // sem nunca estabilizar, então sobreviver mais tempo é sempre mais difícil).
+        const diffT = Math.sqrt(elapsed / 30000)
         const fallSpeed = 0.09 + 0.12 * diffT // px/ms
         const spawnChance = (0.10 + 0.18 * diffT) * (dt / 100)
 
@@ -601,8 +608,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   }
 
   function handleClick() {
-    if (mode === 'reaction') { handleReactionClick(); return }
-    if (mode === 'dragging' || mode === 'pingpong' || mode === 'dodge') return
+    if (mode === 'dragging' || mode === 'pingpong' || mode === 'dodge' || mode === 'reaction') return
     if (mode === 'sleeping') {
       setMode('floor')
       setWalking(true)
@@ -649,54 +655,67 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     setWalking(true)
   }
 
-  // Sorteia o tempo de espera e arma o "JÁ!" — chamada tanto ao entrar no
-  // jogo quanto a cada nova rodada (clicar cedo demais ou no resultado reinicia).
-  function armReactionRound() {
-    setReactionState('waiting')
-    setReactionResultMs(null)
-    if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current)
-    const delay = 1200 + Math.random() * 2600
-    reactionTimeoutRef.current = setTimeout(() => {
-      reactionGoTimeRef.current = performance.now()
-      setReactionState('go')
-    }, delay)
+  // Sorteia posição e tamanho de uma nova bolinha e arma o "miss" automático
+  // pro momento em que o anel de aproximação fechar de vez sem ter sido
+  // clicada. Cada acerto chama de novo com o combo maior — bolinha menor e
+  // fechando mais rápido, ficando progressivamente mais difícil.
+  function spawnOsuTarget(combo) {
+    const w = window.innerWidth, h = window.innerHeight
+    const size = Math.max(14, 26 - combo * 0.3)
+    const duration = Math.max(430, 1400 - combo * 35)
+    const marginX = 50, marginTop = 90, marginBottom = 70
+    const x = marginX + Math.random() * Math.max(1, w - marginX * 2)
+    const y = marginTop + Math.random() * Math.max(1, h - marginTop - marginBottom)
+    const id = osuTargetIdRef.current++
+    setOsuTarget({ id, x, y, size, duration })
+    if (osuMissTimeoutRef.current) clearTimeout(osuMissTimeoutRef.current)
+    osuMissTimeoutRef.current = setTimeout(missOsu, duration)
   }
 
-  function startReaction() {
+  function startOsu() {
     setMode('reaction')
     setWalking(false)
-    armReactionRound()
+    setOsuCombo(0)
+    osuComboRef.current = 0
+    spawnOsuTarget(0)
   }
 
-  function exitReaction() {
-    if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current)
-    setReactionState(null)
+  function exitOsu() {
+    if (osuMissTimeoutRef.current) clearTimeout(osuMissTimeoutRef.current)
+    setOsuTarget(null)
     setMode('floor')
     setWalking(true)
   }
 
-  function handleReactionClick() {
-    if (reactionState === 'waiting') {
-      // Clicou antes do sinal — falso início, reinicia a rodada em instantes
-      if (reactionTimeoutRef.current) clearTimeout(reactionTimeoutRef.current)
-      setReactionState('early')
-      setTimeout(() => armReactionRound(), 1100)
-      return
-    }
-    if (reactionState === 'go') {
-      const ms = Math.round(performance.now() - reactionGoTimeRef.current)
-      setReactionResultMs(ms)
-      setReactionState('result')
-      setReactionBest(prev => {
-        if (prev == null || ms < prev) {
-          try { localStorage.setItem('dispops:reaction-best', String(ms)) } catch {}
-          return ms
-        }
-        return prev
-      })
-      return
-    }
-    if (reactionState === 'result') armReactionRound() // clicar de novo no resultado começa outra rodada
+  // Deixou a bolinha fechar sem clicar — fim de rodada, salva recorde de combo.
+  function missOsu() {
+    const combo = osuComboRef.current
+    setOsuBest(prevBest => {
+      if (combo > prevBest) {
+        try { localStorage.setItem('dispops:osu-best', String(combo)) } catch {}
+        return combo
+      }
+      return prevBest
+    })
+    setOsuTarget(null)
+    setMode('floor')
+    setWalking(true)
+    setReaction('worried')
+    setTimeout(() => setReaction(null), 1400)
+  }
+
+  // Clique em qualquer ponto da tela durante o modo — acerta só se cair
+  // dentro do raio da bolinha atual; clique fora dela não penaliza.
+  function handleOsuClick(e) {
+    if (!osuTarget) return
+    const dx = e.clientX - osuTarget.x
+    const dy = e.clientY - osuTarget.y
+    if (Math.hypot(dx, dy) > osuTarget.size) return
+    if (osuMissTimeoutRef.current) clearTimeout(osuMissTimeoutRef.current)
+    const nextCombo = osuComboRef.current + 1
+    osuComboRef.current = nextCombo
+    setOsuCombo(nextCombo)
+    spawnOsuTarget(nextCombo)
   }
 
   // Encerra o minigame em andamento, seja ele qual for — usado pelo botão
@@ -704,7 +723,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   function endCurrentGame() {
     if (mode === 'pingpong') { setBall(null); setMode('floor'); setWalking(true); ppScoreRef.current = 0; setPpScore(0); return }
     if (mode === 'dodge') { exitDodge(); return }
-    if (mode === 'reaction') { exitReaction(); return }
+    if (mode === 'reaction') { exitOsu(); return }
   }
 
   function handleDoubleClick() {
@@ -818,13 +837,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   // Squash-and-stretch no pulo (prioridade), rebatida no ping-pong, balanço leve de corpo enquanto anda — nunca dois juntos.
   const bodyAnimClass = jumping ? 'dp-jump' : (isPlayingPingpong && paddleHit) ? 'dp-paddle-hit' : (isWalkingInPlace ? 'dp-walk-bob' : '')
   // Expressão facial atual — substitui as reações em emoji por olhos/boca desenhados.
-  // Durante a corrida de reação, a expressão acompanha o estado da rodada em vez da reação ambiente.
-  const reactionGameFace = !isPlayingReaction ? null
-    : reactionState === 'go'     ? { eye: 'wide',  mouth: 'o' }
-    : reactionState === 'early'  ? { eye: 'sad',   mouth: 'frown' }
-    : reactionState === 'result' ? { eye: 'happy', mouth: 'smile' }
-    : { eye: 'normal', mouth: 'neutral' }
-  const face = reactionGameFace || getFaceExpression(reaction)
+  // Durante a corrida de reação o pet fica "de olho" na tela, atento às bolinhas.
+  const face = isPlayingReaction ? { eye: 'wide', mouth: 'neutral' } : getFaceExpression(reaction)
 
   return (
     <>
@@ -874,24 +888,34 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           </div>
         </>
       )}
-      {isPlayingReaction && reactionState === 'go' && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(34,197,94,0.18)', zIndex: 9997, pointerEvents: 'none' }} />
-      )}
       {isPlayingReaction && (
-        <div style={{
-          position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)',
-          zIndex: 9998, pointerEvents: 'none', textAlign: 'center',
-          fontFamily: 'monospace', color: '#facc15', textShadow: '0 0 8px rgba(250,204,21,0.6)',
-        }}>
-          {reactionState === 'waiting' && <div style={{ fontSize: 13 }}>espera o sinal…</div>}
-          {reactionState === 'go' && <div style={{ fontSize: 24, fontWeight: 700, color: '#22c55e' }}>JÁ!</div>}
-          {reactionState === 'early' && <div style={{ fontSize: 13, color: '#ef4444' }}>cedo demais! de novo…</div>}
-          {reactionState === 'result' && (
-            <>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{reactionResultMs}ms</div>
-              <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {reactionBest}ms — clique pra jogar de novo</div>
-            </>
+        <div
+          onClick={handleOsuClick}
+          style={{ position: 'fixed', inset: 0, zIndex: 9990, cursor: 'pointer' }}
+        >
+          {osuTarget && (
+            <svg
+              key={osuTarget.id}
+              style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9991 }}
+            >
+              <circle cx={osuTarget.x} cy={osuTarget.y} r={osuTarget.size} fill="rgba(236,72,153,0.18)" stroke="#ec4899" strokeWidth="2" />
+              {/* Anel de aproximação: começa grande e fecha até o tamanho da bolinha — clique antes dele terminar de fechar */}
+              <circle
+                className="dp-osu-approach"
+                cx={osuTarget.x} cy={osuTarget.y} r={osuTarget.size}
+                fill="none" stroke="#ec4899" strokeWidth="2" opacity="0.8"
+                style={{ transformOrigin: `${osuTarget.x}px ${osuTarget.y}px`, animationDuration: `${osuTarget.duration}ms` }}
+              />
+            </svg>
           )}
+          <div style={{
+            position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)',
+            zIndex: 9998, pointerEvents: 'none', textAlign: 'center',
+            fontFamily: 'monospace', color: '#ec4899', textShadow: '0 0 8px rgba(236,72,153,0.6)',
+          }}>
+            <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{osuCombo}</div>
+            <div style={{ fontSize: 10, opacity: 0.75 }}>seu recorde: {osuBest}</div>
+          </div>
         </div>
       )}
       {(isPlayingPingpong || isPlayingDodge || isPlayingReaction) && (
@@ -901,8 +925,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           style={{
             position: 'fixed', top: 12, right: 16, zIndex: 10000,
             background: 'rgba(11,14,26,0.9)',
-            border: `1px solid ${isPlayingDodge ? '#ef4444' : isPlayingReaction ? '#facc15' : '#3b82f6'}`,
-            color: isPlayingDodge ? '#ef4444' : isPlayingReaction ? '#facc15' : '#3b82f6',
+            border: `1px solid ${isPlayingDodge ? '#ef4444' : isPlayingReaction ? '#ec4899' : '#3b82f6'}`,
+            color: isPlayingDodge ? '#ef4444' : isPlayingReaction ? '#ec4899' : '#3b82f6',
             borderRadius: 8, padding: '5px 12px', fontSize: 12, fontFamily: 'monospace',
             fontWeight: 700, cursor: 'pointer',
           }}
@@ -943,7 +967,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
               Esquiva
             </button>
             <button
-              onClick={() => { setGameMenuOpen(false); startReaction() }}
+              onClick={() => { setGameMenuOpen(false); startOsu() }}
               style={{ background: 'transparent', border: '1px solid #facc15', color: '#facc15', borderRadius: 8, padding: '8px 12px', fontFamily: 'monospace', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
             >
               Corrida de reação
@@ -1261,6 +1285,13 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
             0%   { transform: scaleY(1)    translateY(0); }
             40%  { transform: scaleY(0.9)  translateY(1px); }
             100% { transform: scaleY(1)    translateY(0); }
+          }
+          /* Anel de aproximação da corrida de reação (estilo osu!): começa bem maior
+             que a bolinha e fecha linearmente até o tamanho dela — clique antes disso. */
+          .dp-osu-approach { animation-name: dpOsuApproach; animation-timing-function: linear; animation-fill-mode: both; }
+          @keyframes dpOsuApproach {
+            0%   { transform: scale(2.6); opacity: 0.9; }
+            100% { transform: scale(1);   opacity: 1; }
           }
         `}</style>
       </div>
