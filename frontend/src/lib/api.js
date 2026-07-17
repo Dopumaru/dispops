@@ -78,9 +78,14 @@ export const api = {
   getDashboard: () => req('GET', '/api/dashboard'),
   getWorkspaceHealth: () => req('GET', '/api/dashboard/workspace-health'),
 
-  // Placar do pingue-pongue (DeskPet)
+  // Placares dos minigames do DeskPet
   getPingpongLeaderboard: () => req('GET', '/api/pingpong/leaderboard'),
   submitPingpongScore: (score) => req('POST', '/api/pingpong/score', { score }),
+  getDodgeLeaderboard: () => req('GET', '/api/dodge/leaderboard'),
+  submitDodgeScore: (score) => req('POST', '/api/dodge/score', { score }),
+  getOsuLeaderboard: () => req('GET', '/api/osu/leaderboard'),
+  submitOsuScore: (score) => req('POST', '/api/osu/score', { score }),
+  getOverallLeaderboard: () => req('GET', '/api/minigames/overall'),
 
   // IA — geração de copy
   generateCopy: (prompt, botId) => req('POST', '/api/generate-copy', { prompt, botId }),
