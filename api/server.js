@@ -96,6 +96,23 @@ app.get('/r/:campaignId/:contactId', (req, res) => {
   // Só aceita http(s) — evita virar redirecionador aberto pra esquemas arbitrários
   if (!/^https?:\/\//i.test(target)) return res.status(400).send('invalid target')
 
+  // Se o link veio com assinatura (gerada pelo worker com o INTERNAL_KEY), valida que
+  // bate — impede que alguém monte manualmente um link "/r/x/y?to=qualquer-coisa" usando
+  // o domínio do dispops como redirecionador aberto pra outro site.
+  // Links enviados antes dessa proteção existir (sem "sig") continuam funcionando —
+  // não quebra mensagens já entregues no histórico do Telegram.
+  const sig = req.query.sig
+  if (sig) {
+    const expected = crypto.createHmac('sha256', INTERNAL_KEY)
+      .update(`${campaignId}:${contactId}:${target}`)
+      .digest('hex')
+      .slice(0, 16)
+    const sigBuf = Buffer.from(String(sig))
+    const expBuf = Buffer.from(expected)
+    const valid = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)
+    if (!valid) return res.status(400).send('invalid signature')
+  }
+
   db.recordClick({ campaignId, contactId, url: target, buttonLabel: req.query.btn || null }).catch(() => {})
   return res.redirect(302, target)
 })
