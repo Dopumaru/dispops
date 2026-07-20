@@ -89,6 +89,8 @@ export const api = {
   submitDodgeScore: (score) => req('POST', '/api/dodge/score', { score }),
   getOsuLeaderboard: () => req('GET', '/api/osu/leaderboard'),
   submitOsuScore: (score) => req('POST', '/api/osu/score', { score }),
+  getSinucaLeaderboard: () => req('GET', '/api/sinuca/leaderboard'),
+  submitSinucaScore: (score) => req('POST', '/api/sinuca/score', { score }),
   getOverallLeaderboard: () => req('GET', '/api/minigames/overall'),
 
   // IA — geração de copy

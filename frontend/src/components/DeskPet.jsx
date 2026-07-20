@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
+import { SinucaGame } from './SinucaGame'
 
 // Reações não são mais emoji flutuando — viram uma expressão desenhada no
 // próprio rosto (olho/boca) por um instante. 'text' é a exceção: mantém o
@@ -102,6 +103,8 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
   })
   const ppScoreRef = useRef(0)
   const [gameMenuOpen, setGameMenuOpen] = useState(false) // menu de seleção entre os minigames
+  // Sinuca não usa o loop de movimento do pet (é um modal com física própria em canvas)
+  const [sinucaOpen, setSinucaOpen] = useState(false)
   // ── Esquiva: obstáculos caem, o pet foge de um lado a outro seguindo o mouse ──
   const [obstacles, setObstacles] = useState([])
   const [dodgeScore, setDodgeScore] = useState(0) // ms sobrevividos na rodada atual
@@ -748,6 +751,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
     // mousedown do primeiro clique do duplo-clique (ele já solta uma queda rápida) —
     // não é motivo pra travar o início do jogo.
     if (mode === 'dragging' || mode === 'sleeping') return
+    if (sinucaOpen) return
 
     // Duplo-clique no bichinho (pequeno e em movimento, difícil de acertar de
     // novo pra encerrar) só abre o menu de seleção — encerrar sempre é feito
@@ -1003,6 +1007,12 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
               Corrida de reação
             </button>
             <button
+              onClick={() => { setGameMenuOpen(false); setSinucaOpen(true) }}
+              style={{ background: 'transparent', border: '1px solid #22c55e', color: '#22c55e', borderRadius: 8, padding: '8px 12px', fontFamily: 'monospace', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Sinuca
+            </button>
+            <button
               onClick={() => setGameMenuOpen(false)}
               style={{ background: 'transparent', border: '1px solid #475569', color: '#94a3b8', borderRadius: 8, padding: '6px 12px', fontFamily: 'monospace', fontSize: 12, cursor: 'pointer', marginTop: 4 }}
             >
@@ -1011,6 +1021,7 @@ export function DeskPet({ frequency = 'normal', difficulty = 'normal', notificat
           </div>
         </div>
       )}
+      {sinucaOpen && <SinucaGame onClose={() => setSinucaOpen(false)} />}
       {isSwinging && swingRef.current && (
         <svg style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: 9998 }}>
           <circle cx={(swingRef.current.startX + swingRef.current.targetX) / 2 + 20} cy={15} r="3" fill="#3b82f6" />

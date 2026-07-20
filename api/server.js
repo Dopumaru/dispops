@@ -29,6 +29,7 @@ const createTemplatesRouter = require('./routes/templates')
 const createPingpongRouter = require('./routes/pingpong')
 const createDodgeRouter = require('./routes/dodge')
 const createOsuRouter = require('./routes/osu')
+const createSinucaRouter = require('./routes/sinuca')
 
 const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
@@ -1964,6 +1965,7 @@ app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOpera
 app.use('/api/pingpong', createPingpongRouter({ db, log, requireAuth, getOperator }))
 app.use('/api/dodge', createDodgeRouter({ db, log, requireAuth, getOperator }))
 app.use('/api/osu', createOsuRouter({ db, log, requireAuth, getOperator }))
+app.use('/api/sinuca', createSinucaRouter({ db, log, requireAuth, getOperator }))
 
 // GET /api/minigames/overall → ranking geral combinando os 3 minigames (por pontos de colocação)
 app.get('/api/minigames/overall', requireAuth, async (req, res) => {

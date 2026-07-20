@@ -24,6 +24,7 @@ const GAMES = [
   { key: 'pingpong', label: 'Ping-pong',         color: '#3b82f6', fetch: () => api.getPingpongLeaderboard(), fmt: (e) => String(e.best_score) },
   { key: 'dodge',    label: 'Esquiva',           color: '#ef4444', fetch: () => api.getDodgeLeaderboard(),    fmt: (e) => `${(e.best_score / 1000).toFixed(1)}s` },
   { key: 'osu',      label: 'Corrida de reação', color: '#ec4899', fetch: () => api.getOsuLeaderboard(),      fmt: (e) => String(e.best_score) },
+  { key: 'sinuca',   label: 'Sinuca',            color: '#22c55e', fetch: () => api.getSinucaLeaderboard(),   fmt: (e) => `${e.best_score} bolas` },
 ]
 
 function LeaderboardTab() {
