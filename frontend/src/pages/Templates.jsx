@@ -361,9 +361,10 @@ export function Templates({ toast }) {
             message:  previewItem.message,
             type:     previewItem.fileType || previewItem.file_type,
             file_url: previewItem.fileUrl  || previewItem.file_url,
-            buttons:  previewItem.buttons,
-            label:    previewItem.name,
-            bot_id:   previewItem.bot_id  || null,
+            buttons:      previewItem.buttons,
+            label:        previewItem.name,
+            bot_id:       previewItem.bot_id || null,
+            bot_username: bots.find(b => b.id === previewItem.bot_id)?.username,
           }}
           onClose={() => setPreviewItem(null)}
         />,

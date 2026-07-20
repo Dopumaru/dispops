@@ -735,9 +735,19 @@ export function MessagePreviewModal({ item, onClose }) {
               </div>
               {validBtns.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
-                  {validBtns.map((b, i) => (
-                    <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>{b.text}</div>
-                  ))}
+                  {validBtns.map((b, i) => {
+                    const href = b.type === 'start'
+                      ? (item.bot_username ? `https://t.me/${item.bot_username}?start=${encodeURIComponent(b.value || '')}` : null)
+                      : (b.value && /^https?:\/\//i.test(b.value) ? b.value : null)
+                    const style = {
+                      background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8,
+                      padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center',
+                      fontWeight: 500, textDecoration: 'none', display: 'block',
+                    }
+                    return href
+                      ? <a key={i} href={href} target="_blank" rel="noreferrer" style={{ ...style, cursor: 'pointer' }}>{b.text}</a>
+                      : <div key={i} style={{ ...style, opacity: 0.5, cursor: 'not-allowed' }} title="Link inválido ou bot desconhecido — não é possível testar este botão">{b.text}</div>
+                  })}
                 </div>
               )}
             </div>
@@ -1704,7 +1714,7 @@ useEffect(() => {
                         <EtaCell campaignId={c.id} status={c.status} />
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
+                        <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username })}><Eye size={12} /></button>
                         {isPaused
                           ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} disabled={isToggling}><Play size={12} /> {isToggling ? '…' : 'Retomar'}</button>
                           : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} disabled={isToggling}><Pause size={12} /> {isToggling ? '…' : 'Pausar'}</button>
@@ -1831,7 +1841,7 @@ useEffect(() => {
                         </td>
                         <td>
                           <div className="row-actions" style={{ display: 'flex', gap: 4 }}>
-                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(c)}><Eye size={12} /></button>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username })}><Eye size={12} /></button>
                             <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
                           </div>
                         </td>
