@@ -208,6 +208,7 @@ export function Templates({ toast }) {
   const [modal, setModal]         = useState(null)
   const [previewItem, setPreviewItem] = useState(null)
   const [search, setSearch]       = useState('')
+  const [botFilter, setBotFilter] = useState('all')
   const [bots, setBots]           = useState([])
   const { pending, scheduleDelete, undo } = useUndoableDelete()
 
@@ -268,8 +269,9 @@ export function Templates({ toast }) {
   }
 
   const filtered = templates.filter(t =>
-    t.name.toLowerCase().includes(search.toLowerCase()) ||
-    (t.message || '').toLowerCase().includes(search.toLowerCase())
+    (t.name.toLowerCase().includes(search.toLowerCase()) ||
+      (t.message || '').toLowerCase().includes(search.toLowerCase())) &&
+    (botFilter === 'all' || (botFilter === 'global' ? !t.bot_id : t.bot_id === botFilter))
   )
 
   return (
@@ -285,14 +287,24 @@ export function Templates({ toast }) {
       </div>
 
       {templates.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
           <input
             className="input"
             placeholder="Buscar por nome ou conteúdo..."
             value={search}
             onChange={e => setSearch(e.target.value)}
-            style={{ maxWidth: 360 }}
+            style={{ maxWidth: 360, flex: 1, minWidth: 200 }}
           />
+          <select
+            className="select"
+            value={botFilter}
+            onChange={e => setBotFilter(e.target.value)}
+            style={{ maxWidth: 220 }}
+          >
+            <option value="all">Todos os bots</option>
+            <option value="global">Global (sem bot)</option>
+            {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.username ? ` (@${b.username})` : ''}</option>)}
+          </select>
         </div>
       )}
 
@@ -308,9 +320,9 @@ export function Templates({ toast }) {
           <div className="empty">
             <BookTemplate size={32} />
             <div className="empty-title">
-              {search ? 'Nenhum template encontrado' : 'Nenhum template criado'}
+              {search || botFilter !== 'all' ? 'Nenhum template encontrado' : 'Nenhum template criado'}
             </div>
-            {!search && (
+            {!search && botFilter === 'all' && (
               <div style={{ marginTop: 8 }}>
                 <button className="btn btn-primary" onClick={() => setModal('new')}>
                   <Plus size={13} /> Criar primeiro template
