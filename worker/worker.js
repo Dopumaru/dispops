@@ -178,12 +178,27 @@ async function waitForSlot(tokenKey, maxRps) {
 
 const botCache         = new Map()
 const botUsernameCache = new Map()
+const botDomainCache   = new Map()
 
 function getBot(token) {
   const t = token || DEFAULT_TOKEN
   if (!t) throw new Error('botToken ausente')
   if (!botCache.has(t)) botCache.set(t, new TelegramBot(t, { polling: false }))
   return botCache.get(t)
+}
+
+// Domínio de rastreamento próprio do bot (opcional) — cada bot pode ter o seu
+// (ex: pra não expor relação entre bots diferentes no link do Telegram). Cai
+// no PUBLIC_BASE_URL global se o bot não tiver um configurado.
+async function getBotTrackingDomain(tokenKey) {
+  if (botDomainCache.has(tokenKey)) return botDomainCache.get(tokenKey)
+  let domain = PUBLIC_BASE_URL
+  try {
+    const dbBot = await db.getBotByToken(tokenKey)
+    if (dbBot?.tracking_domain) domain = dbBot.tracking_domain.replace(/\/+$/, '')
+  } catch { /* mantém o fallback global */ }
+  botDomainCache.set(tokenKey, domain)
+  return domain
 }
 
 async function getBotUsername(bot, tokenKey) {
@@ -211,14 +226,16 @@ async function buildReplyMarkup(bot, tokenKey, buttons, botUsername = null, camp
   if (!btns.length) return null
   // Usa username do job data primeiro — evita chamada à API do Telegram
   const username = botUsername || await getBotUsername(bot, tokenKey)
-  // Só rastreia se a campanha pediu (trackClicks) E a URL pública está configurada.
+  // Domínio próprio do bot, se configurado, senão o PUBLIC_BASE_URL global.
+  const baseUrl = trackClicks ? await getBotTrackingDomain(tokenKey) : ''
+  // Só rastreia se a campanha pediu (trackClicks) E há uma URL base configurada.
   // Sem isso, comportamento idêntico ao de sempre — link original, sem hop nenhum.
-  const canTrack = trackClicks && !!PUBLIC_BASE_URL && !!campaignId && !!chatId
+  const canTrack = trackClicks && !!baseUrl && !!campaignId && !!chatId
   const row = []
   for (const b of btns) {
     if (b.type === 'url') {
       const url = canTrack
-        ? `${PUBLIC_BASE_URL}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}&btn=${encodeURIComponent(b.text || '')}&sig=${signTrackingUrl(campaignId, chatId, b.value)}`
+        ? `${baseUrl}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}&btn=${encodeURIComponent(b.text || '')}&sig=${signTrackingUrl(campaignId, chatId, b.value)}`
         : b.value
       row.push({ text: b.text, url })
     } else if (b.type === 'start') {

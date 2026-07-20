@@ -16,6 +16,7 @@ export function Bots({ toast }) {
   const [aiPersona, setAiPersona]     = useState('')
   const [aiKnowledge, setAiKnowledge] = useState('')
   const [aiMaxParagraphs, setAiMaxParagraphs] = useState('')
+  const [trackingDomain, setTrackingDomain]   = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
   const { pending, scheduleDelete, undo } = useUndoableDelete()
@@ -31,7 +32,7 @@ export function Bots({ toast }) {
   }
 
   function openCreate() {
-    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setAiPersona(''); setModal(true)
+    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setAiPersona(''); setTrackingDomain(''); setModal(true)
   }
 
   function openEdit(bot) {
@@ -42,6 +43,7 @@ export function Bots({ toast }) {
     setAiPersona(bot.ai_persona || '')
     setAiKnowledge(bot.ai_knowledge || '')
     setAiMaxParagraphs(bot.ai_max_paragraphs ? String(bot.ai_max_paragraphs) : '')
+    setTrackingDomain(bot.tracking_domain || '')
     setModal(true)
   }
 
@@ -61,7 +63,7 @@ export function Bots({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null, ai_knowledge: aiKnowledge || null, ai_max_paragraphs: aiMaxParagraphs ? parseInt(aiMaxParagraphs) : null })
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null, ai_knowledge: aiKnowledge || null, ai_max_paragraphs: aiMaxParagraphs ? parseInt(aiMaxParagraphs) : null, tracking_domain: trackingDomain.trim() || null })
       toast('Bot atualizado', 'ok')
       setModal(false); setEditTarget(null)
       load()
@@ -257,6 +259,22 @@ export function Bots({ toast }) {
                     Exibida no calendário de agendamentos
                   </div>
                 </div>
+                {editTarget && (
+                  <div className="form-group">
+                    <label className="label">
+                      Domínio de rastreamento <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
+                    </label>
+                    <input
+                      className="input"
+                      placeholder="https://link.dominiodestebot.com"
+                      value={trackingDomain}
+                      onChange={e => setTrackingDomain(e.target.value)}
+                    />
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                      Domínio próprio usado nos links de rastreamento de clique deste bot (aparece pro lead ao clicar em botões). Se vazio, usa o domínio padrão do sistema.
+                    </div>
+                  </div>
+                )}
                 {editTarget && (
                   <div className="form-group">
                     <label className="label">
