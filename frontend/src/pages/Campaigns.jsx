@@ -407,7 +407,7 @@ function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, shee
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 640, width: '100%', maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}>
         <div className="modal-header">
           <span className="modal-title">Testar variantes (A/B)</span>
@@ -515,7 +515,7 @@ export function ClickBreakdownModal({ campaignId, onClose, toast }) {
   const maxTotal = Math.max(1, ...(breakdown || []).map(b => b.total))
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
           <span className="modal-title">Cliques por botão</span>
@@ -681,7 +681,7 @@ export function MessagePreviewModal({ item, onClose }) {
     )
   }
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

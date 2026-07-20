@@ -218,7 +218,7 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const barColor = isPaused ? 'var(--warning, #f59e0b)' : isDone ? 'var(--success, #22c55e)' : 'var(--accent)'
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 520, width: '100%' }}>
 
         {/* Header */}
@@ -429,7 +429,7 @@ function AdjustTimeModal({ schedule, onClose, onSave, toast }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 380 }}>
         <div className="modal-header">
           <span className="modal-title">Ajustar horário do disparo</span>
@@ -531,7 +531,7 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 580, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -37,7 +37,7 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 560, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -434,7 +434,7 @@ export function TemplatePickerModal({ botId, onApply, onClose }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()} style={{ zIndex: 1100 }}>
+    <div className="modal-backdrop" style={{ zIndex: 1100 }}>
       <div className="modal" style={{ maxWidth: 500, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

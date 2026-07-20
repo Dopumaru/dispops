@@ -202,7 +202,7 @@ export function DeskPetPanel({ onClose }) {
   const [tab, setTab] = useState('achievements')
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal">
         <div className="modal-header">
           <span className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

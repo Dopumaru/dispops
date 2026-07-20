@@ -195,7 +195,7 @@ export function Bots({ toast }) {
       </div>
 
       {modal && createPortal(
-        <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && setModal(false)}>
+        <div className="modal-backdrop">
           <div className="modal">
             <div className="modal-header">
               <span className="modal-title">{editTarget ? 'Editar bot' : 'Adicionar bot'}</span>
