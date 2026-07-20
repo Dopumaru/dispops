@@ -151,7 +151,7 @@ function SequencePreviewModal({ steps, onClose }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 400, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

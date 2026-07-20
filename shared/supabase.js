@@ -38,10 +38,17 @@ function assertUUID(value, context = "id") {
 
 async function listBots() {
   if (!enabled()) return [];
-  const { data, error } = await db()
+  let { data, error } = await db()
     .from("dops_bots")
-    .select("id, name, token, username, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, created_at")
+    .select("id, name, token, username, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, tracking_domain, created_at")
     .order("created_at", { ascending: true });
+  if (error?.code === "42703") {
+    // tracking_domain ainda não existe no banco (migration não rodou) — busca sem ela.
+    ({ data, error } = await db()
+      .from("dops_bots")
+      .select("id, name, token, username, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, created_at")
+      .order("created_at", { ascending: true }));
+  }
   if (error) throw error;
   return data || [];
 }
@@ -78,7 +85,7 @@ async function createBot({ name, token, username, workspace_id }) {
   return data;
 }
 
-async function updateBot(id, { name, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs }) {
+async function updateBot(id, { name, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, tracking_domain }) {
   if (!enabled()) return null;
   const updates = {}
   if (name !== undefined) updates.name = name
@@ -87,6 +94,7 @@ async function updateBot(id, { name, workspace_id, color, ai_persona, ai_knowled
   if (ai_persona !== undefined) updates.ai_persona = ai_persona || null
   if (ai_knowledge !== undefined) updates.ai_knowledge = ai_knowledge || null
   if (ai_max_paragraphs !== undefined) updates.ai_max_paragraphs = ai_max_paragraphs || null
+  if (tracking_domain !== undefined) updates.tracking_domain = tracking_domain || null
 
   const attempt = (payload) => db()
     .from("dops_bots")

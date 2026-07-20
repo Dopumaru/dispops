@@ -6,7 +6,7 @@ import { AlertTriangle, X } from 'lucide-react'
 
 export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onConfirm, onClose, warning }) {
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && !confirming && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 440, width: '100%' }}>
         <div className="modal-header">
           <span className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

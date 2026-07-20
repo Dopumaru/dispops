@@ -31,7 +31,7 @@ function PreviewModal({ list, onClose }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal" style={{ width: '100%', maxWidth: 560 }}>
         <div className="modal-header">
           <span className="modal-title">
@@ -125,7 +125,7 @@ function CreateModal({ bots, onClose, onCreated, toast }) {
   }
 
   return createPortal(
-    <div className="modal-backdrop" onClick={e => e.target === e.currentTarget && !loading && onClose()}>
+    <div className="modal-backdrop">
       <div className="modal">
         <div className="modal-header">
           <span className="modal-title">Nova lista</span>
