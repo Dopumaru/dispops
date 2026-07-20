@@ -29,6 +29,17 @@ const INTERNAL_KEY       = process.env.INTERNAL_KEY       // obrigatório — va
 // de cliques nos botões. Opcional — se não configurada, o rastreamento fica
 // automaticamente desligado e os botões saem com a URL original, sem quebrar nada.
 const PUBLIC_BASE_URL    = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
+
+// Assina o link de rastreamento com o INTERNAL_KEY (segredo compartilhado com a API)
+// pra que a rota /r/:campaignId/:contactId só aceite redirecionar links que o próprio
+// worker gerou — evita que a rota pública vire um open redirect pra qualquer URL.
+function signTrackingUrl(campaignId, contactId, target) {
+  return crypto.createHmac('sha256', INTERNAL_KEY)
+    .update(`${campaignId}:${contactId}:${target}`)
+    .digest('hex')
+    .slice(0, 16)
+}
+
 const PAUSE_POLL_MS      = parseInt(process.env.PAUSE_RECHECK_MS   || '3000')
 const STUCK_FETCHING_MS  = parseInt(process.env.STUCK_FETCHING_MS  || String(5 * 60 * 1000))
 
@@ -207,7 +218,7 @@ async function buildReplyMarkup(bot, tokenKey, buttons, botUsername = null, camp
   for (const b of btns) {
     if (b.type === 'url') {
       const url = canTrack
-        ? `${PUBLIC_BASE_URL}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}&btn=${encodeURIComponent(b.text || '')}`
+        ? `${PUBLIC_BASE_URL}/r/${campaignId}/${chatId}?to=${encodeURIComponent(b.value)}&btn=${encodeURIComponent(b.text || '')}&sig=${signTrackingUrl(campaignId, chatId, b.value)}`
         : b.value
       row.push({ text: b.text, url })
     } else if (b.type === 'start') {
