@@ -7,6 +7,7 @@ import { AnimatedNumber } from '../components/AnimatedNumber'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 import { TemplatePickerModal } from './Templates'
+import { LinkUrlInput } from '../components/LinkUrlInput'
 
 export const FILE_TYPE_LABEL = {
   text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
@@ -447,7 +448,7 @@ function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, shee
               {v.buttons.map((b, bi) => (
                 <div key={bi} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 32px', gap: 6, marginBottom: 6 }}>
                   <input className="input" placeholder="Texto" value={b.text} onChange={e => updateButton(i, bi, 'text', e.target.value)} />
-                  <input className="input" placeholder="URL" value={b.value} onChange={e => updateButton(i, bi, 'value', e.target.value)} />
+                  <LinkUrlInput botId={form.botId} value={b.value} onChange={v => updateButton(i, bi, 'value', v)} />
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeButton(i, bi)}><X size={12} /></button>
                 </div>
               ))}
@@ -1460,7 +1461,10 @@ useEffect(() => {
                       <option value="url">URL</option>
                       <option value="start">START</option>
                     </select>
-                    <input className="input" placeholder={b.type === 'url' ? 'https://...' : 'param'} value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                    {b.type === 'url'
+                      ? <LinkUrlInput botId={form.botId} value={b.value} onChange={v => setBtn(i, 'value', v)} />
+                      : <input className="input" placeholder="param" value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                    }
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 8px' }}><X size={12} /></button>
                   </div>
                 ))

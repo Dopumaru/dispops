@@ -1104,6 +1104,47 @@ async function deleteTemplate(id) {
   if (error) throw error;
 }
 
+// ── Links salvos (URLs com UTM/btag prontas, isoladas por bot) ───────────────────────────
+// Mesmo padrão do listTemplates: sem botId retorna todos; com botId, retorna os
+// vinculados àquele bot + os globais (bot_id null). Tolerante à tabela ainda não
+// existir (42P01) — nesse caso simplesmente não há links pra sugerir ainda.
+async function listLinks(botId) {
+  if (!enabled()) return [];
+  let q = db().from("dops_links").select("id, name, url, bot_id, created_at").order("created_at", { ascending: false });
+  if (botId) {
+    const safeBotId = assertUUID(botId, "listLinks.botId");
+    q = q.or(`bot_id.eq.${safeBotId},bot_id.is.null`);
+  }
+  const { data, error } = await q;
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ listLinks:", error.message);
+    return [];
+  }
+  return data || [];
+}
+
+async function createLink({ name, url, bot_id, createdBy = null }) {
+  if (!enabled()) return null;
+  const row = { name: name || "Sem nome", url: url || "", bot_id: bot_id || null };
+  const { data, error } = await db().from("dops_links")
+    .insert({ ...row, created_by: createdBy || null })
+    .select()
+    .single();
+  if (error?.code === "42703") {
+    const { data: data2, error: error2 } = await db().from("dops_links").insert(row).select().single();
+    if (error2) throw error2;
+    return data2;
+  }
+  if (error) throw error;
+  return data;
+}
+
+async function deleteLink(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_links").delete().eq("id", id);
+  if (error) throw error;
+}
+
 // ── Listas (bases de leads persistidas) ──────────────────────────────────────────────────
 
 /**
@@ -1938,6 +1979,7 @@ module.exports = {
   getDashboardStats, getWorkspaceHealth,
   // templates
   listTemplates, saveTemplate, deleteTemplate,
+  listLinks, createLink, deleteLink,
   // listas (bases persistidas)
   listLists, getList, createList,
   insertListLeads, loadListLeads, loadListLeadsPage,

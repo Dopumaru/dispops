@@ -7,6 +7,7 @@ import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL } from './Cam
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
+import { LinkUrlInput } from '../components/LinkUrlInput'
 
 function StatusBadge({ status }) {
   const map = {
@@ -575,7 +576,10 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
                   <option value="url">URL</option>
                   <option value="start">START</option>
                 </select>
-                <input className="input" placeholder={b.type === 'url' ? 'https://...' : 'param'} value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                {b.type === 'url'
+                  ? <LinkUrlInput botId={schedule.bot_id} value={b.value} onChange={v => setBtn(i, 'value', v)} />
+                  : <input className="input" placeholder="param" value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                }
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 6px' }}><X size={11} /></button>
               </div>
             ))}
@@ -1402,7 +1406,10 @@ export function Scheduled({ toast, registerNew }) {
                       <option value="url">URL</option>
                       <option value="start">START</option>
                     </select>
-                    <input className="input" placeholder="https://..." value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                    {b.type === 'url'
+                      ? <LinkUrlInput botId={form.botId} value={b.value} onChange={v => setBtn(i, 'value', v)} />
+                      : <input className="input" placeholder="param" value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                    }
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 8px', flexShrink: 0 }}><X size={11} /></button>
                   </div>
                 ))
