@@ -228,17 +228,27 @@ function drawTable(ctx, balls, aimLine, pet, petAiming) {
     }
   }
 
-  // Linha de mira (estilingue) do jogador
+  // Linha de mira (estilingue) do jogador — cor indica a força: verde (fraca)
+  // até vermelho (forte), passando por amarelo no meio.
   if (aimLine) {
     const { from, to, power } = aimLine
+    const hue = 120 * (1 - power)
+    const color = `hsl(${hue}, 90%, 55%)`
     ctx.save()
     ctx.setLineDash([5, 4])
-    ctx.strokeStyle = `rgba(255,255,255,${0.35 + power * 0.5})`
-    ctx.lineWidth = 2
+    ctx.strokeStyle = color
+    ctx.lineWidth = 2 + power * 2
     ctx.beginPath()
     ctx.moveTo(from.x, from.y)
     ctx.lineTo(to.x, to.y)
     ctx.stroke()
+
+    ctx.setLineDash([])
+    ctx.fillStyle = color
+    ctx.font = 'bold 11px monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(`${Math.round(power * 100)}%`, to.x, to.y - 12)
     ctx.restore()
   }
 }
@@ -250,6 +260,7 @@ export function SinucaGame({ onClose }) {
   const turnRef = useRef('player')  // player | ai
   const pottedOwnersRef = useRef([]) // donos das bolas afundadas na tacada atual
   const dragRef = useRef(null) // { x, y } — ponto atual do arrasto
+  const dragCleanupRef = useRef(null) // remove os listeners de window do arrasto em andamento, se houver
   const rafRef = useRef(null)
 
   // Estado do DeskPet caminhando até a bola pra tacar
@@ -473,7 +484,10 @@ export function SinucaGame({ onClose }) {
       rafRef.current = requestAnimationFrame(tick)
     }
     rafRef.current = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafRef.current)
+    return () => {
+      cancelAnimationFrame(rafRef.current)
+      dragCleanupRef.current?.() // solta os listeners de window se o modal fechar no meio de um arrasto
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -496,29 +510,44 @@ export function SinucaGame({ onClose }) {
     return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY }
   }
 
+  // Arrasto tratado com listeners na window (não só no canvas) — puxar o
+  // mouse pra fora da mesa pra dar mais força não pode soltar a tacada
+  // sozinho só porque o cursor saiu da área do <canvas>; só solta de
+  // verdade quando o botão do mouse é solto, onde quer que o cursor esteja.
   function onMouseDown(e) {
     if (phaseRef.current !== 'aiming' || turnRef.current !== 'player') return
     dragRef.current = toCanvasPoint(e)
     forceRender(n => n + 1)
-  }
-  function onMouseMove(e) {
-    if (!dragRef.current) return
-    dragRef.current = toCanvasPoint(e)
-    forceRender(n => n + 1)
-  }
-  function onMouseUp() {
-    if (!dragRef.current || phaseRef.current !== 'aiming' || turnRef.current !== 'player') { dragRef.current = null; return }
-    const cue = ballsRef.current.find(b => b.isCue)
-    const dx = cue.x - dragRef.current.x
-    const dy = cue.y - dragRef.current.y
-    const dist = Math.min(Math.hypot(dx, dy), MAX_PULL)
-    dragRef.current = null
-    if (dist < 8) { forceRender(n => n + 1); return } // arrasto curto demais, cancela
-    const nx = dx / (Math.hypot(dx, dy) || 1)
-    const ny = dy / (Math.hypot(dx, dy) || 1)
-    const power = dist / MAX_PULL
-    setMessage('')
-    shootCue(nx * MAX_SPEED * power, ny * MAX_SPEED * power)
+
+    function handleMove(ev) {
+      if (!dragRef.current) return
+      dragRef.current = toCanvasPoint(ev)
+      forceRender(n => n + 1)
+    }
+    function handleUp() {
+      window.removeEventListener('mousemove', handleMove)
+      window.removeEventListener('mouseup', handleUp)
+      dragCleanupRef.current = null
+      if (!dragRef.current || phaseRef.current !== 'aiming' || turnRef.current !== 'player') { dragRef.current = null; forceRender(n => n + 1); return }
+      const cue = ballsRef.current.find(b => b.isCue)
+      const dx = cue.x - dragRef.current.x
+      const dy = cue.y - dragRef.current.y
+      const dist = Math.min(Math.hypot(dx, dy), MAX_PULL)
+      dragRef.current = null
+      if (dist < 8) { forceRender(n => n + 1); return } // arrasto curto demais, cancela
+      const nx = dx / (Math.hypot(dx, dy) || 1)
+      const ny = dy / (Math.hypot(dx, dy) || 1)
+      const power = dist / MAX_PULL
+      setMessage('')
+      shootCue(nx * MAX_SPEED * power, ny * MAX_SPEED * power)
+    }
+
+    window.addEventListener('mousemove', handleMove)
+    window.addEventListener('mouseup', handleUp)
+    dragCleanupRef.current = () => {
+      window.removeEventListener('mousemove', handleMove)
+      window.removeEventListener('mouseup', handleUp)
+    }
   }
 
   function playAgain() {
@@ -572,9 +601,6 @@ export function SinucaGame({ onClose }) {
               height={TABLE_H}
               style={{ width: '100%', height: 'auto', display: 'block', cursor: turn === 'player' && !gameOver ? 'crosshair' : 'default', touchAction: 'none' }}
               onMouseDown={onMouseDown}
-              onMouseMove={onMouseMove}
-              onMouseUp={onMouseUp}
-              onMouseLeave={onMouseUp}
             />
           </div>
 
