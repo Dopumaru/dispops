@@ -20,6 +20,18 @@ module.exports = function createTemplatesRouter({ db, log, requireAuth, getOpera
     }
   })
 
+  // Relatório de conversão por template — quantas campanhas usaram cada
+  // template, quantos envios geraram e a taxa de clique resultante.
+  router.get('/report', requireAuth, async (req, res) => {
+    try {
+      const report = await db.getTemplateReport()
+      return res.json({ ok: true, report })
+    } catch (e) {
+      log.error('API', 'GET /api/templates/report', { erro: e.message })
+      return res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
   router.post('/', requireAuth, async (req, res) => {
     try {
       const { name, file_type, message, file_url, buttons, bot_id } = req.body
