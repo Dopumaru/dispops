@@ -39,7 +39,7 @@ function isHttpUrl(url) {
   return url && (url.startsWith('http://') || url.startsWith('https://'))
 }
 
-function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
+function MessagePreview({ type, message, buttons, fileUrl, selectedFile, botUsername }) {
   const [objectUrl, setObjectUrl] = useState(null)
 
   // Cria e revoga objectUrl corretamente para evitar memory leak
@@ -125,11 +125,19 @@ function MessagePreview({ type, message, buttons, fileUrl, selectedFile }) {
             </div>
             {buttons && buttons.filter(b => b.text).length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
-                {buttons.filter(b => b.text).map((b, i) => (
-                  <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>
-                    {b.text}
-                  </div>
-                ))}
+                {buttons.filter(b => b.text).map((b, i) => {
+                  const href = b.type === 'start'
+                    ? (botUsername ? `https://t.me/${botUsername}?start=${encodeURIComponent(b.value || '')}` : null)
+                    : (b.value && /^https?:\/\//i.test(b.value) ? b.value : null)
+                  const style = {
+                    background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8,
+                    padding: '6px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center',
+                    fontWeight: 500, textDecoration: 'none', display: 'block',
+                  }
+                  return href
+                    ? <a key={i} href={href} target="_blank" rel="noreferrer" style={{ ...style, cursor: 'pointer' }}>{b.text}</a>
+                    : <div key={i} style={{ ...style, opacity: 0.5, cursor: 'not-allowed' }} title="Link inválido ou bot desconhecido — não é possível testar este botão">{b.text}</div>
+                })}
               </div>
             )}
           </div>
@@ -595,6 +603,7 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
               message={message}
               buttons={buttons}
               fileUrl={schedule.file_url || ''}
+              botUsername={bots.find(b => b.id === schedule.bot_id)?.username}
             />
           </div>
         </div>
@@ -1649,6 +1658,7 @@ export function Scheduled({ toast, registerNew }) {
                 buttons={buttons}
                 fileUrl={form.fileUrl}
                 selectedFile={selectedFile}
+                botUsername={bots.find(b => b.id === form.botId)?.username}
               />
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
                 <TestSender
