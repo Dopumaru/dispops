@@ -512,6 +512,7 @@ function AdjustTimeModal({ schedule, onClose, onSave, toast }) {
 }
 
 function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
+  const [label, setLabel] = useState(schedule.label || '')
   const [message, setMessage] = useState(schedule.message || '')
   const [buttons, setButtons] = useState(() => {
     try { return typeof schedule.buttons === 'string' ? JSON.parse(schedule.buttons) : (schedule.buttons || []) }
@@ -530,11 +531,12 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
     try {
       const vb = buttons.filter(b => b.text && b.value)
       await api.updateScheduled(schedule.id, {
+        label,
         message,
         buttons: vb.length ? JSON.stringify(vb) : '[]',
       })
-      toast('Mensagem atualizada', 'ok')
-      onSave({ message, buttons: vb })
+      toast('Agendamento atualizado', 'ok')
+      onSave({ label, message, buttons: vb })
       onClose()
     } catch (e) { toast(e.message, 'err') }
     finally { setSaving(false) }
@@ -546,18 +548,17 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Pencil size={15} color="var(--accent)" />
-            <span className="modal-title">Editar mensagem</span>
-            {schedule.label && (
-              <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>
-                {schedule.label}
-              </span>
-            )}
+            <span className="modal-title">Editar agendamento</span>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 0 }}>
           <div style={{ padding: '20px 20px', borderRight: '1px solid var(--border)' }}>
+            <div className="form-group">
+              <label className="label">Label / nome</label>
+              <input className="input" placeholder="Ex: live 21 vip" value={label} onChange={e => setLabel(e.target.value)} />
+            </div>
             <div className="form-group">
               <label className="label">{fileType === 'text' ? 'Mensagem' : 'Legenda'}</label>
               <MsgEditor
@@ -594,7 +595,7 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
             ))}
 
             <div style={{ marginTop: 12, padding: '10px 12px', background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8, fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
-              ⚠️ Apenas a mensagem e os botões são alterados. Bot, leads e horário permanecem os mesmos.
+              ⚠️ Apenas o nome, a mensagem e os botões são alterados. Bot, leads e horário permanecem os mesmos.
             </div>
           </div>
 
@@ -612,7 +613,7 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
         <div className="modal-footer">
           <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" onClick={save} disabled={saving}>
-            {saving ? 'Salvando...' : <><Pencil size={13} /> Salvar mensagem</>}
+            {saving ? 'Salvando...' : <><Pencil size={13} /> Salvar alterações</>}
           </button>
         </div>
       </div>
@@ -1245,7 +1246,7 @@ export function Scheduled({ toast, registerNew }) {
   }
 
   function handleEditMsgSave(id, updated) {
-    setList(l => l.map(s => s.id === id ? { ...s, message: updated.message, buttons: updated.buttons } : s))
+    setList(l => l.map(s => s.id === id ? { ...s, label: updated.label, message: updated.message, buttons: updated.buttons } : s))
   }
 
   async function create(e) {
