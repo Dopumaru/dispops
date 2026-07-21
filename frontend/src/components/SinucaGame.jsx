@@ -4,10 +4,13 @@ import { X, Trophy } from 'lucide-react'
 import { api } from '../lib/api'
 
 // Jogo de sinuca casual contra o DeskPet — modo "quem afunda mais bolas
-// ganha" (sem regras de grupo liso/listrado, sem perder por afundar a 8
-// cedo). Física 2D simples em canvas: colisão elástica bola-bola, quique nas
+// ganha" (sem regras de grupo liso/listrado, sem perder por afundar a bola
+// neutra cedo). Cada jogador tem uma cor de bola (verde = você, azul =
+// DeskPet), bola neutra preta no centro do rack não pontua pra ninguém.
+// Física 2D simples em canvas: colisão elástica bola-bola, quique nas
 // tabelas, captura por proximidade nos buracos. Mira tipo estilingue: você
-// arrasta a partir da bola branca e solta pra atirar na direção oposta.
+// arrasta a partir da bola branca e solta pra atirar na direção oposta. O
+// DeskPet caminha fisicamente até a bola branca antes de cada tacada dele.
 
 const TABLE_W = 700
 const TABLE_H = 350
@@ -23,6 +26,15 @@ const MAX_SPEED = 1500 // px/s — alcança a mesa inteira numa tacada de força
 const FRICTION_PER_SEC = 0.15 // fração da velocidade mantida por segundo — mesa assenta em ~3s
 const PHYSICS_SUBSTEPS = 4 // reduz o risco de bolas rápidas "atravessarem" outras sem colidir
 
+// Paleta dispops — mesa escura com moldura preta e detalhes na cor de marca.
+const ACCENT       = '#3B7EFF'
+const FRAME_COLOR  = '#05070d'
+const FELT_COLOR   = '#0C0F18'
+const PLAYER_COLOR = '#22c55e'
+const AI_COLOR      = ACCENT
+const NEUTRAL_COLOR = '#0a0a0a'
+const CUE_COLOR     = '#f5f7ff'
+
 const POCKETS = [
   { x: PLAY_L, y: PLAY_T },
   { x: (PLAY_L + PLAY_R) / 2, y: PLAY_T },
@@ -32,13 +44,9 @@ const POCKETS = [
   { x: PLAY_R, y: PLAY_B },
 ]
 
-const BALL_COLORS = {
-  1: '#eab308', 2: '#3b82f6', 3: '#ef4444', 4: '#8b5cf6',
-  5: '#f97316', 6: '#22c55e', 7: '#7f1d1d', 8: '#111111',
-  9: '#eab308', 10: '#3b82f6', 11: '#ef4444', 12: '#8b5cf6',
-  13: '#f97316', 14: '#22c55e', 15: '#7f1d1d',
-}
-const isStripe = (num) => num >= 9 && num <= 15
+const PET_R = 13
+const PET_SPEED = 260 // px/s
+const BENCH = { x: TABLE_W - 15, y: TABLE_H - 15 }
 
 function shuffle(arr) {
   const a = [...arr]
@@ -48,24 +56,26 @@ function shuffle(arr) {
   }
   return a
 }
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)) }
 
 const CUE_START = { x: PLAY_L + (PLAY_R - PLAY_L) * 0.22, y: (PLAY_T + PLAY_B) / 2 }
 
+// 7 bolas "verdes" (jogador), 7 "azuis" (DeskPet), 1 neutra (preta, centro do
+// rack, não pontua pra ninguém) — mesmo formato triangular do sinuca real.
 function createRack() {
-  const balls = [{ id: 'cue', num: null, isCue: true, x: CUE_START.x, y: CUE_START.y, vx: 0, vy: 0, sunk: false }]
+  const balls = [{ id: 'cue', isCue: true, owner: null, x: CUE_START.x, y: CUE_START.y, vx: 0, vy: 0, sunk: false }]
   const apexX = PLAY_L + (PLAY_R - PLAY_L) * 0.68
   const midY = (PLAY_T + PLAY_B) / 2
   const rowSpacingX = BALL_R * 2 * 0.87
-  const rest = shuffle([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15])
-  let restI = 0
+  const owners = shuffle([...Array(7).fill('player'), ...Array(7).fill('ai')])
+  let oi = 0
   let ballId = 0
   for (let row = 0; row < 5; row++) {
     const rowX = apexX + row * rowSpacingX
     for (let i = 0; i <= row; i++) {
       const y = midY - row * BALL_R + i * (BALL_R * 2)
-      // Bola 8 sempre no centro geométrico do triângulo (3ª fileira, meio) — tradição do jogo real.
-      const num = (row === 2 && i === 1) ? 8 : rest[restI++]
-      balls.push({ id: `b${ballId++}`, num, isCue: false, x: rowX, y, vx: 0, vy: 0, sunk: false })
+      const owner = (row === 2 && i === 1) ? null : owners[oi++]
+      balls.push({ id: `b${ballId++}`, owner, isCue: false, x: rowX, y, vx: 0, vy: 0, sunk: false })
     }
   }
   return balls
@@ -130,53 +140,95 @@ function physicsStep(balls, dtSec) {
   return moving
 }
 
-function drawTable(ctx, balls, aimLine) {
+function drawTable(ctx, balls, aimLine, pet, petAiming) {
   ctx.clearRect(0, 0, TABLE_W, TABLE_H)
 
-  // Tabelas (moldura)
-  ctx.fillStyle = '#3a2418'
+  // Moldura preta
+  ctx.fillStyle = FRAME_COLOR
   ctx.fillRect(0, 0, TABLE_W, TABLE_H)
 
-  // Feltro
-  ctx.fillStyle = '#0b5d38'
-  ctx.fillRect(CUSHION - 6, CUSHION - 6, TABLE_W - (CUSHION - 6) * 2, TABLE_H - (CUSHION - 6) * 2)
+  // Feltro escuro com borda azul (identidade visual do dispops)
+  const feltX = CUSHION - 6, feltY = CUSHION - 6
+  const feltW = TABLE_W - feltX * 2, feltH = TABLE_H - feltY * 2
+  ctx.fillStyle = FELT_COLOR
+  ctx.fillRect(feltX, feltY, feltW, feltH)
+  ctx.lineWidth = 2
+  ctx.strokeStyle = ACCENT
+  ctx.strokeRect(feltX + 1, feltY + 1, feltW - 2, feltH - 2)
 
   // Buracos
   for (const p of POCKETS) {
     ctx.beginPath()
     ctx.arc(p.x, p.y, POCKET_R, 0, Math.PI * 2)
-    ctx.fillStyle = '#050505'
+    ctx.fillStyle = '#000000'
     ctx.fill()
+    ctx.lineWidth = 1.5
+    ctx.strokeStyle = 'rgba(59,126,255,0.5)'
+    ctx.stroke()
   }
+
+  // Linha de mira do DeskPet enquanto ele mira antes de tacar
+  if (petAiming) {
+    const cue = balls.find(b => b.isCue)
+    if (cue && !cue.sunk) {
+      ctx.save()
+      ctx.setLineDash([3, 3])
+      ctx.strokeStyle = 'rgba(59,126,255,0.55)'
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.moveTo(pet.x, pet.y)
+      ctx.lineTo(cue.x, cue.y)
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  // DeskPet (robozinho azul que caminha até a bola pra tacar)
+  ctx.beginPath()
+  ctx.ellipse(pet.x, pet.y + PET_R - 3, PET_R * 0.85, 3, 0, 0, Math.PI * 2)
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(pet.x, pet.y, PET_R, 0, Math.PI * 2)
+  ctx.fillStyle = AI_COLOR
+  ctx.fill()
+  ctx.lineWidth = 1
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)'
+  ctx.stroke()
+  ctx.fillStyle = '#fff'
+  ctx.beginPath(); ctx.arc(pet.x - 4, pet.y - 2, 1.6, 0, Math.PI * 2); ctx.fill()
+  ctx.beginPath(); ctx.arc(pet.x + 4, pet.y - 2, 1.6, 0, Math.PI * 2); ctx.fill()
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = 1.2
+  ctx.beginPath()
+  ctx.arc(pet.x, pet.y, 4, 0.15 * Math.PI, 0.85 * Math.PI)
+  ctx.stroke()
 
   // Bolas
   for (const b of balls) {
     if (b.sunk) continue
     ctx.beginPath()
     ctx.arc(b.x, b.y, BALL_R, 0, Math.PI * 2)
-    ctx.fillStyle = b.isCue ? '#f4f4f5' : BALL_COLORS[b.num]
-    ctx.fill()
-    if (!b.isCue) {
-      ctx.lineWidth = 1
-      ctx.strokeStyle = isStripe(b.num) ? '#ffffff' : 'rgba(0,0,0,0.25)'
-      ctx.stroke()
-      ctx.beginPath()
-      ctx.arc(b.x, b.y, BALL_R * 0.55, 0, Math.PI * 2)
-      ctx.fillStyle = '#f4f4f5'
+    if (b.isCue) {
+      ctx.shadowColor = ACCENT
+      ctx.shadowBlur = 10
+      ctx.fillStyle = CUE_COLOR
       ctx.fill()
-      ctx.fillStyle = '#111'
-      ctx.font = 'bold 8px monospace'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(String(b.num), b.x, b.y + 0.5)
+      ctx.shadowBlur = 0
+      ctx.lineWidth = 1.5
+      ctx.strokeStyle = ACCENT
+      ctx.stroke()
     } else {
+      const color = b.owner === 'player' ? PLAYER_COLOR : b.owner === 'ai' ? AI_COLOR : NEUTRAL_COLOR
+      ctx.fillStyle = color
+      ctx.fill()
       ctx.lineWidth = 1
-      ctx.strokeStyle = 'rgba(0,0,0,0.2)'
+      ctx.strokeStyle = b.owner ? 'rgba(0,0,0,0.35)' : 'rgba(59,126,255,0.7)'
       ctx.stroke()
     }
   }
 
-  // Linha de mira (estilingue)
+  // Linha de mira (estilingue) do jogador
   if (aimLine) {
     const { from, to, power } = aimLine
     ctx.save()
@@ -196,16 +248,22 @@ export function SinucaGame({ onClose }) {
   const ballsRef = useRef(createRack())
   const phaseRef = useRef('aiming') // aiming | shooting | ai-thinking | gameover
   const turnRef = useRef('player')  // player | ai
-  const shooterPottedRef = useRef(0)
+  const pottedOwnersRef = useRef([]) // donos das bolas afundadas na tacada atual
   const dragRef = useRef(null) // { x, y } — ponto atual do arrasto
   const rafRef = useRef(null)
-  const aiTimeoutRef = useRef(null)
+
+  // Estado do DeskPet caminhando até a bola pra tacar
+  const petRef = useRef({ x: BENCH.x, y: BENCH.y })
+  const petStateRef = useRef('resting') // resting | approaching | aiming | returning
+  const petTargetRef = useRef({ x: BENCH.x, y: BENCH.y })
+  const petAimBallRef = useRef(null)
+  const petAimUntilRef = useRef(0)
 
   const [, forceRender] = useState(0)
   const scoresRef = useRef({ player: 0, ai: 0 }) // fonte da verdade p/ decidir o vencedor sem depender do timing do setState
   const [scores, setScores] = useState({ player: 0, ai: 0 })
   const [turn, setTurn] = useState('player')
-  const [message, setMessage] = useState('Sua vez — arraste a bola branca pra trás e solte pra taca')
+  const [message, setMessage] = useState('Sua vez — arraste a bola branca pra trás e solte pra tacar')
   const [gameOver, setGameOver] = useState(null) // 'player' | 'ai' | null
   const [best, setBest] = useState(0)
 
@@ -239,7 +297,7 @@ export function SinucaGame({ onClose }) {
         }
       }
     }
-    drawTable(ctx, ballsRef.current, aimLine)
+    drawTable(ctx, ballsRef.current, aimLine, petRef.current, petStateRef.current === 'aiming')
   }
 
   function endTurnCheck() {
@@ -272,18 +330,24 @@ export function SinucaGame({ onClose }) {
       }
     }
 
-    const potted = shooterPottedRef.current
-    shooterPottedRef.current = 0
+    const potted = pottedOwnersRef.current
+    pottedOwnersRef.current = []
 
-    if (potted && !scratched) {
-      scoresRef.current = { ...scoresRef.current, [shooter]: scoresRef.current[shooter] + potted }
-      setScores(scoresRef.current)
+    if (!scratched && potted.length) {
+      const next = { ...scoresRef.current }
+      for (const owner of potted) {
+        if (owner === 'player' || owner === 'ai') next[owner] += 1
+      }
+      scoresRef.current = next
+      setScores(next)
     }
 
     const gameEnded = endTurnCheck()
     if (gameEnded) return
 
-    const goesAgain = potted > 0 && !scratched
+    // Só continua a vez se afundou uma bola DA PRÓPRIA cor — bola do adversário ou
+    // neutra ainda pontua/some do jogo, mas passa a vez, igual sinuca de verdade.
+    const goesAgain = !scratched && potted.includes(shooter)
     if (goesAgain) {
       turnRef.current = shooter
       phaseRef.current = shooter === 'player' ? 'aiming' : 'ai-thinking'
@@ -300,7 +364,12 @@ export function SinucaGame({ onClose }) {
     }
     setTurn(turnRef.current)
 
-    if (phaseRef.current === 'ai-thinking') scheduleAiShot()
+    if (phaseRef.current === 'ai-thinking') {
+      startAiApproach()
+    } else if (turnRef.current === 'player' && petStateRef.current !== 'resting') {
+      petStateRef.current = 'returning'
+      petTargetRef.current = { ...BENCH }
+    }
   }
 
   function shootCue(vx, vy) {
@@ -312,30 +381,74 @@ export function SinucaGame({ onClose }) {
     phaseRef.current = 'shooting'
   }
 
-  function scheduleAiShot() {
-    aiTimeoutRef.current = setTimeout(() => {
-      const cue = ballsRef.current.find(b => b.isCue)
-      const targets = ballsRef.current.filter(b => !b.isCue && !b.sunk)
-      if (!targets.length || !cue) return
-      let nearest = targets[0]
-      let nearestDist = Infinity
-      for (const t of targets) {
-        const d = Math.hypot(t.x - cue.x, t.y - cue.y)
-        if (d < nearestDist) { nearestDist = d; nearest = t }
-      }
-      const jitter = (Math.random() - 0.5) * 0.22
-      const baseAngle = Math.atan2(nearest.y - cue.y, nearest.x - cue.x) + jitter
-      const power = 0.6 + Math.random() * 0.4
-      shootCue(Math.cos(baseAngle) * MAX_SPEED * power, Math.sin(baseAngle) * MAX_SPEED * power)
-    }, 900)
+  // DeskPet escolhe a bola mais próxima e caminha até um ponto ao lado da
+  // bola branca, do lado oposto ao alvo — só taca de verdade depois de chegar.
+  function startAiApproach() {
+    const cue = ballsRef.current.find(b => b.isCue)
+    const targets = ballsRef.current.filter(b => !b.isCue && !b.sunk)
+    if (!cue || !targets.length) return
+    let nearest = targets[0], nearestDist = Infinity
+    for (const t of targets) {
+      const d = Math.hypot(t.x - cue.x, t.y - cue.y)
+      if (d < nearestDist) { nearestDist = d; nearest = t }
+    }
+    petAimBallRef.current = nearest
+    const dx = cue.x - nearest.x, dy = cue.y - nearest.y
+    const norm = Math.hypot(dx, dy) || 1
+    const standX = cue.x + (dx / norm) * 24
+    const standY = cue.y + (dy / norm) * 24
+    petTargetRef.current = {
+      x: clamp(standX, PET_R + 2, TABLE_W - PET_R - 2),
+      y: clamp(standY, PET_R + 2, TABLE_H - PET_R - 2),
+    }
+    petStateRef.current = 'approaching'
   }
 
-  // Loop principal — física a cada frame, checagem de fim de tacada quando tudo para
+  function performAiShot() {
+    const cue = ballsRef.current.find(b => b.isCue)
+    if (!cue) return
+    let target = petAimBallRef.current
+    if (!target || target.sunk) {
+      const targets = ballsRef.current.filter(b => !b.isCue && !b.sunk)
+      if (!targets.length) return
+      target = targets[0]
+    }
+    const jitter = (Math.random() - 0.5) * 0.22
+    const baseAngle = Math.atan2(target.y - cue.y, target.x - cue.x) + jitter
+    const power = 0.6 + Math.random() * 0.4
+    shootCue(Math.cos(baseAngle) * MAX_SPEED * power, Math.sin(baseAngle) * MAX_SPEED * power)
+  }
+
+  // Loop principal — física, movimento do DeskPet e checagem de fim de tacada
   useEffect(() => {
     let last = performance.now()
     function tick(now) {
       const dt = Math.min(now - last, 40) // clamp evita saltos gigantes em tab em background
       last = now
+
+      // Caminhada do DeskPet até a bola (ou de volta pro canto de descanso)
+      const petState = petStateRef.current
+      if (petState === 'approaching' || petState === 'returning') {
+        const p = petRef.current, t = petTargetRef.current
+        const dx = t.x - p.x, dy = t.y - p.y
+        const dist = Math.hypot(dx, dy)
+        const step = PET_SPEED * (dt / 1000)
+        if (dist <= step || dist < 1.5) {
+          p.x = t.x; p.y = t.y
+          if (petState === 'approaching') {
+            petStateRef.current = 'aiming'
+            petAimUntilRef.current = now + 450
+          } else {
+            petStateRef.current = 'resting'
+          }
+        } else {
+          p.x += (dx / dist) * step
+          p.y += (dy / dist) * step
+        }
+      } else if (petState === 'aiming' && now >= petAimUntilRef.current) {
+        petStateRef.current = 'shot-pending'
+        performAiShot()
+      }
 
       if (phaseRef.current === 'shooting') {
         let moving = false
@@ -343,13 +456,13 @@ export function SinucaGame({ onClose }) {
         for (let s = 0; s < PHYSICS_SUBSTEPS; s++) {
           if (physicsStep(ballsRef.current, subDt)) moving = true
         }
-        // Conta quantas bolas de objeto ficaram afundadas nesta tacada (acumula, não sobrescreve)
+        // Registra quem é dono de cada bola nova afundada nesta tacada (acumula, não sobrescreve)
         const before = ballsRef.current._beforeSunk || new Set()
-        const nowSunk = ballsRef.current.filter(b => !b.isCue && b.sunk).map(b => b.id)
-        const newlyPotted = nowSunk.filter(id => !before.has(id)).length
-        if (newlyPotted > 0) {
-          shooterPottedRef.current += newlyPotted
-          ballsRef.current._beforeSunk = new Set(nowSunk)
+        const nowSunk = ballsRef.current.filter(b => !b.isCue && b.sunk)
+        const newlyIds = nowSunk.filter(b => !before.has(b.id))
+        if (newlyIds.length > 0) {
+          for (const b of newlyIds) pottedOwnersRef.current.push(b.owner)
+          ballsRef.current._beforeSunk = new Set(nowSunk.map(b => b.id))
         }
         if (!moving) {
           resolveTurnEnd()
@@ -360,10 +473,7 @@ export function SinucaGame({ onClose }) {
       rafRef.current = requestAnimationFrame(tick)
     }
     rafRef.current = requestAnimationFrame(tick)
-    return () => {
-      cancelAnimationFrame(rafRef.current)
-      clearTimeout(aiTimeoutRef.current)
-    }
+    return () => cancelAnimationFrame(rafRef.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -416,12 +526,15 @@ export function SinucaGame({ onClose }) {
     ballsRef.current._beforeSunk = new Set()
     phaseRef.current = 'aiming'
     turnRef.current = 'player'
-    shooterPottedRef.current = 0
+    pottedOwnersRef.current = []
     scoresRef.current = { player: 0, ai: 0 }
     setScores({ player: 0, ai: 0 })
     setTurn('player')
     setGameOver(null)
     setMessage('Sua vez — arraste a bola branca pra trás e solte pra tacar')
+    petStateRef.current = 'resting'
+    petRef.current = { ...BENCH }
+    petTargetRef.current = { ...BENCH }
   }
 
   return createPortal(
@@ -436,10 +549,12 @@ export function SinucaGame({ onClose }) {
         <div className="modal-body">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, fontSize: 13 }}>
             <div style={{ display: 'flex', gap: 16 }}>
-              <span style={{ fontWeight: turn === 'player' ? 700 : 500, color: turn === 'player' ? 'var(--accent)' : 'var(--muted)' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: turn === 'player' ? 700 : 500, color: turn === 'player' ? 'var(--text)' : 'var(--muted)' }}>
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: PLAYER_COLOR, flexShrink: 0 }} />
                 Você: {scores.player}
               </span>
-              <span style={{ fontWeight: turn === 'ai' ? 700 : 500, color: turn === 'ai' ? 'var(--accent)' : 'var(--muted)' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: turn === 'ai' ? 700 : 500, color: turn === 'ai' ? 'var(--text)' : 'var(--muted)' }}>
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: AI_COLOR, flexShrink: 0 }} />
                 DeskPet: {scores.ai}
               </span>
             </div>
@@ -450,7 +565,7 @@ export function SinucaGame({ onClose }) {
             )}
           </div>
 
-          <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)', lineHeight: 0 }}>
+          <div style={{ borderRadius: 10, overflow: 'hidden', border: `2px solid ${ACCENT}`, boxShadow: `0 0 18px rgba(59,126,255,0.18)`, lineHeight: 0 }}>
             <canvas
               ref={canvasRef}
               width={TABLE_W}
@@ -470,8 +585,8 @@ export function SinucaGame({ onClose }) {
           {gameOver && (
             <div style={{
               marginTop: 14, padding: '14px 16px', borderRadius: 10, textAlign: 'center',
-              background: gameOver === 'player' ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
-              border: `1px solid ${gameOver === 'player' ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)'}`,
+              background: gameOver === 'player' ? 'rgba(34,197,94,0.1)' : 'rgba(59,126,255,0.1)',
+              border: `1px solid ${gameOver === 'player' ? 'rgba(34,197,94,0.35)' : 'rgba(59,126,255,0.35)'}`,
             }}>
               <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
                 {gameOver === 'player' ? '🎉 Você venceu!' : 'DeskPet venceu dessa vez'}
