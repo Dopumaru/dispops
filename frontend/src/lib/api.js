@@ -104,6 +104,9 @@ export const api = {
   listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
+  listLinks:  (botId) => req('GET',    `/api/links${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
+  createLink: (data)  => req('POST',   '/api/links', data),
+  deleteLink: (id)    => req('DELETE', `/api/links/${id}`),
 
   // Contatos
   countContacts: (workspace_id, statuses) => {

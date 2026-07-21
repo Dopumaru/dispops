@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
+import { LinkUrlInput } from '../components/LinkUrlInput'
 import { MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
 import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
@@ -114,7 +115,10 @@ function TemplateFormModal({ initial, onSave, onClose, toast }) {
                     <option value="url">URL</option>
                     <option value="start">START</option>
                   </select>
-                  <input className="input" placeholder={b.type === 'url' ? 'https://...' : 'param'} value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                  {b.type === 'url'
+                    ? <LinkUrlInput botId={form.bot_id} value={b.value} onChange={v => setBtn(i, 'value', v)} />
+                    : <input className="input" placeholder="param" value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
+                  }
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 8px' }}><X size={12} /></button>
                 </div>
               ))

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { MsgEditor } from '../components/MessageEditor'
+import { LinkUrlInput } from '../components/LinkUrlInput'
 import { SpeedSlider, getDefaultRate } from '../components/SpeedSlider'
 import {
   GitBranch, Plus, Trash2, Send, Upload, X,
@@ -56,7 +57,7 @@ const EMPTY_STEP = (idx) => ({
 
 // ── Editor de botões inline ───────────────────────────────────────────────────
 
-function ButtonEditor({ buttons = [], onChange }) {
+function ButtonEditor({ buttons = [], onChange, botId }) {
   const [form, setForm] = useState({ text: '', type: 'url', value: '' })
 
   function add() {
@@ -108,11 +109,14 @@ function ButtonEditor({ buttons = [], onChange }) {
             </select>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
-            <input className="input"
-              placeholder={form.type === 'url' ? 'https://...' : 'parâmetro start'}
-              value={form.value} onChange={e => setForm(f => ({ ...f, value: e.target.value }))}
-              style={{ flex: 1, fontSize: 12 }}
-              onKeyDown={e => e.key === 'Enter' && add()} />
+            {form.type === 'url'
+              ? <LinkUrlInput botId={botId} value={form.value} onChange={v => setForm(f => ({ ...f, value: v }))} className="input" />
+              : <input className="input"
+                  placeholder="parâmetro start"
+                  value={form.value} onChange={e => setForm(f => ({ ...f, value: e.target.value }))}
+                  style={{ flex: 1, fontSize: 12 }}
+                  onKeyDown={e => e.key === 'Enter' && add()} />
+            }
             <button type="button" className="btn btn-ghost btn-sm" onClick={add}
               disabled={!form.text.trim() || !form.value.trim()}>
               <Plus size={12} />
@@ -339,7 +343,7 @@ function StepCard({ step, index, total, botId, bots, onChange, onRemove }) {
           <label className="label" style={{ marginBottom: 6 }}>
             Botões <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(opcional, máx 4)</span>
           </label>
-          <ButtonEditor buttons={step.buttons || []} onChange={btns => set('buttons', btns)} />
+          <ButtonEditor buttons={step.buttons || []} onChange={btns => set('buttons', btns)} botId={botId} />
         </div>
       </div>
     </div>

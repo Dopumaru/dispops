@@ -26,6 +26,7 @@ const log          = require('../shared/log')
 const { validateTelegramHtml } = require('../shared/htmlValidator')
 const { timingSafeEqualStr } = require('../shared/security')
 const createTemplatesRouter = require('./routes/templates')
+const createLinksRouter = require('./routes/links')
 const createPingpongRouter = require('./routes/pingpong')
 const createDodgeRouter = require('./routes/dodge')
 const createOsuRouter = require('./routes/osu')
@@ -1960,6 +1961,9 @@ app.get('/api/dashboard/workspace-health', requireAuth, async (req, res) => {
 
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
 app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }))
+
+// ── Links salvos (URLs com UTM/btag, isolados por bot) ────────────────────────────────────
+app.use('/api/links', createLinksRouter({ db, log, requireAuth, getOperator }))
 
 // ── Placares dos minigames do DeskPet ─────────────────────────────────────────────────────
 app.use('/api/pingpong', createPingpongRouter({ db, log, requireAuth, getOperator }))
