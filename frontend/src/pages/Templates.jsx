@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'lucide-react'
+import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2, BarChart2 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { botBadgeStyle } from '../lib/botColor'
@@ -197,6 +197,89 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
   )
 }
 
+function TemplateReportModal({ onClose }) {
+  const [report, setReport]   = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError]     = useState(null)
+
+  useEffect(() => {
+    api.getTemplateReport()
+      .then(d => setReport(d.report || []))
+      .catch(err => setError(err.message))
+      .finally(() => setLoading(false))
+  }, [])
+
+  return createPortal(
+    <div className="modal-backdrop">
+      <div className="modal" style={{ maxWidth: 720, width: '100%' }}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BarChart2 size={15} color="var(--accent)" />
+            <span className="modal-title">Conversão por template</span>
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+
+        <div style={{ padding: '16px 24px', overflowY: 'auto', maxHeight: 'calc(90vh - 130px)' }}>
+          <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 14 }}>
+            Soma campanhas e agendamentos disparados a partir de cada template (últimos ~30 dias, janela de retenção do histórico).
+            Sequências não entram aqui — cada passo pode vir de um template diferente.
+          </div>
+
+          {loading ? (
+            <div className="empty">
+              <Loader2 size={24} className="spin" style={{ opacity: 0.5 }} />
+              <div className="empty-title" style={{ marginTop: 8 }}>Carregando relatório…</div>
+            </div>
+          ) : error ? (
+            <div className="empty">
+              <div className="empty-title">Erro ao carregar: {error}</div>
+            </div>
+          ) : report.length === 0 ? (
+            <div className="empty">
+              <BarChart2 size={28} style={{ opacity: 0.4 }} />
+              <div className="empty-title">Nenhum dado ainda</div>
+              <div style={{ fontSize: 12, color: 'var(--muted2)', marginTop: 4 }}>
+                Dispare campanhas ou agendamentos usando um template para ver o relatório aqui.
+              </div>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Template</th>
+                    <th>Disparos</th>
+                    <th>Enviados</th>
+                    <th>Cliques (únicos)</th>
+                    <th>Taxa de clique</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.map(row => (
+                    <tr key={row.template_id}>
+                      <td>{row.template_name}</td>
+                      <td>{row.campaigns_count}</td>
+                      <td>{row.total_sent.toLocaleString('pt-BR')}</td>
+                      <td>{row.unique_clicks.toLocaleString('pt-BR')}{row.total_clicks > row.unique_clicks ? ` (${row.total_clicks.toLocaleString('pt-BR')} totais)` : ''}</td>
+                      <td>{(row.click_rate * 100).toFixed(1)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Fechar</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 function normalizeTemplate(t) {
   return {
     ...t,
@@ -215,6 +298,7 @@ export function Templates({ toast }) {
   const [search, setSearch]       = useState('')
   const [botFilter, setBotFilter] = useState('all')
   const [bots, setBots]           = useState([])
+  const [showReport, setShowReport] = useState(false)
   const { pending, scheduleDelete, undo } = useUndoableDelete()
 
   const fetchTemplates = useCallback(async () => {
@@ -286,9 +370,14 @@ export function Templates({ toast }) {
           <div className="page-title">Templates</div>
           <div className="page-sub">Mensagens reutilizáveis para disparos e agendamentos</div>
         </div>
-        <button className="btn btn-primary" onClick={() => setModal('new')}>
-          <Plus size={14} /> Novo template
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-ghost" onClick={() => setShowReport(true)}>
+            <BarChart2 size={14} /> Relatório de conversão
+          </button>
+          <button className="btn btn-primary" onClick={() => setModal('new')}>
+            <Plus size={14} /> Novo template
+          </button>
+        </div>
       </div>
 
       {templates.length > 0 && (
@@ -376,6 +465,8 @@ export function Templates({ toast }) {
         />,
         document.body
       )}
+      {showReport && <TemplateReportModal onClose={() => setShowReport(false)} />}
+
       <UndoBar pending={pending} onUndo={undo} />
     </div>
   )

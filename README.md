@@ -17,9 +17,11 @@ Multi-bot, multi-workspace, com fila de processamento assíncrona e proteção c
   - [Rastreamento de cliques](#rastreamento-de-cliques)
   - [Listas](#listas)
   - [Templates](#templates)
+  - [Links](#links)
   - [Bots](#bots)
   - [Contatos e reengajamento](#contatos-e-reengajamento)
   - [Dashboard](#dashboard)
+  - [Histórico de ações](#histórico-de-ações)
   - [IA de copy](#ia-de-copy)
   - [Configurações](#configurações)
   - [DeskPet](#deskpet)
@@ -85,7 +87,7 @@ Campanha de múltiplas etapas com atraso configurável entre cada uma (ex: passo
 Disparo programado para uma data/hora específica, com suporte a recorrência diária ou semanal (por dias da semana).
 
 - **Aviso de conflito** — ao criar/editar um agendamento, o sistema estima a duração de outros agendamentos do mesmo bot (`leads ÷ velocidade`) e avisa se as janelas de execução se sobrepõem, evitando que um agendamento falhe por encontrar o bot ocupado.
-- **Calendário visual**, edição de mensagem pós-criação, pular uma ocorrência específica de uma série recorrente sem cancelar a série toda.
+- **Calendário visual**, edição de nome/mensagem/botões pós-criação, pular uma ocorrência específica de uma série recorrente sem cancelar a série toda.
 
 ### Teste A/B
 
@@ -103,6 +105,8 @@ Rastreamento opcional (por campanha) de cliques em botões tipo URL, via um redi
 - **Quebra por botão** — modal mostrando quantos cliques cada botão da mensagem recebeu.
 - **Criar lista a partir de cliques** — transforma quem clicou em uma Lista pronta para reengajamento, direto do modal de detalhamento.
 - Disponível em Disparos, Sequências, Agendamentos e Testes A/B.
+- **Links assinados** — cada link de rastreamento é assinado com HMAC (usando o `INTERNAL_KEY` compartilhado entre worker e API), impedindo que a rota de redirect seja usada como um redirecionador aberto para qualquer URL arbitrária. Links já enviados antes dessa assinatura existir continuam funcionando normalmente.
+- **Domínio por bot** — cada bot pode ter seu próprio domínio de rastreamento (`tracking_domain`, configurável em Bots), útil para quem tem vários bots e não quer que o domínio do link deixe transparecer relação entre eles. Sem um domínio próprio configurado, cai no `PUBLIC_BASE_URL` global.
 
 ### Listas
 
@@ -112,11 +116,19 @@ Bases de leads persistidas via upload de CSV, reutilizáveis em qualquer disparo
 
 Mensagens (com mídia e botões) salvas para reuso rápido em qualquer tela de disparo, sem precisar redigitar.
 
+### Links
+
+URLs prontas (com UTM/btag) salvas para reuso nos botões inline, cada uma opcionalmente vinculada a um bot específico ou marcada como global (aparece para qualquer bot).
+
+- Em todo editor de botão do sistema (Disparos, Testes A/B, Agendamentos, Templates, Sequências), o campo de URL vira automaticamente um seletor com os links salvos do bot selecionado (+ os globais), com opção de digitar manualmente quando preferir ou quando não há nenhum link salvo.
+- Totalmente editáveis (nome, URL, bot vinculado) e excluíveis a qualquer momento, sem afetar botões já configurados que usam aquela URL.
+
 ### Bots
 
 Cadastro de tokens de bot do Telegram, com:
 - Vínculo a um `workspace_id` do Supabase (necessário para disparar usando a fonte "Contatos").
-- Cor de identificação visual (usada no calendário de agendamentos).
+- Cor de identificação visual — usada de forma consistente em todo o sistema (calendário de agendamentos, badges em Links/Templates, prévia de mensagem, histórico de campanhas e de agendamentos). Bots sem cor customizada caem numa paleta determinística por id.
+- Domínio próprio de rastreamento de cliques (ver [Rastreamento de cliques](#rastreamento-de-cliques)).
 - Persona e base de conhecimento de IA por bot (ver [IA de copy](#ia-de-copy)).
 - Liberação manual de trava presa em caso de emergência.
 
@@ -131,6 +143,10 @@ Contatos que bloqueiam o bot durante um disparo são automaticamente marcados co
 ### Dashboard
 
 Visão geral do dia: enviados, falhas, taxa de sucesso, campanhas e agendamentos ativos. Tabela de "Saúde por workspace" com taxa de sucesso dos envios recentes e % da base já bloqueada — duas métricas independentes, com tooltip explicando a diferença.
+
+### Histórico de ações
+
+Feed cronológico de quem criou, pausou ou cancelou cada campanha, agendamento ou template — agrupado por dia, com cor consistente por pessoa (mesmo hash usado na paleta de bots) e filtros por entidade (campanha/agendamento/template) e por tipo de ação. Depende de cada pessoa ter preenchido o próprio nome em Configurações; sem isso, a ação não fica atribuída a ninguém.
 
 ### IA de copy
 
@@ -153,11 +169,18 @@ Preferências salvas no navegador (`localStorage`, por dispositivo, não sincron
 
 Bichinho decorativo que anda pela tela, puramente cosmético — mas com bastante física:
 - Anda pelas 4 bordas da tela, sobe paredes e teto.
-- Acessórios (boné, óculos, gravata, coroa, fone, mochila) e veículos (skate, bike, patinete, carrinho, jetpack) trocam aleatoriamente.
+- Acessórios (boné, óculos, gravata, coroa, fone, mochila, itens sazonais) e veículos (skate, bike, patinete, carrinho, jetpack) trocam aleatoriamente. Acessórios de marco (medalha, troféu) desbloqueiam por volume total de envios.
 - Dorme raramente; só acorda ao toque.
 - Pode ser arrastado e **arremessado** — a força do gesto define a velocidade, com física de quique realista nas paredes/chão/teto.
 - Sobe pelas paredes ocasionalmente "de homem-aranha", balançando com teia.
-- **Minigame de pingue-pongue** (duplo clique nele): ele vira a raquete de cima, seu mouse vira a raquete de baixo. Bolinha acelera a cada rebatida sem teto de velocidade, com contador de pontos e recorde salvo localmente. Dificuldade configurável em Configurações.
+
+**Minigames** (duplo clique nele abre o menu de seleção):
+- **Ping-pong** — ele vira a raquete de cima, seu mouse vira a raquete de baixo. Bolinha acelera a cada rebatida sem teto de velocidade. Dificuldade configurável em Configurações.
+- **Esquiva** — foge de obstáculos que caem, seguindo o mouse.
+- **Corrida de reação** — clica em alvos que encolhem e fecham cada vez mais rápido, com combo.
+- **Sinuca** — mesa nas cores do sistema (moldura preta, bordas azuis), mira tipo estilingue com feedback visual de força (verde→amarelo→vermelho). Bolas verdes (você) e azuis (DeskPet), sem numeração — quem afunda mais das suas bolas vence. O DeskPet caminha fisicamente até a bola branca antes de cada tacada dele.
+
+Cada minigame tem recorde salvo localmente e placar por operador (preenchido em Configurações), incluindo um **placar geral** que combina a colocação em todos os jogos. Acessível pelo troféu no painel do DeskPet (conquistas + placares).
 
 ---
 
@@ -165,8 +188,10 @@ Bichinho decorativo que anda pela tela, puramente cosmético — mas com bastant
 
 - **Command palette** (`Ctrl+K` / `Cmd+K`) — busca rápida entre as páginas do sistema.
 - **Central de notificações** — sininho no topo guardando as últimas notificações da sessão (toasts que já apareceram e sumiram), com contador de não lidas.
-- **Exclusão com desfazer** — Bots, Listas e Templates não excluem na hora: o item some da tela e uma barra no rodapé permite desfazer em até 5 segundos antes da exclusão real no servidor.
+- **Exclusão com desfazer** — Bots, Listas, Templates e Links não excluem na hora: o item some da tela e uma barra no rodapé permite desfazer em até 5 segundos antes da exclusão real no servidor.
 - **Números animados** — contadores do Dashboard e de campanhas ativas contam subindo/descendo e piscam sutilmente quando o valor muda ao vivo.
+- **Modais não fecham ao clicar fora** — evita perder um formulário preenchido por acidente; fechar sempre é feito pelo X ou "Cancelar".
+- **Prévia de mensagem com botões clicáveis** — em todo lugar que mostra a prévia de uma mensagem (formulário, agendamentos, sequências, histórico), os botões inline são links de verdade: URL abre direto, START monta o deep-link do bot — dá para testar o comportamento real antes (ou depois) de disparar.
 
 ---
 
@@ -189,10 +214,10 @@ api/            → servidor Express (rotas, autenticação, orquestração)
 worker/         → processador da fila BullMQ, crons, integração Telegram
 shared/         → módulos compartilhados entre api e worker (supabase.js, redis.js, log.js)
 frontend/       → aplicação React/Vite
-  src/pages/    → uma página por área do sistema (Dashboard, Campaigns, Sequences, Scheduled, Bots, Lists, Templates, Settings...)
-  src/components/ → componentes reutilizáveis (MessageEditor, DeskPet, CommandPalette, NotificationCenter...)
+  src/pages/    → uma página por área do sistema (Dashboard, Campaigns, Sequences, Scheduled, Bots, Lists, Templates, Links, History, Settings...)
+  src/components/ → componentes reutilizáveis (MessageEditor, DeskPet, SinucaGame, LinkUrlInput, CommandPalette, NotificationCenter...)
   src/hooks/    → hooks compartilhados (useToast, useSettings, useUndoableDelete, useBeforeUnloadWarning...)
-  src/lib/      → utilitários (api.js — wrapper de fetch, telegramLimits.js...)
+  src/lib/      → utilitários (api.js — wrapper de fetch, telegramLimits.js, botColor.js...)
 ```
 
 ## Variáveis de ambiente

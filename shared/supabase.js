@@ -170,7 +170,7 @@ async function deleteSheet(id) {
 async function createCampaign({ id, botId, botToken, type, message, caption,
   fileUrl, fileType, buttons, parseMode, leadsSource, leadsCount, ratePerSec,
   isSequence = false, sequenceSteps = null, isReengage = false, trackClicks = false,
-  createdBy = null }) {
+  createdBy = null, templateId = null }) {
   if (!enabled()) return;
 
   // Campos base — presentes em toda campanha
@@ -211,12 +211,20 @@ async function createCampaign({ id, botId, botToken, type, message, caption,
     row.track_clicks = true;
   }
 
+  // Vincula a campanha ao template que a originou, quando aplicável — usado
+  // pelo relatório de conversão por template. Opcional: sem a coluna (migration
+  // não aplicada) ou sem template escolhido, a campanha é gravada normalmente.
+  if (templateId) {
+    row.template_id = templateId;
+  }
+
   const { error } = await db().from("dops_campaigns").insert({ ...row, created_by: createdBy || null });
   if (error?.code === "42703") {
-    // Coluna created_by ainda não existe (migration não aplicada) — grava sem
-    // atribuição em vez de quebrar a criação da campanha inteira.
-    console.warn("⚠️  Coluna created_by ainda não existe em dops_campaigns — rode a migration. Gravando sem atribuição.");
-    const { error: error2 } = await db().from("dops_campaigns").insert(row);
+    // Coluna created_by e/ou template_id ainda não existe (migration não
+    // aplicada) — grava sem esses campos em vez de quebrar a campanha inteira.
+    console.warn("⚠️  Coluna created_by ou template_id ainda não existe em dops_campaigns — rode a migration. Gravando sem esses campos.");
+    const { template_id, ...rowWithoutTemplate } = row;
+    const { error: error2 } = await db().from("dops_campaigns").insert(rowWithoutTemplate);
     if (error2) console.error("❌ createCampaign:", error2.message);
     return;
   }
@@ -372,7 +380,7 @@ async function getCampaignHistory(limit = 50) {
     .order("created_at", { ascending: false })
     .limit(limit);
 
-  const { data, error } = await query(`${baseCols}, created_by, canceled_by, paused_by`);
+  const { data, error } = await query(`${baseCols}, created_by, canceled_by, paused_by, template_id`);
   if (error?.code === "42703") {
     // Colunas de atribuição ainda não existem — segue mostrando o histórico sem elas.
     const { data: data2, error: error2 } = await query(baseCols);
@@ -416,6 +424,70 @@ async function purgeOldClicks(retentionDays = 30) {
   return (data || []).length;
 }
 
+// Relatório de conversão por template — quantas campanhas usaram cada template,
+// quantos envios/leads geraram e a taxa de clique resultante. Campanhas de
+// sequência ficam de fora naturalmente: como não têm template_id (uma
+// sequência tem vários passos, cada um podendo vir de um template diferente,
+// então uma única coluna não representaria bem "o template usado"), o filtro
+// abaixo já as exclui.
+async function getTemplateReport() {
+  if (!enabled()) return [];
+
+  const { data: campaigns, error } = await db()
+    .from("dops_campaigns")
+    .select("id, template_id, sent, leads_count")
+    .not("template_id", "is", null)
+    .in("status", ["completed", "canceled", "failed"]);
+
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ getTemplateReport:", error.message);
+    return [];
+  }
+  if (!campaigns || campaigns.length === 0) return [];
+
+  const { data: templates, error: errTpl } = await db().from("dops_templates").select("id, name");
+  if (errTpl) console.error("❌ getTemplateReport (templates):", errTpl.message);
+  const templateNames = {};
+  for (const t of templates || []) templateNames[t.id] = t.name;
+
+  const byTemplate = {};
+  for (const c of campaigns) {
+    const tid = c.template_id;
+    if (!byTemplate[tid]) {
+      byTemplate[tid] = {
+        template_id:     tid,
+        template_name:   templateNames[tid] || "Template removido",
+        campaigns_count: 0,
+        total_sent:      0,
+        total_leads:     0,
+      };
+    }
+    byTemplate[tid].campaigns_count += 1;
+    byTemplate[tid].total_sent  += c.sent || 0;
+    byTemplate[tid].total_leads += c.leads_count || 0;
+  }
+
+  const clickCounts = await getClickCounts(campaigns.map(c => c.id));
+  const result = Object.values(byTemplate).map(row => {
+    const clicks = campaigns
+      .filter(c => c.template_id === row.template_id)
+      .reduce((acc, c) => {
+        const cc = clickCounts[c.id];
+        if (cc) { acc.total += cc.total; acc.unique += cc.unique; }
+        return acc;
+      }, { total: 0, unique: 0 });
+    return {
+      ...row,
+      total_clicks:  clicks.total,
+      unique_clicks: clicks.unique,
+      click_rate:    row.total_sent > 0 ? clicks.unique / row.total_sent : 0,
+    };
+  });
+
+  result.sort((a, b) => b.total_sent - a.total_sent);
+  return result;
+}
+
 // ── Agendamentos ───────────────────────────────────────────────────────────────────
 
 async function createScheduled(fields) {
@@ -425,14 +497,14 @@ async function createScheduled(fields) {
     .insert(fields)
     .select()
     .single();
-  if (error?.code === "42703" && "created_by" in fields) {
-    // Coluna created_by ainda não existe — grava sem atribuição em vez de
-    // impedir a criação do agendamento inteiro.
-    console.warn("⚠️  Coluna created_by ainda não existe em dops_scheduled — rode a migration. Gravando sem atribuição.");
-    const { created_by, ...withoutAttribution } = fields;
+  if (error?.code === "42703" && ("created_by" in fields || "template_id" in fields)) {
+    // Coluna created_by e/ou template_id ainda não existe — grava sem esses
+    // campos em vez de impedir a criação do agendamento inteiro.
+    console.warn("⚠️  Coluna created_by ou template_id ainda não existe em dops_scheduled — rode a migration. Gravando sem esses campos.");
+    const { created_by, template_id, ...withoutExtras } = fields;
     const { data: data2, error: error2 } = await db()
       .from("dops_scheduled")
-      .insert(withoutAttribution)
+      .insert(withoutExtras)
       .select()
       .single();
     if (error2) throw error2;
@@ -1972,7 +2044,7 @@ module.exports = {
   // métricas
   getDashboardStats, getWorkspaceHealth,
   // templates
-  listTemplates, saveTemplate, deleteTemplate,
+  listTemplates, saveTemplate, deleteTemplate, getTemplateReport,
   listLinks, createLink, updateLink, deleteLink,
   // listas (bases persistidas)
   listLists, getList, createList,

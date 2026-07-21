@@ -104,6 +104,7 @@ export const api = {
   listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
+  getTemplateReport: ()    => req('GET',    '/api/templates/report'),
   listLinks:  (botId) => req('GET',    `/api/links${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   createLink: (data)  => req('POST',   '/api/links', data),
   updateLink: (id, data) => req('PATCH', `/api/links/${id}`, data),

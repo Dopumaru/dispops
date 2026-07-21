@@ -817,7 +817,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
 }, upload.single('csv'), async (req, res) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
-            leadsSource, sheetsUrl, sheetsTag } = req.body
+            leadsSource, sheetsUrl, sheetsTag, templateId } = req.body
     const buttons = parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     const bot = await db.getBot(botId)
@@ -901,6 +901,7 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
       isReengage: source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
       trackClicks: isTruthy(req.body.trackClicks),
       createdBy: getOperator(req),
+      templateId: templateId || null,
     })
 
     if (source === 'contacts') {
@@ -1438,6 +1439,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       botId, label, type, message, caption, fileUrl, fileType,
       parseMode, scheduledAt, isRecurring, recurrenceType,
       recurrenceTime, recurrenceEndDate, leadsSource, tagFilter, sheetsUrl, sheetsTag,
+      templateId,
     } = req.body
     const buttons      = parseButtons(req.body.buttons)
     const recDays      = req.body.recurrenceDays ? JSON.parse(req.body.recurrenceDays) : []
@@ -1529,6 +1531,7 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
       recurrence_days: recDays.length ? recDays : null, recurrence_end_date: recurrenceEndDate || null,
       track_clicks: isTruthy(req.body.trackClicks),
       created_by: getOperator(req),
+      template_id: templateId || null,
     })
 
     if (leadsJson?.length > 0) {

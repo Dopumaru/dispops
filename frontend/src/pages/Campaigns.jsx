@@ -1352,6 +1352,7 @@ useEffect(() => {
       if (tpl.fileUrl) setF('fileUrl', tpl.fileUrl)
     }
     if (tpl.buttons && tpl.buttons.length > 0) setButtons(tpl.buttons)
+    setF('templateId', tpl.id || '')
     setTemplatePicker(false)
     toast(`Template "${tpl.name}" aplicado`, 'ok')
   }
