@@ -697,6 +697,8 @@ function calStatusIcon(s) {
 function fmt2(iso) {
   return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
 }
+const BRT_OFFSET_MS = 3 * 60 * 60 * 1000 // BRT = UTC-3
+
 function projectOccurrences(list, windowStart, windowEnd) {
   const projected = []
   const MAX_MS = 90 * 86400 * 1000
@@ -708,32 +710,36 @@ function projectOccurrences(list, windowStart, windowEnd) {
     const endDate  = s.recurrence_end_date ? new Date(s.recurrence_end_date) : null
     const hardStop = new Date(Math.min(windowEnd.getTime(), Date.now() + MAX_MS))
     const timeStr  = s.recurrence_time || `${String(new Date(s.scheduled_at).getUTCHours()).padStart(2,'0')}:${String(new Date(s.scheduled_at).getUTCMinutes()).padStart(2,'0')}`
-  // recurrence_time é em BRT (UTC-3), converter para UTC (+3) ao aplicar
-  const [h, m]   = timeStr.split(':').map(Number)
-  const hUTC     = h + 3  // BRT → UTC
-    let cursor = new Date(s.scheduled_at)
+    const [h, m] = timeStr.split(':').map(Number)
+    // Faz a aritmética de dias num referencial "BRT ingênuo" (desfaz o
+    // deslocamento do fuso embutido no scheduled_at uma vez, soma os dias, e só
+    // converte pra UTC de novo ao publicar cada ocorrência). Aplicar "+3h" direto
+    // em cima de um timestamp que já é UTC fazia a data estourar 24h duas vezes
+    // pra qualquer horário >= 21:00 BRT, pulando um dia inteiro da recorrência.
+    let cursorBRT = new Date(new Date(s.scheduled_at).getTime() - BRT_OFFSET_MS)
     let safety = 0
-    while (cursor <= hardStop && safety < 400) {
+    while (safety < 400) {
       safety++
-      let next
+      let nextBRT = null
       if (s.recurrence_type === 'daily') {
-        next = new Date(cursor); next.setUTCDate(next.getUTCDate() + 1); next.setUTCHours(hUTC, m, 0, 0)
+        nextBRT = new Date(cursorBRT); nextBRT.setUTCDate(nextBRT.getUTCDate() + 1); nextBRT.setUTCHours(h, m, 0, 0)
       } else {
         // Normaliza recurrence_days — pode vir como strings do banco ("1","2") ou números
         const days = (s.recurrence_days || []).map(d => parseInt(String(d), 10)).filter(d => !isNaN(d))
         if (!days.length) break
         for (let i = 1; i <= 7; i++) {
-          const c = new Date(cursor); c.setUTCDate(cursor.getUTCDate() + i); c.setUTCHours(hUTC, m, 0, 0)
-          if (days.includes(c.getUTCDay())) { next = c; break }
+          const c = new Date(cursorBRT); c.setUTCDate(cursorBRT.getUTCDate() + i); c.setUTCHours(h, m, 0, 0)
+          if (days.includes(c.getUTCDay())) { nextBRT = c; break }
         }
       }
-      if (!next) break
+      if (!nextBRT) break
+      const next = new Date(nextBRT.getTime() + BRT_OFFSET_MS)
       if (endDate && next >= endDate) break
       if (next > hardStop) break
       if (next >= windowStart && next <= windowEnd) {
         projected.push({ ...s, id: `proj_${s.id}_${next.getTime()}`, scheduled_at: next.toISOString(), _projected: true, _parentId: s.recurring_parent_id || s.id })
       }
-      cursor = next
+      cursorBRT = nextBRT
     }
   }
   return projected
