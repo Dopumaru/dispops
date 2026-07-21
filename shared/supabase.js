@@ -663,36 +663,54 @@ async function getStuckFetchingLeads(thresholdMs = 5 * 60 * 1000) {
   return data || [];
 }
 
+const BRT_OFFSET_MS = 3 * 60 * 60 * 1000; // BRT = UTC-3
+
+// Calcula a próxima ocorrência (timestamp UTC) de uma recorrência diária/semanal
+// a partir do scheduled_at anterior (ISO, em UTC) e um horário em BRT (ex: "21:05").
+// Função pura — sem I/O — pra ficar fácil de testar sem precisar de um Supabase de verdade.
+//
+// Toda a aritmética de dia é feita num referencial "BRT ingênuo": subtrai o
+// deslocamento do fuso uma vez (desfazendo o que já está embutido no
+// scheduled_at anterior), soma os dias, aplica a hora, e só then soma o
+// deslocamento de volta — uma única vez, no final. Fazer a conta direto em
+// cima do scheduled_at (já em UTC) e reaplicar "+3h" por cima causava um bug
+// real: qualquer recurrence_time >= 21:00 BRT fazia a data estourar 24h duas
+// vezes (uma já embutida no timestamp salvo, outra ao reaplicar a hora),
+// pulando um dia inteiro da recorrência sempre que o horário caía nessa janela.
+function nextRecurrenceDate(scheduledAtIso, recurrenceType, recurrenceTime, recurrenceDays) {
+  const base = new Date(scheduledAtIso);
+  const [h, m] = (recurrenceTime || "00:00").split(":").map(Number);
+  const baseBRT = new Date(base.getTime() - BRT_OFFSET_MS);
+
+  if (recurrenceType === "daily") {
+    const candidate = new Date(baseBRT);
+    candidate.setUTCDate(candidate.getUTCDate() + 1);
+    candidate.setUTCHours(h, m, 0, 0);
+    return new Date(candidate.getTime() + BRT_OFFSET_MS);
+  }
+
+  if (recurrenceType === "weekly") {
+    const days = (recurrenceDays || []).map(Number);
+    for (let i = 1; i <= 7; i++) {
+      const candidate = new Date(baseBRT);
+      candidate.setUTCDate(candidate.getUTCDate() + i);
+      candidate.setUTCHours(h, m, 0, 0);
+      if (days.includes(candidate.getUTCDay())) {
+        return new Date(candidate.getTime() + BRT_OFFSET_MS);
+      }
+    }
+  }
+
+  return null;
+}
+
 async function rescheduleFromCanceled(sc) {
   if (!enabled() || !sc || !sc.is_recurring) return null;
 
   const rootId = sc.recurring_parent_id || sc.id;
   if (!rootId || !UUID_REGEX.test(String(rootId))) return null;
 
-  const base = new Date(sc.scheduled_at);
-  let nextAt = null;
-
-  function applyBRT(date, timeStr) {
-    const [h, m] = (timeStr || "00:00").split(":").map(Number);
-    const d = new Date(date);
-    d.setUTCHours(h + 3, m, 0, 0);
-    return d;
-  }
-
-  if (sc.recurrence_type === "daily") {
-    nextAt = new Date(base);
-    nextAt.setUTCDate(nextAt.getUTCDate() + 1);
-    nextAt = applyBRT(nextAt, sc.recurrence_time || "00:00");
-  } else if (sc.recurrence_type === "weekly") {
-    const days = sc.recurrence_days || [];
-    for (let i = 1; i <= 7; i++) {
-      const candidate = new Date(base);
-      candidate.setUTCDate(base.getUTCDate() + i);
-      const withTime = applyBRT(candidate, sc.recurrence_time || "00:00");
-      const dow = String(withTime.getUTCDay());
-      if (days.includes(dow) || days.includes(Number(dow))) { nextAt = withTime; break; }
-    }
-  }
+  const nextAt = nextRecurrenceDate(sc.scheduled_at, sc.recurrence_type, sc.recurrence_time, sc.recurrence_days);
 
   if (!nextAt) return null;
 
@@ -785,43 +803,7 @@ async function rescheduleIfRecurring(campaignId) {
 
   if (!sc || !sc.is_recurring) return null;
   if (sc.status === 'canceled') return null; // não reagenda série cancelada
-  const base = new Date(sc.scheduled_at);
-  let nextAt = null;
-  // recurrence_time é salvo no horário do usuário (BRT = UTC-3)
-  // O servidor roda em UTC, então aplicamos setUTCHours com offset +3
-  function applyRecurrenceTime(date, timeStr) {
-    const [h, m] = (timeStr || "00:00").split(":").map(Number);
-    // Converte BRT → UTC (+3 horas)
-    const utcH = h + 3;
-    // Cria data limpa no UTC correto
-    const d = new Date(date);
-    d.setUTCHours(utcH, m, 0, 0);
-    // Se virar o dia seguinte por causa do offset, ajusta
-    // (ex: 23:00 BRT = 02:00 UTC do dia seguinte — já está correto)
-    return d;
-  }
-
-  if (sc.recurrence_type === "daily") {
-    nextAt = new Date(base);
-    nextAt.setUTCDate(nextAt.getUTCDate() + 1);
-    if (sc.recurrence_time) {
-      nextAt = applyRecurrenceTime(nextAt, sc.recurrence_time);
-    }
-  } else if (sc.recurrence_type === "weekly") {
-    const days = sc.recurrence_days || [];
-    const now = new Date(base);
-    for (let i = 1; i <= 7; i++) {
-      const candidate = new Date(now);
-      candidate.setUTCDate(now.getUTCDate() + i);
-      const withTime = applyRecurrenceTime(candidate, sc.recurrence_time || "00:00");
-      // getDay() em UTC para comparar com recurrence_days
-      const dow = String(withTime.getUTCDay());
-      if (days.includes(dow) || days.includes(Number(dow))) {
-        nextAt = withTime;
-        break;
-      }
-    }
-  }
+  const nextAt = nextRecurrenceDate(sc.scheduled_at, sc.recurrence_type, sc.recurrence_time, sc.recurrence_days);
   if (!nextAt) return null;
 
   // Verifica end_date com nextAt — não com scheduled_at (seria um ciclo antes do esperado)
@@ -1983,6 +1965,7 @@ module.exports = {
   getScheduled, getScheduledByDate, createSkippedOccurrence,
   cancelScheduled, cancelScheduledSeries,
   countActiveSchedules, getStuckFetchingLeads, rescheduleIfRecurring, rescheduleFromCanceled,
+  nextRecurrenceDate,
   hasActiveScheduleForBot,
   // leads de agendamento (temporários)
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
