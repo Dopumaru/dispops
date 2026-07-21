@@ -1139,6 +1139,17 @@ async function createLink({ name, url, bot_id, createdBy = null }) {
   return data;
 }
 
+async function updateLink(id, { name, url, bot_id }) {
+  if (!enabled()) return null;
+  const updates = {};
+  if (name !== undefined) updates.name = name;
+  if (url  !== undefined) updates.url  = url;
+  if (bot_id !== undefined) updates.bot_id = bot_id || null;
+  const { data, error } = await db().from("dops_links").update(updates).eq("id", id).select().single();
+  if (error) throw error;
+  return data;
+}
+
 async function deleteLink(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_links").delete().eq("id", id);
@@ -1979,7 +1990,7 @@ module.exports = {
   getDashboardStats, getWorkspaceHealth,
   // templates
   listTemplates, saveTemplate, deleteTemplate,
-  listLinks, createLink, deleteLink,
+  listLinks, createLink, updateLink, deleteLink,
   // listas (bases persistidas)
   listLists, getList, createList,
   insertListLeads, loadListLeads, loadListLeadsPage,

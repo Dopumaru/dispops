@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { BookTemplate, Plus, Pencil, Trash2, X, Eye, Check, Loader2 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { LinkUrlInput } from '../components/LinkUrlInput'
+import { botBadgeStyle } from '../lib/botColor'
 import { MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
 import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
@@ -161,7 +162,7 @@ function renderTelegramHtml(t) {
 
 function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
   const validBtns = (tpl.buttons || []).filter(b => b.text)
-  const botName = tpl.bot_id ? bots.find(b => b.id === tpl.bot_id)?.name : null
+  const bot = tpl.bot_id ? bots.find(b => b.id === tpl.bot_id) : null
   const fileType = tpl.fileType || tpl.file_type || 'text'
   const message  = tpl.message || ''
   return (
@@ -173,7 +174,7 @@ function TemplateCard({ tpl, onEdit, onDelete, onPreview, bots }) {
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <span className="badge badge-gray" style={{ fontSize: 10 }}>{fileType}</span>
-            {botName && <span className="badge badge-blue" style={{ fontSize: 10 }}>{botName}</span>}
+            {bot && <span className="badge" style={{ fontSize: 10, ...botBadgeStyle(bot) }}>{bot.name}</span>}
             {validBtns.length > 0 && <span className="badge badge-blue" style={{ fontSize: 10 }}>{validBtns.length} botão{validBtns.length > 1 ? 'ões' : ''}</span>}
             {tpl.created_by && <span style={{ fontSize: 10, color: 'var(--muted)' }}>por {tpl.created_by}</span>}
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{message.replace(/<[^>]+>/g, '').slice(0, 60)}{message.length > 60 ? '…' : ''}</span>
@@ -369,6 +370,7 @@ export function Templates({ toast }) {
             label:        previewItem.name,
             bot_id:       previewItem.bot_id || null,
             bot_username: bots.find(b => b.id === previewItem.bot_id)?.username,
+            bot_color:    bots.find(b => b.id === previewItem.bot_id)?.color,
           }}
           onClose={() => setPreviewItem(null)}
         />,
