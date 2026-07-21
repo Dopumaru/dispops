@@ -40,6 +40,25 @@ module.exports = function createLinksRouter({ db, log, requireAuth, getOperator 
     }
   })
 
+  router.patch('/:id', requireAuth, async (req, res) => {
+    try {
+      const { name, url, bot_id } = req.body
+      if (name !== undefined && !name.trim())
+        return res.status(400).json({ ok: false, error: 'name não pode ficar vazio' })
+      if (url !== undefined && !/^https?:\/\//i.test(url))
+        return res.status(400).json({ ok: false, error: 'url precisa ser http(s) válida' })
+      const link = await db.updateLink(req.params.id, {
+        name: name !== undefined ? name.trim() : undefined,
+        url:  url  !== undefined ? url.trim()  : undefined,
+        bot_id,
+      })
+      return res.json({ ok: true, link })
+    } catch (e) {
+      log.error('API', 'PATCH /api/links/:id', { erro: e.message })
+      return res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
   router.delete('/:id', requireAuth, async (req, res) => {
     try {
       await db.deleteLink(req.params.id)

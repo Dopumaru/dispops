@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Link2, Plus, Trash2, X } from 'lucide-react'
+import { Link2, Plus, Pencil, Trash2, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
+import { botBadgeStyle } from '../lib/botColor'
 
 export function Links({ toast }) {
   const [links, setLinks] = useState([])
   const [bots, setBots]   = useState([])
   const [loading, setLoading] = useState(true)
   const [modal, setModal] = useState(false)
+  const [editTarget, setEditTarget] = useState(null)
   const [name, setName]   = useState('')
   const [url, setUrl]     = useState('')
   const [botId, setBotId] = useState('')
@@ -32,15 +34,28 @@ export function Links({ toast }) {
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   function openCreate() {
-    setName(''); setUrl(''); setBotId(''); setModal(true)
+    setEditTarget(null); setName(''); setUrl(''); setBotId(''); setModal(true)
   }
 
-  async function create(e) {
+  function openEdit(link) {
+    setEditTarget(link)
+    setName(link.name || '')
+    setUrl(link.url || '')
+    setBotId(link.bot_id || '')
+    setModal(true)
+  }
+
+  async function save(e) {
     e.preventDefault()
     setSaving(true)
     try {
-      await api.createLink({ name, url, bot_id: botId || null })
-      toast('Link salvo', 'ok')
+      if (editTarget) {
+        await api.updateLink(editTarget.id, { name, url, bot_id: botId || null })
+        toast('Link atualizado', 'ok')
+      } else {
+        await api.createLink({ name, url, bot_id: botId || null })
+        toast('Link salvo', 'ok')
+      }
       setModal(false)
       load()
     } catch (e) { toast(e.message, 'err') }
@@ -112,10 +127,11 @@ export function Links({ toast }) {
                       <td className="mono" style={{ fontSize: 12, color: 'var(--muted)', maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l.url}>{l.url}</td>
                       <td>
                         {bot
-                          ? <span className="badge badge-blue" style={{ fontSize: 10 }}>{bot.name}</span>
+                          ? <span className="badge" style={{ fontSize: 10, ...botBadgeStyle(bot) }}>{bot.name}</span>
                           : <span style={{ fontSize: 12, color: 'var(--muted)' }}>Global</span>}
                       </td>
-                      <td>
+                      <td style={{ display: 'flex', gap: 6 }}>
+                        <button className="btn btn-ghost btn-sm" title="Editar link" onClick={() => openEdit(l)}><Pencil size={12} /></button>
                         <button className="btn btn-danger btn-sm" onClick={() => remove(l)}><Trash2 size={12} /></button>
                       </td>
                     </tr>
@@ -131,10 +147,10 @@ export function Links({ toast }) {
         <div className="modal-backdrop">
           <div className="modal">
             <div className="modal-header">
-              <span className="modal-title">Novo link</span>
+              <span className="modal-title">{editTarget ? 'Editar link' : 'Novo link'}</span>
               <button className="btn btn-ghost btn-sm" onClick={() => setModal(false)}><X size={14} /></button>
             </div>
-            <form onSubmit={create}>
+            <form onSubmit={save}>
               <div className="modal-body">
                 <div className="form-group">
                   <label className="label">Nome *</label>
@@ -157,7 +173,7 @@ export function Links({ toast }) {
               </div>
               <div className="modal-footer">
                 <button type="button" className="btn btn-ghost" onClick={() => setModal(false)}>Cancelar</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Salvando...' : (editTarget ? 'Salvar alterações' : 'Salvar')}</button>
               </div>
             </form>
           </div>

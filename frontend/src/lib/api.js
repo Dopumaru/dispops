@@ -106,6 +106,7 @@ export const api = {
   deleteTemplate: (id)     => req('DELETE', `/api/templates/${id}`),
   listLinks:  (botId) => req('GET',    `/api/links${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   createLink: (data)  => req('POST',   '/api/links', data),
+  updateLink: (id, data) => req('PATCH', `/api/links/${id}`, data),
   deleteLink: (id)    => req('DELETE', `/api/links/${id}`),
 
   // Contatos

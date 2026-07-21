@@ -8,6 +8,7 @@ import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlide
 import { TemplatePickerModal } from './Templates'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 import { LinkUrlInput } from '../components/LinkUrlInput'
+import { getBotColor } from '../lib/botColor'
 
 function StatusBadge({ status }) {
   const map = {
@@ -1826,7 +1827,7 @@ export function Scheduled({ toast, registerNew }) {
                     {filteredHistory.map(s => (
                       <tr key={s.id}>
                         <td style={{ fontWeight: 600 }}>{s.label || <span style={{ color: 'var(--muted)' }}>—</span>}</td>
-                        <td className="mono" style={{ color: 'var(--accent)', fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
+                        <td className="mono" style={{ color: getBotColor(bots.find(b => b.id === s.bot_id) || { id: s.bot_id }), fontSize: 12 }}>{s.bot_username ? `@${s.bot_username}` : '—'}</td>
                         <td><StatusBadge status={s.status} /></td>
                         <td className="mono">{s.leads_count?.toLocaleString('pt-BR') || '—'}</td>
                         <td className="mono" style={{ color: s.track_clicks ? 'var(--accent)' : 'var(--muted2)' }}>
@@ -1858,7 +1859,7 @@ export function Scheduled({ toast, registerNew }) {
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6 }}>
-                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem(s)}>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...s, bot_color: bots.find(b => b.id === s.bot_id)?.color })}>
                               <Eye size={12} />
                             </button>
                             <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>

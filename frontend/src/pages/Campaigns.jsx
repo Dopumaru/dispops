@@ -8,6 +8,7 @@ import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlide
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 import { TemplatePickerModal } from './Templates'
 import { LinkUrlInput } from '../components/LinkUrlInput'
+import { getBotColor, botBadgeStyle } from '../lib/botColor'
 
 export const FILE_TYPE_LABEL = {
   text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
@@ -612,6 +613,7 @@ export function MessagePreviewModal({ item, onClose }) {
     catch { return [] }
   })()
   const validBtns = buttons.filter(b => b && b.text)
+  const botColor = item.bot_username ? getBotColor({ id: item.bot_id, color: item.bot_color }) : null
   const isUrl = fileUrl && (fileUrl.startsWith('http://') || fileUrl.startsWith('https://'))
   const isFileId = fileUrl && !isUrl // é um file_id do Telegram
 
@@ -705,7 +707,7 @@ export function MessagePreviewModal({ item, onClose }) {
           <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
             {item.label && <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--text)' }}>{item.label}</span>}
             <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{fileType}</span>
-            {item.bot_username && <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(59,130,246,0.08)', borderRadius: 6, color: 'var(--accent)', fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>}
+            {item.bot_username && <span style={{ fontSize: 11, padding: '2px 8px', background: `${botColor}22`, borderRadius: 6, color: botColor, fontFamily: 'var(--mono)' }}>@{item.bot_username}</span>}
             {item.leads_count > 0 && <span style={{ fontSize: 11, padding: '2px 8px', background: 'var(--bg3)', borderRadius: 6, color: 'var(--muted)' }}>{item.leads_count?.toLocaleString('pt-BR')} leads</span>}
           </div>
           {/* Toggle first_name */}
@@ -728,9 +730,9 @@ export function MessagePreviewModal({ item, onClose }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                 {botPhotoUrl
                   ? <img src={botPhotoUrl} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
-                  : <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#fff', fontWeight: 700 }}>{item.bot_username[0].toUpperCase()}</div>
+                  : <div style={{ width: 32, height: 32, borderRadius: '50%', background: botColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#fff', fontWeight: 700 }}>{item.bot_username[0].toUpperCase()}</div>
                 }
-                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>@{item.bot_username}</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: botColor }}>@{item.bot_username}</span>
               </div>
             )}
             <div style={{ maxWidth: '92%' }}>
@@ -1692,7 +1694,7 @@ useEffect(() => {
                           {(() => {
                             const bot = bots.find(b => b.id === c.bot_id)
                             return bot
-                              ? <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
+                              ? <span style={{ fontSize: 12, color: getBotColor(bot), fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
                               : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 16)}…</span>
                           })()}
                           <span className="mono" style={{ fontSize: 10, color: 'var(--muted2)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.id.slice(0, 8)}…</span>
@@ -1728,7 +1730,7 @@ useEffect(() => {
                         <EtaCell campaignId={c.id} status={c.status} />
                       </div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username })}><Eye size={12} /></button>
+                        <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username, bot_color: bots.find(b => b.id === c.bot_id)?.color })}><Eye size={12} /></button>
                         {isPaused
                           ? <button className="btn btn-ghost btn-sm" onClick={() => resume(c.id)} disabled={isToggling}><Play size={12} /> {isToggling ? '…' : 'Retomar'}</button>
                           : <button className="btn btn-ghost btn-sm" onClick={() => pause(c.id)} disabled={isToggling}><Pause size={12} /> {isToggling ? '…' : 'Pausar'}</button>
@@ -1816,7 +1818,7 @@ useEffect(() => {
                           {(() => {
                             const bot = bots.find(b => b.id === c.bot_id)
                             return bot
-                              ? <span style={{ fontSize: 12, color: 'var(--accent)', fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
+                              ? <span style={{ fontSize: 12, color: getBotColor(bot), fontFamily: 'var(--mono)', fontWeight: 600 }}>@{bot.username || bot.name}</span>
                               : <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>{c.id.slice(0, 14)}…</span>
                           })()}
                         </td>
@@ -1855,7 +1857,7 @@ useEffect(() => {
                         </td>
                         <td>
                           <div className="row-actions" style={{ display: 'flex', gap: 4 }}>
-                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username })}><Eye size={12} /></button>
+                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username, bot_color: bots.find(b => b.id === c.bot_id)?.color })}><Eye size={12} /></button>
                             <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
                           </div>
                         </td>
@@ -1893,7 +1895,7 @@ useEffect(() => {
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <span style={{ fontWeight: 600, fontSize: 13 }}>{t.label || `Teste ${t.id.slice(0, 8)}…`}</span>
-                        {bot && <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>@{bot.username || bot.name}</span>}
+                        {bot && <span className="mono" style={{ fontSize: 12, color: getBotColor(bot) }}>@{bot.username || bot.name}</span>}
                         <span className={`badge ${t.status === 'completed' ? 'badge-green' : 'badge-blue'}`}>
                           {t.status === 'completed' ? 'Concluído' : `Rodando — variante ${(t.variants || [])[t.current_variant_index]?.variant || '?'}`}
                         </span>
