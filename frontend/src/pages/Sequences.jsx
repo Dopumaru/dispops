@@ -134,7 +134,7 @@ function ButtonEditor({ buttons = [], onChange, botId }) {
 
 // ── Modal de prévia ───────────────────────────────────────────────────────────
 
-function SequencePreviewModal({ steps, onClose }) {
+function SequencePreviewModal({ steps, onClose, botUsername }) {
   const now = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
   const isText = (step) => !step.fileType || step.fileType === 'text'
   const text   = (step) => isText(step) ? step.message : step.caption
@@ -185,9 +185,19 @@ function SequencePreviewModal({ steps, onClose }) {
                   </div>
                   {validBtns.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
-                      {validBtns.map((b, i) => (
-                        <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>{b.text}</div>
-                      ))}
+                      {validBtns.map((b, i) => {
+                        const href = b.type === 'start'
+                          ? (botUsername ? `https://t.me/${botUsername}?start=${encodeURIComponent(b.value || '')}` : null)
+                          : (b.value && /^https?:\/\//i.test(b.value) ? b.value : null)
+                        const style = {
+                          background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8,
+                          padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center',
+                          fontWeight: 500, textDecoration: 'none', display: 'block',
+                        }
+                        return href
+                          ? <a key={i} href={href} target="_blank" rel="noreferrer" style={{ ...style, cursor: 'pointer' }}>{b.text}</a>
+                          : <div key={i} style={{ ...style, opacity: 0.5, cursor: 'not-allowed' }} title="Link inválido ou bot desconhecido — não é possível testar este botão">{b.text}</div>
+                      })}
                     </div>
                   )}
                 </div>
@@ -589,7 +599,7 @@ export function Sequences({ toast, registerNew }) {
         </div>
       </div>
 
-      {showPreview && <SequencePreviewModal steps={steps} onClose={() => setShowPreview(false)} />}
+      {showPreview && <SequencePreviewModal steps={steps} botUsername={selectedBot?.username} onClose={() => setShowPreview(false)} />}
     </div>
   )
 }

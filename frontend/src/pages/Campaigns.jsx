@@ -319,9 +319,19 @@ function Preview({ message, buttons, fileType, selectedFile, botPhotoUrl, botUse
             {/* Botões inline */}
             {validBtns.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4, width: '100%' }}>
-                {validBtns.map((b, i) => (
-                  <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center', fontWeight: 500 }}>{b.text}</div>
-                ))}
+                {validBtns.map((b, i) => {
+                  const href = b.type === 'start'
+                    ? (botUsername ? `https://t.me/${botUsername}?start=${encodeURIComponent(b.value || '')}` : null)
+                    : (b.value && /^https?:\/\//i.test(b.value) ? b.value : null)
+                  const style = {
+                    background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 8,
+                    padding: '7px 12px', fontSize: 12, color: 'var(--accent)', textAlign: 'center',
+                    fontWeight: 500, textDecoration: 'none', display: 'block',
+                  }
+                  return href
+                    ? <a key={i} href={href} target="_blank" rel="noreferrer" style={{ ...style, cursor: 'pointer' }}>{b.text}</a>
+                    : <div key={i} style={{ ...style, opacity: 0.5, cursor: 'not-allowed' }} title="Link inválido ou bot desconhecido — não é possível testar este botão">{b.text}</div>
+                })}
               </div>
             )}
           </div>

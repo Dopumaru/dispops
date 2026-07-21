@@ -35,18 +35,25 @@ export function LinkUrlInput({ botId, value, onChange, placeholder = 'https://..
   }
 
   return (
-    <select
-      className={className.includes('select') ? className : 'select'}
-      value={links.some(l => l.url === value) ? value : ''}
-      onChange={e => {
-        if (e.target.value === '__manual__') { setManual(true); return }
-        onChange(e.target.value)
-      }}
-      style={{ minWidth: 0 }}
-    >
-      <option value="">Selecione um link…</option>
-      {links.map(l => <option key={l.id} value={l.url}>{l.name}</option>)}
-      <option value="__manual__">✏️ Digitar manualmente</option>
-    </select>
+    <div style={{ minWidth: 0 }}>
+      <select
+        className={className.includes('select') ? className : 'select'}
+        value={links.some(l => l.url === value) ? value : ''}
+        onChange={e => {
+          if (e.target.value === '__manual__') { setManual(true); return }
+          onChange(e.target.value)
+        }}
+        style={{ width: '100%' }}
+      >
+        <option value="">Selecione um link…</option>
+        {links.map(l => <option key={l.id} value={l.url}>{l.name}</option>)}
+        <option value="__manual__">✏️ Digitar manualmente</option>
+      </select>
+      {value && (
+        <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 3, wordBreak: 'break-all', fontFamily: 'var(--mono)' }}>
+          {value}
+        </div>
+      )}
+    </div>
   )
 }
