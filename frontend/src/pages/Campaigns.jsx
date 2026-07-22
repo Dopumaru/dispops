@@ -1189,23 +1189,6 @@ useEffect(() => {
     fetchContactsTotal(['bloqueado'], form.botId)
   }
 
-  async function loadSheetsLeads() {
-    if (!sheetsId) return
-    const sheet = sheets.find(s => s.id === sheetsId)
-    if (!sheet) return
-    setSheetsLoading(true)
-    setSheetsTotal(null)
-    try {
-      const d = await api.getSheetsLeads(sheet.url, sheetsTag)
-      setSheetsTotal(d.total ?? 0)
-      if (!d.total) toast('Nenhum lead encontrado', 'warn')
-      else toast(`${d.total.toLocaleString('pt-BR')} leads carregados`, 'ok')
-    } catch (e) {
-      toast(e.message, 'err')
-      setSheetsTotal(0)
-    } finally { setSheetsLoading(false) }
-  }
-
   function reuseFromHistory(c) {
     const fileType = c.file_type || c.type || 'text'
     const message  = c.message_override || c.message || c.caption || ''
@@ -1306,7 +1289,7 @@ useEffect(() => {
       if (d.eta) setLaunchEta(d.eta)
 
       setCsvFile(null); setCsvLeadsCount(null)
-      setSheetsTotal(null); setSheetsId(''); setSheetsTag('')
+      setSheetsId('')
       setListId('')
       setTrackClicks(false)
       setTab('active'); loadActive()
