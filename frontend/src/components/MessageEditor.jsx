@@ -215,6 +215,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
   const [isEmpty, setIsEmpty] = useState(!value)
   const [activeFormats, setActiveFormats] = useState({})
   const emojiBtnRef = useRef()
+  const savedRangeRef = useRef(null) // posição do cursor no editor, salva antes do picker de emoji roubar o foco
 
   const htmlWarning = useMemo(() => {
     if (!value) return null
@@ -294,9 +295,33 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
     emitChange()
   }
 
+  // Clicar num emoji dentro do picker (emoji-mart) rouba o foco do editor antes
+  // do onSelect disparar, então a Selection original se perde — sem restaurar
+  // o Range salvo, o navegador sempre recoloca o cursor no início do
+  // contentEditable ao focar de volta, e o emoji acaba entrando sempre no começo.
+  function saveEditorSelection() {
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0 && editorRef.current?.contains(sel.anchorNode)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange()
+    }
+  }
+
   function insertEmoji(emoji) {
     focusEditor()
+    const sel = window.getSelection()
+    if (sel) {
+      sel.removeAllRanges()
+      if (savedRangeRef.current) {
+        sel.addRange(savedRangeRef.current)
+      } else {
+        const range = document.createRange()
+        range.selectNodeContents(editorRef.current)
+        range.collapse(false)
+        sel.addRange(range)
+      }
+    }
     document.execCommand('insertText', false, emoji)
+    saveEditorSelection() // permite escolher vários emojis em sequência sem perder a posição
     emitChange()
     setShowEmoji(false)
   }
@@ -341,7 +366,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
           <div style={{ width: 1, background: 'var(--border)', margin: '2px 4px' }} />
 
           <button ref={emojiBtnRef} type="button" title="Emojis"
-            onMouseDown={e => { e.preventDefault(); setShowEmoji(v => !v) }}
+            onMouseDown={e => { e.preventDefault(); saveEditorSelection(); setShowEmoji(v => !v) }}
             style={{ background: showEmoji ? 'var(--bg2)' : 'transparent', border: 'none', borderRadius: 6, padding: '2px 7px', cursor: 'pointer', fontSize: 15, lineHeight: 1, transition: 'all 0.1s' }}>
             😊
           </button>
