@@ -746,6 +746,43 @@ function projectOccurrences(list, windowStart, windowEnd) {
   return projected
 }
 
+// Preview de "próximas ocorrências" pro formulário de criação/edição — mesma
+// lógica BRT-safe do projectOccurrences acima, mas a partir de valores do
+// formulário ainda não salvos (não depende de um schedule já existir no banco).
+// Ajuda a pegar erro de configuração (dia da semana errado, horário trocado)
+// antes de salvar, sem precisar olhar o calendário depois.
+function previewNextOccurrences({ scheduledAt, recurrenceType, recurrenceTime, recurrenceDays, recurrenceEndDate }, count = 3) {
+  if (!scheduledAt || !recurrenceTime) return []
+  const base = new Date(scheduledAt)
+  if (isNaN(base.getTime())) return []
+  const endDate = recurrenceEndDate ? new Date(recurrenceEndDate) : null
+  const [h, m] = recurrenceTime.split(':').map(Number)
+  const days = (recurrenceDays || []).map(d => parseInt(String(d), 10)).filter(d => !isNaN(d))
+  if (recurrenceType === 'weekly' && !days.length) return []
+
+  const results = []
+  let cursorBRT = new Date(base.getTime() - BRT_OFFSET_MS)
+  let safety = 0
+  while (results.length < count && safety < 400) {
+    safety++
+    let nextBRT = null
+    if (recurrenceType === 'daily') {
+      nextBRT = new Date(cursorBRT); nextBRT.setUTCDate(nextBRT.getUTCDate() + 1); nextBRT.setUTCHours(h, m, 0, 0)
+    } else {
+      for (let i = 1; i <= 7; i++) {
+        const c = new Date(cursorBRT); c.setUTCDate(cursorBRT.getUTCDate() + i); c.setUTCHours(h, m, 0, 0)
+        if (days.includes(c.getUTCDay())) { nextBRT = c; break }
+      }
+    }
+    if (!nextBRT) break
+    const next = new Date(nextBRT.getTime() + BRT_OFFSET_MS)
+    if (endDate && next >= endDate) break
+    results.push(next)
+    cursorBRT = nextBRT
+  }
+  return results
+}
+
 function CalDetailPanel({ s, onClose, onMonitor, onPreview, onEdit, onDelay, onDuplicate, onCancelOne, onCancelSeries, onSkipOccurrence }) {
   if (!s) return null
   const isProjected = !!s._projected
@@ -1117,6 +1154,11 @@ export function Scheduled({ toast, registerNew }) {
     const target = { ...form, leads_count: estimatedLeads, rate_per_sec: ratePerSecond }
     return findScheduleConflict(target, list, null)
   }, [form.botId, form.scheduledAt, form.isRecurring, form.recurrenceType, form.recurrenceDays, form.recurrenceTime, form.leadsSource, form.listId, savedLists, contactsTotal, ratePerSecond, list])
+
+  const nextOccurrencesPreview = useMemo(() => {
+    if (!form.isRecurring) return []
+    return previewNextOccurrences(form, 3)
+  }, [form.isRecurring, form.scheduledAt, form.recurrenceType, form.recurrenceTime, form.recurrenceDays, form.recurrenceEndDate])
 
   useEffect(() => {
     registerNew?.(openModal)
@@ -1656,6 +1698,24 @@ export function Scheduled({ toast, registerNew }) {
                       <input className="input" type="date" value={form.recurrenceEndDate} onChange={e => setF('recurrenceEndDate', e.target.value)} />
                     </div>
                   </div>
+
+                  {nextOccurrencesPreview.length > 0 ? (
+                    <div className="form-group">
+                      <label className="label">Próximas ocorrências</label>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {nextOccurrencesPreview.map((d, i) => (
+                          <div key={i} style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ opacity: 0.6 }}>{i + 1}.</span>
+                            {d.toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : form.scheduledAt && form.recurrenceTime && form.recurrenceType === 'weekly' && form.recurrenceDays.length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--yellow, #f59e0b)' }}>
+                      Selecione ao menos um dia da semana pra ver as próximas ocorrências.
+                    </div>
+                  ) : null}
                 </>
               )}
             </form>
