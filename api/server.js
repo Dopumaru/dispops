@@ -1891,9 +1891,17 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
     }
 
     let r, data
-    // Tenta AI Studio primeiro (gemini-flash-latest, melhor qualidade observada).
-    // Só cai para Vertex (créditos pagos) se AI Studio bater cota/erro.
-    if (GEMINI_API_KEY) {
+    // Tenta Vertex primeiro — usa os créditos do Google Cloud em vez do saldo
+    // pré-pago da chave do AI Studio (GEMINI_API_KEY), que trava assim que
+    // zera e não reseta sozinho. Só cai pro AI Studio se Vertex não estiver
+    // configurado ou falhar.
+    if (USE_VERTEX) {
+      const res = await vertexGenerateContent(GEMINI_MODEL, vertexBody)
+      r = { ok: res.ok }; data = res.data
+    }
+
+    if ((!r || !r.ok) && GEMINI_API_KEY) {
+      log.warn('API', 'generate-copy: Vertex falhou, tentando AI Studio', { erro: data?.error?.message || 'sem Vertex configurado' })
       const httpRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${AI_STUDIO_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
         {
@@ -1904,12 +1912,6 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
         }
       )
       r = httpRes; data = await httpRes.json()
-    }
-
-    if ((!r || !r.ok) && USE_VERTEX) {
-      log.warn('API', 'generate-copy: AI Studio falhou, tentando Vertex', { erro: data?.error?.message || 'sem GEMINI_API_KEY' })
-      const res = await vertexGenerateContent(GEMINI_MODEL, vertexBody)
-      r = { ok: res.ok }; data = res.data
     }
     if (!r) {
       return res.status(500).json({ ok: false, error: 'Nenhuma credencial de IA configurada' })
