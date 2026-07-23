@@ -83,6 +83,7 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState(null)
   const [usage, setUsage]     = useState(null)
+  const [cachedNotice, setCachedNotice] = useState(false)
 
   useEffect(() => {
     api.getCopyUsage().then(setUsage).catch(() => {})
@@ -90,12 +91,20 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
 
   async function handleGenerate() {
     if (!prompt.trim() || loading) return
-    setLoading(true); setError(null)
+    setLoading(true); setError(null); setCachedNotice(false)
     try {
       const r = await api.generateCopy(prompt.trim(), botId)
       onInsert(r.text, r.buttons || [])
       if (r.usage) setUsage(r.usage)
-      onClose()
+      if (r.cached) {
+        // Mesmo prompt (+ mesma persona do bot) gerado há pouco — reaproveita
+        // a resposta em vez de gastar crédito de IA de novo. Mostra por um
+        // instante antes de fechar, pra deixar isso visível ao usuário.
+        setCachedNotice(true)
+        setTimeout(onClose, 900)
+      } else {
+        onClose()
+      }
     } catch (e) {
       setError(e.message || 'Erro ao gerar copy')
     } finally {
@@ -128,6 +137,7 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
           style={{ width: '100%', minHeight: 80, padding: '8px 10px', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontSize: 13, lineHeight: 1.5, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box' }}
         />
         {error && <div style={{ fontSize: 12, color: 'var(--danger, #f66)', marginTop: 6 }}>{error}</div>}
+        {cachedNotice && <div style={{ fontSize: 12, color: 'var(--green, #4ade80)', marginTop: 6 }}>⚡ Mesmo pedido de há pouco — reaproveitando resultado sem gastar crédito de IA</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
           <button type="button" onClick={onClose} className="btn btn-ghost btn-sm">Cancelar</button>
           <button type="button" onClick={handleGenerate} disabled={loading || !prompt.trim()} className="btn btn-primary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
