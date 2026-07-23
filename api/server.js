@@ -1858,6 +1858,19 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
       if (bot?.ai_max_paragraphs) persona += `\nLimite rígido: no máximo ${bot.ai_max_paragraphs} parágrafo(s) curto(s) no texto — não ultrapasse isso de forma alguma.`
     }
 
+    // Cache curto pra prompt idêntico (mesmo texto + mesma persona do bot) —
+    // comum o usuário clicar "Gerar" de novo sem mudar nada, ou testar o mesmo
+    // pedido em abas diferentes. Evita gastar crédito de IA de novo à toa.
+    // Só existe pra copy: imagem já varia por natureza a cada geração.
+    const COPY_CACHE_TTL_SEC = 15 * 60
+    const cacheKey = `dispops:gemini_copy_cache:${crypto.createHash('sha256').update(`${persona}::${prompt.trim()}`).digest('hex')}`
+    const cachedRaw = await redis.get(cacheKey)
+    if (cachedRaw) {
+      const cachedResult = JSON.parse(cachedRaw)
+      const used = parseInt(await redis.get(usageKey)) || 0
+      return res.json({ ok: true, text: cachedResult.text, buttons: cachedResult.buttons, usage: { used, limit: GEMINI_DAILY_LIMIT }, cached: true })
+    }
+
     const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
 Regras: use tags HTML (<b>, <i>, <u>, <s>, <code>) para destacar valores/urgência sempre que fizer sentido — prefira usar a não usar.
 Use emojis relevantes com frequência (geralmente 1-3), sem exagerar. {first_name} quando fizer sentido personalizar.
@@ -1940,6 +1953,8 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
 
     const used = await redis.incr(usageKey)
     await redis.expire(usageKey, 172800) // 48h, cobre virada de dia com folga
+
+    await redis.set(cacheKey, JSON.stringify({ text, buttons }), 'EX', COPY_CACHE_TTL_SEC)
 
     return res.json({ ok: true, text, buttons, usage: { used, limit: GEMINI_DAILY_LIMIT } })
   } catch (e) {
