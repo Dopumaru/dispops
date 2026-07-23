@@ -1426,7 +1426,7 @@ export function Scheduled({ toast, registerNew }) {
                   </select>
                 </div>
                 <div className="form-group">
-                  <label className="label">Data e hora *</label>
+                  <label className="label">Data e hora * <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(horário de Brasília)</span></label>
                   <input className="input" type="datetime-local" value={form.scheduledAt} onChange={e => setF('scheduledAt', e.target.value)} required />
                 </div>
               </div>
@@ -1690,7 +1690,7 @@ export function Scheduled({ toast, registerNew }) {
                   )}
                   <div className="sched-row-2">
                     <div className="form-group">
-                      <label className="label">Horário</label>
+                      <label className="label">Horário <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(Brasília)</span></label>
                       <input className="input" type="time" value={form.recurrenceTime} onChange={e => setF('recurrenceTime', e.target.value)} />
                     </div>
                     <div className="form-group">
