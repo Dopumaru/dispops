@@ -226,6 +226,86 @@ function Chip({ icon, label, color }) {
   )
 }
 
+function countdownLabel(targetIso, now) {
+  const diff = new Date(targetIso).getTime() - now
+  if (diff <= 0) return { label: 'Ao vivo agora', color: 'var(--green)' }
+  const totalSec = Math.floor(diff / 1000)
+  const d = Math.floor(totalSec / 86400)
+  const h = Math.floor((totalSec % 86400) / 3600)
+  const m = Math.floor((totalSec % 3600) / 60)
+  const s = totalSec % 60
+  const label =
+    d > 0 ? `em ${d}d ${h}h`
+    : h > 0 ? `em ${h}h ${m}m`
+    : m > 0 ? `em ${m}m ${s}s`
+    : `em ${s}s`
+  return { label, color: 'var(--yellow)' }
+}
+
+/* Card "Próximos agendamentos" — tem seu próprio tick de 1s isolado aqui
+   pra não forçar o Dashboard inteiro a re-renderizar a cada segundo. */
+function NextScheduleCard({ items, loading }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+
+  return (
+    <div className="card">
+      <div className="card-title" style={{ marginBottom: 16 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Calendar size={14} style={{ color: 'var(--yellow)' }} />
+          Próximos agendamentos
+        </span>
+      </div>
+      {loading ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="skeleton skeleton-title" style={{ width: '70%' }} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <div className="skeleton skeleton-badge" />
+            <div className="skeleton skeleton-badge" />
+          </div>
+        </div>
+      ) : items.length > 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {items.map((s, i) => {
+            const countdown = countdownLabel(s.scheduled_at, now)
+            return (
+              <div key={s.id || i} style={{
+                display: 'flex', flexDirection: 'column', gap: 8,
+                ...(i > 0 ? { paddingTop: 12, borderTop: '1px solid var(--border)' } : {}),
+              }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>
+                  {s.label || 'Sem rótulo'}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <Chip icon={<Clock size={11} />} label={fmtDate(s.scheduled_at)} color="var(--yellow)" />
+                  <Chip icon={<Zap size={11} />} label={countdown.label} color={countdown.color} />
+                  {s.leads_count > 0 && (
+                    <Chip icon={<Send size={11} />} label={`${fmtNum(s.leads_count)} leads`} color="var(--accent)" />
+                  )}
+                  {s.bot_username && (
+                    <Chip icon={<Bot size={11} />} label={`@${s.bot_username}`} color="var(--muted)" />
+                  )}
+                  {s.is_recurring && (
+                    <Chip label={`🔁 ${s.recurrence_type || 'recorrente'}`} color="var(--muted)" />
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)' }}>
+          <Calendar size={28} style={{ margin: '0 auto 8px', opacity: .3 }} />
+          <div style={{ fontSize: 13 }}>Nenhum agendamento pendente</div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Dashboard({ settings } = {}) {
   const [stats, setStats]         = useState(null)
   const [campaigns, setCampaigns] = useState([])
@@ -323,47 +403,8 @@ export function Dashboard({ settings } = {}) {
       {/* Grid inferior */}
       <div className="dashboard-bottom-grid">
 
-        {/* Próximo agendamento */}
-        <div className="card">
-          <div className="card-title" style={{ marginBottom: 16 }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Calendar size={14} style={{ color: 'var(--yellow)' }} />
-              Próximo agendamento
-            </span>
-          </div>
-          {loading ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="skeleton skeleton-title" style={{ width: '70%' }} />
-              <div style={{ display: 'flex', gap: 8 }}>
-                <div className="skeleton skeleton-badge" />
-                <div className="skeleton skeleton-badge" />
-              </div>
-            </div>
-          ) : stats?.nextScheduled ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>
-                {stats.nextScheduled.label || 'Sem rótulo'}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                <Chip icon={<Clock size={11} />} label={fmtDate(stats.nextScheduled.scheduled_at)} color="var(--yellow)" />
-                {stats.nextScheduled.leads_count > 0 && (
-                  <Chip icon={<Send size={11} />} label={`${fmtNum(stats.nextScheduled.leads_count)} leads`} color="var(--accent)" />
-                )}
-                {stats.nextScheduled.bot_username && (
-                  <Chip icon={<Bot size={11} />} label={`@${stats.nextScheduled.bot_username}`} color="var(--muted)" />
-                )}
-                {stats.nextScheduled.is_recurring && (
-                  <Chip label={`🔁 ${stats.nextScheduled.recurrence_type || 'recorrente'}`} color="var(--muted)" />
-                )}
-              </div>
-            </div>
-          ) : (
-            <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--muted)' }}>
-              <Calendar size={28} style={{ margin: '0 auto 8px', opacity: .3 }} />
-              <div style={{ fontSize: 13 }}>Nenhum agendamento pendente</div>
-            </div>
-          )}
-        </div>
+        {/* Próximos agendamentos */}
+        <NextScheduleCard items={stats?.nextScheduledList || []} loading={loading} />
 
         {/* Histórico recente */}
         <div className="card">

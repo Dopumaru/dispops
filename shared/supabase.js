@@ -1067,7 +1067,7 @@ async function getDashboardStats() {
       .select("id, label, scheduled_at, leads_count, bot_username, is_recurring, recurrence_type")
       .eq("status", "pending")
       .order("scheduled_at", { ascending: true })
-      .limit(1),
+      .limit(4),
 
     // Agregação feita NO BANCO via RPC — antes isso puxava a coluna "sent" de
     // TODA campanha completada já existente (sem limite) e somava no JS.
@@ -1097,7 +1097,7 @@ async function getDashboardStats() {
     totalBots:         botsRes.count || 0,
     totalSentAllTime,
     recentCampaigns:   recentRes.data  || [],
-    nextScheduled:     (nextSchedRes.data || [])[0] || null,
+    nextScheduledList: nextSchedRes.data || [],
   };
 }
 
