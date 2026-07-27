@@ -117,4 +117,15 @@ function checkBetCompliance(text, buttons = [], options = {}) {
   return findings
 }
 
-module.exports = { checkBetCompliance, ADVERTENCIAS }
+// Advertência obrigatória anexada automaticamente a toda mensagem enviada
+// (worker.js, no único ponto real de saída pro Telegram — cobre disparo
+// imediato, agendado, sequências e testes A/B sem depender de quem dispara
+// lembrar de incluir). Não duplica se o texto já contiver a frase (ex: alguém
+// digitou à mão).
+function withDisclaimer(text) {
+  const base = (text || '').trim()
+  if (base.includes(ADVERTENCIAS[0])) return base
+  return base ? `${base}\n\n${ADVERTENCIAS[0]}` : ADVERTENCIAS[0]
+}
+
+module.exports = { checkBetCompliance, ADVERTENCIAS, withDisclaimer }

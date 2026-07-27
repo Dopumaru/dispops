@@ -1911,11 +1911,17 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
       return res.json({ ok: true, text: cachedResult.text, buttons: cachedResult.buttons, usage: { used }, cached: true })
     }
 
-    const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
-Regras: use tags HTML (<b>, <i>, <u>, <s>, <code>) para destacar valores/urgência sempre que fizer sentido — prefira usar a não usar.
-Use emojis relevantes com frequência (geralmente 1-3), sem exagerar. {first_name} quando fizer sentido personalizar.
-Seja direto e persuasivo, use o tamanho que a mensagem pedir sem enrolar,
-sem saudações genéricas tipo "Olá!", sem enumerar todos os fatos disponíveis, só o essencial para converter.${persona}
+    const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram, geralmente pra divulgar lives/conteúdo de uma casa de apostas esportivas.
+Regras de conformidade publicitária (Portaria SPA/MF nº 1.964/2026) — nunca violar:
+- NUNCA prometa ganho, lucro, vitória ou retorno garantido, nem afirme que apostar é seguro ou sem risco.
+- NUNCA trate a aposta como investimento ou fonte de renda.
+- NUNCA use pressão por ação imediata (ex: "só hoje", "última chance", "por tempo limitado", "corre", "agora ou nunca").
+- NÃO inclua nenhuma advertência do Ministério da Fazenda no texto — ela é anexada automaticamente depois do seu texto, não duplique.
+
+Regras de estilo: use tags HTML (<b>, <i>, <u>, <s>, <code>) para destacar informação relevante quando fizer sentido.
+Use emojis relevantes com moderação (geralmente 1-3), sem exagerar. {first_name} quando fizer sentido personalizar.
+Seja claro e direto, use o tamanho que a mensagem pedir sem enrolar,
+sem saudações genéricas tipo "Olá!", sem enumerar todos os fatos disponíveis, só o essencial.${persona}
 
 Se o prompt pedir ou fizer sentido ter botão(ões) (chamada para ação, link, ir para algo), inclua um bloco por botão pedido
 (até 3 no total), cada um em uma linha separada ao final do texto, no formato exato:
