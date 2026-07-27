@@ -58,11 +58,12 @@ export function DisclaimerAutoAttachNotice({ fileType }) {
             verbalmente no vídeo ou usar outro tipo de mídia.
           </>
         ) : (
-          <>Esta frase é <strong>anexada automaticamente ao final</strong> de toda mensagem enviada, sem precisar digitar nada:</>
+          <>Esta frase é <strong>anexada automaticamente em itálico ao final</strong> de toda mensagem enviada, sem precisar digitar nada:</>
         )}
         <div style={{
           marginTop: 6, padding: '6px 10px', borderRadius: 6,
           background: 'var(--bg3)', fontWeight: 700, fontSize: 12.5,
+          fontStyle: isVideoNote ? 'normal' : 'italic',
           color: isVideoNote ? 'var(--muted)' : 'var(--text)',
           textDecoration: isVideoNote ? 'line-through' : 'none',
         }}>

@@ -95,28 +95,30 @@ describe('checkBetCompliance — domínio dos botões', () => {
   })
 })
 
-describe('withDisclaimer — anexado automático ao envio', () => {
-  it('anexa a advertência fixa ao final, separada por linha em branco', () => {
-    expect(withDisclaimer('Live às 20h!')).toBe(`Live às 20h!\n\n${ADVERTENCIAS[0]}`)
+describe('withDisclaimer — anexado automático ao envio, sempre em itálico', () => {
+  const ITALICO = `<i>${ADVERTENCIAS[0]}</i>`
+
+  it('anexa a advertência em <i> ao final, separada por linha em branco', () => {
+    expect(withDisclaimer('Live às 20h!')).toBe(`Live às 20h!\n\n${ITALICO}`)
   })
 
   it('usa exatamente o texto pedido, sem variar entre as três opções', () => {
     expect(ADVERTENCIAS[0]).toBe('Ministério da Fazenda adverte: Apostar pode causar dependência')
   })
 
-  it('mensagem vazia vira só a advertência (nunca envia mensagem em branco)', () => {
-    expect(withDisclaimer('')).toBe(ADVERTENCIAS[0])
-    expect(withDisclaimer(null)).toBe(ADVERTENCIAS[0])
-    expect(withDisclaimer(undefined)).toBe(ADVERTENCIAS[0])
+  it('mensagem vazia vira só a advertência em itálico (nunca envia mensagem em branco)', () => {
+    expect(withDisclaimer('')).toBe(ITALICO)
+    expect(withDisclaimer(null)).toBe(ITALICO)
+    expect(withDisclaimer(undefined)).toBe(ITALICO)
   })
 
-  it('não duplica se o texto já contiver a advertência (ex: digitada à mão)', () => {
+  it('não duplica se o texto já contiver a advertência (ex: digitada à mão) — não força itálico nesse caso', () => {
     const jaTem = `Live às 20h. ${ADVERTENCIAS[0]}`
     expect(withDisclaimer(jaTem)).toBe(jaTem)
   })
 
   it('tira espaço em branco nas pontas antes de decidir', () => {
-    expect(withDisclaimer('   ')).toBe(ADVERTENCIAS[0])
+    expect(withDisclaimer('   ')).toBe(ITALICO)
   })
 })
 

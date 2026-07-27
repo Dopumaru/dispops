@@ -119,11 +119,15 @@ function checkBetCompliance(text, buttons = [], options = {}) {
 // (worker.js, no único ponto real de saída pro Telegram — cobre disparo
 // imediato, agendado, sequências e testes A/B sem depender de quem dispara
 // lembrar de incluir). Não duplica se o texto já contiver a frase (ex: alguém
-// digitou à mão).
+// digitou à mão) — nesse caso não mexe na formatação que a pessoa já usou.
+// Vai sempre em itálico (<i>), então quem chama isto precisa garantir
+// parse_mode HTML no envio, senão a tag aparece literalmente.
+const DISCLAIMER_HTML = `<i>${ADVERTENCIAS[0]}</i>`
+
 function withDisclaimer(text) {
   const base = (text || '').trim()
   if (base.includes(ADVERTENCIAS[0])) return base
-  return base ? `${base}\n\n${ADVERTENCIAS[0]}` : ADVERTENCIAS[0]
+  return base ? `${base}\n\n${DISCLAIMER_HTML}` : DISCLAIMER_HTML
 }
 
 module.exports = { checkBetCompliance, ADVERTENCIAS, withDisclaimer }
