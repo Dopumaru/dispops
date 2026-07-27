@@ -7,6 +7,7 @@ import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL } from './Cam
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
+import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor } from '../lib/botColor'
 
@@ -1142,6 +1143,7 @@ export function Scheduled({ toast, registerNew }) {
   const [ratePerSecond, setRatePerSecond] = useState(getDefaultRate('text'))
   const [buttons, setButtons]   = useState([])
   const [csvFile, setCsvFile]   = useState(null)
+  const complianceFindings = useComplianceFindings(form.message, buttons)
 
   // Recalcula sempre que os campos relevantes do form mudam — aviso não
   // bloqueia, só alerta antes de confirmar.
@@ -1451,6 +1453,7 @@ export function Scheduled({ toast, registerNew }) {
                   botId={form.botId}
                   onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
                 />
+                <ComplianceWarning findings={complianceFindings} compact />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -1785,7 +1788,9 @@ export function Scheduled({ toast, registerNew }) {
         { label: 'Horário', value: form.isRecurring ? `Recorrente (${form.recurrenceType === 'weekly' ? 'semanal' : 'diário'}) às ${form.recurrenceTime || '—'}` : scheduleTimeLabel },
         { label: 'Velocidade', value: `${ratePerSecond} msg/s` },
       ]}
-    />
+    >
+      <ComplianceWarning findings={complianceFindings} compact />
+    </ConfirmLaunchModal>
   )
 
   return (

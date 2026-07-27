@@ -6,6 +6,7 @@ import { MsgEditor } from '../components/MessageEditor'
 import { AnimatedNumber } from '../components/AnimatedNumber'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
+import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
 import { TemplatePickerModal } from './Templates'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor, botBadgeStyle } from '../lib/botColor'
@@ -1002,6 +1003,7 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [previewBotPhoto, setPreviewBotPhoto] = useState(null) // foto do bot selecionado
 
   const selectedList = lists.find(l => l.id === listId) || null
+  const complianceFindings = useComplianceFindings(form.message, buttons)
   const leadsCountForEta = leadsSource === 'contacts' ? contactsTotal
     : selectedList?.leads_count ?? null
 
@@ -1448,6 +1450,7 @@ useEffect(() => {
                 onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
               />
               {formErrors.message && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.message}</div>}
+              <ComplianceWarning findings={complianceFindings} compact />
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 10px' }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>Botões inline</span>
@@ -1636,7 +1639,9 @@ useEffect(() => {
                     { label: 'Velocidade', value: `${ratePerSecond} msg/s` },
                     { label: 'Rastrear cliques', value: trackClicks ? 'Sim' : 'Não' },
                   ]}
-                />
+                >
+                  <ComplianceWarning findings={complianceFindings} compact />
+                </ConfirmLaunchModal>
               )}
             </div>
           </div>
