@@ -126,7 +126,15 @@ const DISCLAIMER_HTML = `<i>${ADVERTENCIAS[0]}</i>`
 
 function withDisclaimer(text) {
   const base = (text || '').trim()
-  if (base.includes(ADVERTENCIAS[0])) return base
+  // Comparação tolerante (mesma de normalizeText) — evita duplicar quando
+  // alguém já digitou a advertência manualmente, mas sem acento, com letra
+  // diferente, ou dentro de uma tag (<b>advertência</b>). Uma checagem por
+  // igualdade exata deixaria passar essas variações e duplicaria a frase.
+  // Checa as três variantes oficiais, não só a usada aqui: quem já tinha
+  // digitado manualmente uma das outras duas antes dessa mudança não deve
+  // acabar com duas advertências diferentes na mesma mensagem.
+  const normalizedBase = normalizeText(base)
+  if (ADVERTENCIAS.some(a => normalizedBase.includes(normalizeText(a)))) return base
   return base ? `${base}\n\n${DISCLAIMER_HTML}` : DISCLAIMER_HTML
 }
 
