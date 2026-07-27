@@ -24,6 +24,7 @@ const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
 const { validateTelegramHtml } = require('../shared/htmlValidator')
+const { checkBetCompliance } = require('../shared/betCompliance')
 const { timingSafeEqualStr } = require('../shared/security')
 const createTemplatesRouter = require('./routes/templates')
 const createLinksRouter = require('./routes/links')
@@ -42,6 +43,29 @@ const SCHEDULE_LIMIT  = parseInt(process.env.SCHEDULE_LIMIT  || '20')
 // Mesma env que o worker usa no purge — mantida em sincronia pra que o aviso de
 // retenção exibido na interface reflita o valor real, não um número fixo.
 const CAMPAIGN_RETENTION_DAYS = parseInt(process.env.CAMPAIGN_RETENTION_DAYS || '30')
+// Domínios dos operadores autorizados, pra checagem de conformidade dos botões.
+// Vazio = checagem de domínio desligada (sem allowlist não dá pra afirmar nada).
+const BET_ALLOWED_DOMAINS = (process.env.BET_ALLOWED_DOMAINS || '')
+  .split(',').map(s => s.trim()).filter(Boolean)
+
+// Registra apontamentos de conformidade sem impedir o envio — a decisão é de
+// quem opera; aqui só deixamos rastro de que a peça saiu com apontamento.
+function logBetCompliance(origem, texto, buttons, extra = {}) {
+  try {
+    const findings = checkBetCompliance(texto, buttons, { allowedDomains: BET_ALLOWED_DOMAINS })
+    if (findings.length === 0) return findings
+    log.warn('API', `Conformidade: peça enviada com ${findings.length} apontamento(s)`, {
+      origem,
+      ...extra,
+      apontamentos: findings.map(f => `[${f.severidade}] ${f.motivo}`).join(' · '),
+    })
+    return findings
+  } catch (e) {
+    // Checagem é best-effort: uma falha aqui nunca pode derrubar o disparo.
+    log.warn('API', 'Conformidade: checagem falhou', { erro: e.message })
+    return []
+  }
+}
 const GOOGLE_SHEETS_API_KEY = process.env.GOOGLE_SHEETS_API_KEY || ''
 const IS_PRODUCTION   = process.env.NODE_ENV === 'production'
 
@@ -896,6 +920,10 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
     if (!_htmlCampaign.ok)
       return res.status(400).json({ ok: false, error: `HTML inválido na mensagem: ${_htmlCampaign.error}` })
 
+    // Conformidade publicitária: apenas registra: diferente do HTML inválido
+    // (que quebraria o envio no Telegram), aqui o disparo segue normalmente.
+    logBetCompliance('campanha', message || caption || '', buttons, { bot: '@' + (bot.username || bot.name) })
+
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
       type: fileType || 'text', message: message || '', caption: caption || null,
@@ -1523,6 +1551,9 @@ app.post('/api/scheduled', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     if (!_htmlScheduled.ok)
       return res.status(400).json({ ok: false, error: `HTML inválido na mensagem: ${_htmlScheduled.error}` })
 
+    // Mesma checagem do disparo imediato — registra, não impede o agendamento.
+    logBetCompliance('agendamento', message || caption || '', buttons, { label: label || '(sem nome)' })
+
     const sc = await db.createScheduled({
       bot_id: bot.id, bot_token: bot.token, bot_username: bot.username,
       label: label || '', type: resolvedFileType || 'text', message: message || '',
@@ -1970,6 +2001,12 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
     log.error('API', 'POST /api/generate-copy', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
+})
+
+// Config de conformidade — o frontend precisa da allowlist pra rodar a mesma
+// checagem antes do envio e mostrar os apontamentos a quem está disparando.
+app.get('/api/compliance/config', requireAuth, (req, res) => {
+  return res.json({ ok: true, allowedDomains: BET_ALLOWED_DOMAINS })
 })
 
 app.get('/api/dashboard', requireAuth, async (req, res) => {

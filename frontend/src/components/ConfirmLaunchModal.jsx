@@ -4,7 +4,7 @@
 import { createPortal } from 'react-dom'
 import { AlertTriangle, X } from 'lucide-react'
 
-export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onConfirm, onClose, warning }) {
+export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onConfirm, onClose, warning, children }) {
   return createPortal(
     <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 440, width: '100%' }}>
@@ -26,6 +26,10 @@ export function ConfirmLaunchModal({ title, rows, confirmLabel, confirming, onCo
             <span>{warning}</span>
           </div>
         )}
+
+        {/* Espaço pra avisos extras (ex: conformidade publicitária) — não
+            bloqueiam a confirmação, só aparecem antes dela. */}
+        {children && <div style={{ margin: '16px 24px 0' }}>{children}</div>}
 
         <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {rows.map((r, i) => (
