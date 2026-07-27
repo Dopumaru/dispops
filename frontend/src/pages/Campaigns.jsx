@@ -932,8 +932,6 @@ function ListLeadsPicker({ lists, listId, onListId, botId }) {
 export function Campaigns({ toast, registerNew, settings }) {
   const [tab, setTab]         = useState('new')
   const [historySearch, setHistorySearch] = useState('')
-  const [historyDateFrom, setHistoryDateFrom] = useState('')
-  const [historyDateTo, setHistoryDateTo]     = useState('')
   const [bots, setBots]       = useState([])
   const [sheets, setSheets]   = useState([])
   const [lists, setLists]     = useState([])
@@ -1743,20 +1741,16 @@ useEffect(() => {
       {tab === 'history' && (
         <div className="card">
           {(() => {
+            // Sem filtro por data: o purge deixa aqui no máximo a janela de
+            // retenção (~30 dias), curta demais pra justificar recorte por
+            // período. Filtrar por bot/status já dá conta.
             const q = historySearch.trim().toLowerCase()
-            const fromTs = historyDateFrom ? new Date(historyDateFrom + 'T00:00:00').getTime() : null
-            const toTs   = historyDateTo   ? new Date(historyDateTo   + 'T23:59:59').getTime() : null
 
             const filteredHistory = history.filter(c => {
-              if (q) {
-                const bot = bots.find(b => b.id === c.bot_id)
-                const haystack = `${bot?.username || ''} ${bot?.name || ''} ${c.status || ''}`.toLowerCase()
-                if (!haystack.includes(q)) return false
-              }
-              const created = new Date(c.created_at).getTime()
-              if (fromTs && created < fromTs) return false
-              if (toTs && created > toTs) return false
-              return true
+              if (!q) return true
+              const bot = bots.find(b => b.id === c.bot_id)
+              const haystack = `${bot?.username || ''} ${bot?.name || ''} ${c.status || ''}`.toLowerCase()
+              return haystack.includes(q)
             })
 
             return (
@@ -1769,27 +1763,15 @@ useEffect(() => {
                     onChange={e => setHistorySearch(e.target.value)}
                     style={{ maxWidth: 260 }}
                   />
-                  <input
-                    className="input" type="date" value={historyDateFrom}
-                    onChange={e => setHistoryDateFrom(e.target.value)}
-                    style={{ maxWidth: 160 }}
-                    title="De"
-                  />
-                  <input
-                    className="input" type="date" value={historyDateTo}
-                    onChange={e => setHistoryDateTo(e.target.value)}
-                    style={{ maxWidth: 160 }}
-                    title="Até"
-                  />
-                  {(historySearch || historyDateFrom || historyDateTo) && (
+                  {historySearch && (
                     <button
                       className="btn btn-ghost btn-sm"
-                      onClick={() => { setHistorySearch(''); setHistoryDateFrom(''); setHistoryDateTo('') }}
+                      onClick={() => setHistorySearch('')}
                     >
                       Limpar filtro
                     </button>
                   )}
-                  {(historySearch || historyDateFrom || historyDateTo) && (
+                  {historySearch && (
                     <span style={{ fontSize: 12, color: 'var(--muted)', alignSelf: 'center' }}>
                       {filteredHistory.length} de {history.length}
                     </span>
