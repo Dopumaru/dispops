@@ -120,6 +120,31 @@ describe('withDisclaimer — anexado automático ao envio, sempre em itálico', 
   it('tira espaço em branco nas pontas antes de decidir', () => {
     expect(withDisclaimer('   ')).toBe(ITALICO)
   })
+
+  // A comparação de duplicidade é tolerante (mesma normalização do
+  // checkBetCompliance) — quem já digitou a advertência manualmente em
+  // agendamentos antigos raramente bate 100% com o texto oficial (acento,
+  // caixa, tag). Uma checagem por igualdade exata deixaria essas variações
+  // passar batido e duplicaria a frase em todo envio.
+  it('não duplica mesmo sem acentuação idêntica', () => {
+    const semAcento = 'Live hoje! Ministerio da Fazenda adverte: Apostar pode causar dependencia'
+    expect(withDisclaimer(semAcento)).toBe(semAcento)
+  })
+
+  it('não duplica com capitalização diferente', () => {
+    const maiusculas = 'LIVE HOJE! MINISTÉRIO DA FAZENDA ADVERTE: APOSTAR PODE CAUSAR DEPENDÊNCIA'
+    expect(withDisclaimer(maiusculas)).toBe(maiusculas)
+  })
+
+  it('não duplica quando a advertência já digitada está dentro de uma tag', () => {
+    const comTag = 'Live hoje! <b>Ministério da Fazenda adverte: Apostar pode causar dependência</b>'
+    expect(withDisclaimer(comTag)).toBe(comTag)
+  })
+
+  it('não duplica se já contiver QUALQUER uma das três variantes oficiais, não só a usada aqui', () => {
+    const outraVariante = `Live hoje! ${ADVERTENCIAS[2]}` // "...Aposta não é investimento"
+    expect(withDisclaimer(outraVariante)).toBe(outraVariante)
+  })
 })
 
 describe('checkBetCompliance — robustez', () => {
