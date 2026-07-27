@@ -939,6 +939,7 @@ export function Campaigns({ toast, registerNew, settings }) {
   const [lists, setLists]     = useState([])
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
+  const [retentionDays, setRetentionDays] = useState(null)
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
   const [ratePerSecond, setRatePerSecond] = useState(settings?.defaultRatePerSecond ?? getDefaultRate('text'))
   const [trackClicks, setTrackClicks]     = useState(false)
@@ -1143,7 +1144,13 @@ useEffect(() => {
       setActive(withCounters)
     } catch {}
   }
-  async function loadHistory() { try { const d = await api.getCampaigns(); setHistory(d.history || []) } catch {} }
+  async function loadHistory() {
+    try {
+      const d = await api.getCampaigns()
+      setHistory(d.history || [])
+      if (d.retentionDays) setRetentionDays(d.retentionDays)
+    } catch {}
+  }
   function setF(k, v) {
     setForm(f => ({ ...f, [k]: v }))
     if (k === 'botId' && leadsSource === 'contacts') {
@@ -1788,6 +1795,12 @@ useEffect(() => {
                     </span>
                   )}
                 </div>
+
+                {retentionDays && (
+                  <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 12 }}>
+                    Campanhas e cliques são mantidos por {retentionDays} dias — registros mais antigos que isso são removidos automaticamente.
+                  </div>
+                )}
 
                 {filteredHistory.length === 0
                   ? <div className="empty"><History size={32} /><div className="empty-title">{history.length === 0 ? 'Sem histórico' : 'Nenhum resultado para esse filtro'}</div></div>

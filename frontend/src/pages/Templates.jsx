@@ -201,10 +201,11 @@ function TemplateReportModal({ onClose }) {
   const [report, setReport]   = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError]     = useState(null)
+  const [retentionDays, setRetentionDays] = useState(null)
 
   useEffect(() => {
     api.getTemplateReport()
-      .then(d => setReport(d.report || []))
+      .then(d => { setReport(d.report || []); if (d.retentionDays) setRetentionDays(d.retentionDays) })
       .catch(err => setError(err.message))
       .finally(() => setLoading(false))
   }, [])
@@ -222,7 +223,7 @@ function TemplateReportModal({ onClose }) {
 
         <div style={{ padding: '16px 24px', overflowY: 'auto', maxHeight: 'calc(90vh - 130px)' }}>
           <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 14 }}>
-            Soma campanhas e agendamentos disparados a partir de cada template (últimos ~30 dias, janela de retenção do histórico).
+            Soma campanhas e agendamentos disparados a partir de cada template{retentionDays ? ` (últimos ${retentionDays} dias, janela de retenção do histórico)` : ''}.
             Sequências não entram aqui — cada passo pode vir de um template diferente.
           </div>
 

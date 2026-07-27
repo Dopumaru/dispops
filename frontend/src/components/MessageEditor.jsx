@@ -121,7 +121,7 @@ function AiCopyModal({ onInsert, onClose, botId = null }) {
             <Sparkles size={14} color="var(--accent)" /> Gerar copy com IA
             {usage && (
               <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', marginLeft: 4 }}>
-                ({usage.used}/{usage.limit} hoje)
+                ({usage.used} {usage.used === 1 ? 'geração' : 'gerações'} hoje)
               </span>
             )}
           </div>

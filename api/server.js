@@ -39,6 +39,9 @@ const ADMIN_PASSWORD  = process.env.ADMIN_PASSWORD
 const INTERNAL_KEY    = process.env.INTERNAL_KEY
 const SESSION_TTL_SEC = parseInt(process.env.SESSION_TTL_SEC || '86400')
 const SCHEDULE_LIMIT  = parseInt(process.env.SCHEDULE_LIMIT  || '20')
+// Mesma env que o worker usa no purge — mantida em sincronia pra que o aviso de
+// retenção exibido na interface reflita o valor real, não um número fixo.
+const CAMPAIGN_RETENTION_DAYS = parseInt(process.env.CAMPAIGN_RETENTION_DAYS || '30')
 const GOOGLE_SHEETS_API_KEY = process.env.GOOGLE_SHEETS_API_KEY || ''
 const IS_PRODUCTION   = process.env.NODE_ENV === 'production'
 
@@ -1162,7 +1165,12 @@ app.get('/api/campaigns', requireAuth, async (req, res) => {
       }
     }
 
-    return res.json({ ok: true, active: active.filter(c => c.status === 'running' || c.status === 'paused'), history })
+    return res.json({
+      ok: true,
+      active: active.filter(c => c.status === 'running' || c.status === 'paused'),
+      history,
+      retentionDays: CAMPAIGN_RETENTION_DAYS,
+    })
   } catch (e) {
     log.error('API', 'GET /api/campaigns', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
@@ -1760,13 +1768,15 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL   = 'gemini-3.6-flash'
 const GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-image'
 
-const GEMINI_IMAGE_DAILY_LIMIT = 100
-
+// Sem teto diário: o antigo limite fixo vinha da cota do free tier do AI
+// Studio, que deixou de existir quando o projeto passou a ter billing. Hoje o
+// padrão é o Vertex (créditos do Google Cloud), que não tem cota diária fixa —
+// então só contamos quantas gerações houve no dia, sem fingir um limite.
 app.get('/api/generate-image/usage', requireAuth, async (req, res) => {
   try {
     const key = `dispops:gemini_image_usage:${new Date().toISOString().slice(0, 10)}`
     const used = parseInt(await redis.get(key)) || 0
-    return res.json({ ok: true, used, limit: GEMINI_IMAGE_DAILY_LIMIT })
+    return res.json({ ok: true, used })
   } catch (e) {
     return res.status(500).json({ ok: false, error: e.message })
   }
@@ -1823,20 +1833,19 @@ app.post('/api/generate-image', requireAuth, upload.single('referenceImage'), as
     const used = await redis.incr(usageKey)
     await redis.expire(usageKey, 172800)
 
-    return res.json({ ok: true, imageBase64: inline.data, mimeType: inline.mimeType || inline.mime_type || 'image/png', usage: { used, limit: GEMINI_IMAGE_DAILY_LIMIT } })
+    return res.json({ ok: true, imageBase64: inline.data, mimeType: inline.mimeType || inline.mime_type || 'image/png', usage: { used } })
   } catch (e) {
     log.error('API', 'POST /api/generate-image', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
 
-const GEMINI_DAILY_LIMIT = 1500
-
+// Sem teto diário — mesma razão do /api/generate-image/usage acima.
 app.get('/api/generate-copy/usage', requireAuth, async (req, res) => {
   try {
     const key = `dispops:gemini_usage:${new Date().toISOString().slice(0, 10)}`
     const used = parseInt(await redis.get(key)) || 0
-    return res.json({ ok: true, used, limit: GEMINI_DAILY_LIMIT })
+    return res.json({ ok: true, used })
   } catch (e) {
     return res.status(500).json({ ok: false, error: e.message })
   }
@@ -1868,7 +1877,7 @@ app.post('/api/generate-copy', requireAuth, async (req, res) => {
     if (cachedRaw) {
       const cachedResult = JSON.parse(cachedRaw)
       const used = parseInt(await redis.get(usageKey)) || 0
-      return res.json({ ok: true, text: cachedResult.text, buttons: cachedResult.buttons, usage: { used, limit: GEMINI_DAILY_LIMIT }, cached: true })
+      return res.json({ ok: true, text: cachedResult.text, buttons: cachedResult.buttons, usage: { used }, cached: true })
     }
 
     const systemInstruction = `Você escreve mensagens curtas para disparo em massa no Telegram.
@@ -1956,7 +1965,7 @@ Responda APENAS com o texto da mensagem (e os blocos de botão se aplicável), s
 
     await redis.set(cacheKey, JSON.stringify({ text, buttons }), 'EX', COPY_CACHE_TTL_SEC)
 
-    return res.json({ ok: true, text, buttons, usage: { used, limit: GEMINI_DAILY_LIMIT } })
+    return res.json({ ok: true, text, buttons, usage: { used } })
   } catch (e) {
     log.error('API', 'POST /api/generate-copy', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
@@ -1980,7 +1989,7 @@ app.get('/api/dashboard/workspace-health', requireAuth, async (req, res) => {
 })
 
 // ── Templates de mensagem ─────────────────────────────────────────────────────────────────
-app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }))
+app.use('/api/templates', createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons, retentionDays: CAMPAIGN_RETENTION_DAYS }))
 
 // ── Links salvos (URLs com UTM/btag, isolados por bot) ────────────────────────────────────
 app.use('/api/links', createLinksRouter({ db, log, requireAuth, getOperator }))
@@ -2191,6 +2200,10 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       isReengage:  sc.leads_source === 'contacts' && isReengageStatuses(parseContactStatuses(sc.contact_status)),
       trackClicks: !!sc.track_clicks,
       createdBy:   sc.created_by || null,
+      // Propaga o template que originou o agendamento pra campanha resultante —
+      // sem isso o relatório de conversão por template (que lê dops_campaigns)
+      // enxergaria só os disparos imediatos, nunca os agendados.
+      templateId:  sc.template_id || null,
     })
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
