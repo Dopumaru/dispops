@@ -331,8 +331,10 @@ export function Templates({ toast }) {
 
     try {
       if (data.id) {
-        await api.deleteTemplate(data.id)
-        await api.saveTemplate(payload)
+        // Update in-place, não delete + create: recriar geraria um id novo e
+        // apagaria o histórico de conversão do template (campanhas referenciam
+        // template_id com ON DELETE SET NULL).
+        await api.updateTemplate(data.id, payload)
         toast('Template atualizado', 'ok')
       } else {
         await api.saveTemplate(payload)

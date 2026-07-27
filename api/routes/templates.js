@@ -59,6 +59,31 @@ module.exports = function createTemplatesRouter({ db, log, requireAuth, getOpera
     }
   })
 
+  // Edição in-place. Precisa preservar o id: dops_campaigns referencia
+  // template_id com ON DELETE SET NULL, então recriar o template (delete +
+  // create, como a tela fazia antes) apagava o histórico de conversão dele.
+  router.patch('/:id', requireAuth, async (req, res) => {
+    try {
+      const { name, file_type, message, file_url, buttons, bot_id } = req.body
+      if (!name || !name.trim())
+        return res.status(400).json({ ok: false, error: 'name é obrigatório' })
+      const template = await db.updateTemplate(req.params.id, {
+        name:      name.trim(),
+        file_type: file_type || 'text',
+        message:   message  || '',
+        file_url:  file_url || null,
+        buttons:   parseButtons(buttons),
+        bot_id:    bot_id   || null,
+      })
+      if (!template) return res.status(404).json({ ok: false, error: 'Template não encontrado' })
+      log.ok('API', 'Template atualizado', { id: req.params.id, nome: template.name })
+      return res.json({ ok: true, template })
+    } catch (e) {
+      log.error('API', 'PATCH /api/templates/:id', { erro: e.message })
+      return res.status(500).json({ ok: false, error: e.message })
+    }
+  })
+
   router.delete('/:id', requireAuth, async (req, res) => {
     try {
       await db.deleteTemplate(req.params.id)

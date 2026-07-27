@@ -488,6 +488,50 @@ async function getTemplateReport() {
   return result;
 }
 
+// Agendamentos encerrados também precisam de purge — sem isso dops_scheduled
+// (e os leads presos a ela) cresciam pra sempre, já que só campanhas e cliques
+// eram limpos. Usa updated_at, não scheduled_at: um agendamento antigo que foi
+// cancelado ontem deve continuar visível no histórico recente.
+async function purgeOldScheduled(retentionDays = 30, maxPerRun = 500) {
+  if (!enabled()) return 0;
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+
+  const { data: candidates, error: errCand } = await db()
+    .from("dops_scheduled")
+    .select("id")
+    .in("status", ["completed", "failed", "canceled", "done"])
+    .lt("updated_at", cutoff)
+    .limit(maxPerRun);
+  if (errCand) { console.error("❌ purgeOldScheduled:", errCand.message); return 0; }
+  if (!candidates || candidates.length === 0) return 0;
+
+  // Séries recorrentes vivas apontam pra ocorrência-raiz via recurring_parent_id.
+  // Apagar essa raiz quebraria o "cancelar série" e a projeção do calendário,
+  // então preservamos qualquer id ainda referenciado por uma ocorrência ativa —
+  // mesmo que a raiz em si já esteja encerrada e velha.
+  const { data: activeChildren } = await db()
+    .from("dops_scheduled")
+    .select("recurring_parent_id")
+    .in("status", ["pending", "fetching_leads", "running"])
+    .not("recurring_parent_id", "is", null);
+  const protectedIds = new Set((activeChildren || []).map(r => r.recurring_parent_id));
+
+  const ids = candidates.map(c => c.id).filter(id => !protectedIds.has(id));
+  if (ids.length === 0) return 0;
+
+  // Leads primeiro: se algo falhar no meio, sobra agendamento sem leads
+  // (inofensivo) em vez de leads órfãos sem dono nenhum.
+  for (const id of ids) await deleteLeadsBatches(id);
+
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .delete()
+    .in("id", ids)
+    .select("id");
+  if (error) { console.error("❌ purgeOldScheduled:", error.message); return 0; }
+  return (data || []).length;
+}
+
 // ── Agendamentos ───────────────────────────────────────────────────────────────────
 
 async function createScheduled(fields) {
@@ -694,6 +738,11 @@ async function cancelScheduled(id, canceledBy = null) {
     console.warn("⚠️  Coluna canceled_by ainda não existe em dops_scheduled — rode a migration. Gravando sem atribuição.");
     await db().from("dops_scheduled").update(base).eq("id", id);
   }
+  // Um agendamento cancelado nunca vai disparar, então os leads salvos pra ele
+  // (fonte CSV) viram lixo permanente — só o finalizeScheduled limpava, e ele
+  // só roda quando o disparo realmente acontece. Reagendar uma recorrência não
+  // reaproveita esses leads: cria uma linha nova, com id próprio.
+  await deleteLeadsBatches(id);
 }
 
 async function cancelScheduledSeries(rootId, canceledBy = null) {
@@ -701,17 +750,20 @@ async function cancelScheduledSeries(rootId, canceledBy = null) {
   // Valida UUID antes de interpolar no filtro .or() para prevenir injeção
   const safeId = assertUUID(rootId, "cancelScheduledSeries.rootId");
   const base = { status: "canceled", updated_at: new Date().toISOString() };
-  const { error } = await db().from("dops_scheduled")
-    .update(canceledBy ? { ...base, canceled_by: canceledBy } : base)
+  const cancelQuery = (patch) => db().from("dops_scheduled")
+    .update(patch)
     .or(`id.eq.${safeId},recurring_parent_id.eq.${safeId}`)
-    .in("status", ["pending", "fetching_leads"]);
+    .in("status", ["pending", "fetching_leads"])
+    .select("id");
+
+  let { data: canceled, error } = await cancelQuery(canceledBy ? { ...base, canceled_by: canceledBy } : base);
   if (error?.code === "42703") {
     console.warn("⚠️  Coluna canceled_by ainda não existe em dops_scheduled — rode a migration. Gravando sem atribuição.");
-    await db().from("dops_scheduled")
-      .update(base)
-      .or(`id.eq.${safeId},recurring_parent_id.eq.${safeId}`)
-      .in("status", ["pending", "fetching_leads"]);
+    ({ data: canceled } = await cancelQuery(base));
   }
+  // Mesmo motivo do cancelScheduled: ocorrências canceladas não disparam mais,
+  // então os leads salvos pra elas ficariam órfãos pra sempre.
+  for (const row of canceled || []) await deleteLeadsBatches(row.id);
 }
 
 async function countActiveSchedules() {
@@ -1148,6 +1200,29 @@ async function saveTemplate({ name, file_type, message, file_url, buttons, bot_i
     if (error2) throw error2;
     return data2;
   }
+  if (error) throw error;
+  return data;
+}
+
+// Edição in-place, preservando o id. Antes a tela de templates "editava"
+// fazendo delete + create, o que gerava um id novo — e como dops_campaigns
+// referencia template_id com ON DELETE SET NULL, cada edição apagava
+// silenciosamente o vínculo de todas as campanhas antigas, zerando o
+// histórico daquele template no relatório de conversão.
+async function updateTemplate(id, { name, file_type, message, file_url, buttons, bot_id }) {
+  if (!enabled()) return null;
+  const { data, error } = await db().from("dops_templates")
+    .update({
+      name:      name || "Sem nome",
+      file_type: file_type || "text",
+      message:   message || "",
+      file_url:  file_url || null,
+      buttons:   buttons || [],
+      bot_id:    bot_id  || null,
+    })
+    .eq("id", id)
+    .select()
+    .maybeSingle();
   if (error) throw error;
   return data;
 }
@@ -2023,7 +2098,7 @@ module.exports = {
   createCampaign, updateCampaignCounters, finalizeCampaign,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
-  purgeOldCampaigns, purgeOldClicks,
+  purgeOldCampaigns, purgeOldClicks, purgeOldScheduled,
   // cliques rastreados (opcional, por campanha)
   recordClick, getClickCounts, getClickBreakdown,
   // teste A/B de copy
@@ -2044,7 +2119,7 @@ module.exports = {
   // métricas
   getDashboardStats, getWorkspaceHealth,
   // templates
-  listTemplates, saveTemplate, deleteTemplate, getTemplateReport,
+  listTemplates, saveTemplate, updateTemplate, deleteTemplate, getTemplateReport,
   listLinks, createLink, updateLink, deleteLink,
   // listas (bases persistidas)
   listLists, getList, createList,
