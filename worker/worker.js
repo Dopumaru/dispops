@@ -414,6 +414,10 @@ const MEDIA_CAPS = {
 // caminhos sem precisar duplicar em cada rota.
 let warnedVideoNoteOnce = false
 
+function escapeHtmlEntities(s) {
+  return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 // ── Envio Telegram ────────────────────────────────────────────────────────────────
 
 async function sendTelegram(bot, tokenKey, payload) {
@@ -449,9 +453,23 @@ async function sendTelegram(bot, tokenKey, payload) {
   // puro na sendMessage, e no caption pra tipos de mídia que suportam. Vídeo
   // circular (video_note) não tem NENHUM campo de texto/legenda no Telegram —
   // não tem como anexar nada ali, então só registramos o aviso.
-  const textToSend  = withDisclaimer(text)
-  const captionText = withDisclaimer(caption || text || '')
-  const mediaOpts   = caps.caption
+  //
+  // Ela vai sempre em <i>, o que exige parse_mode HTML. Se a mensagem
+  // original NÃO ia como HTML (parseMode null/Markdown), os valores de lead
+  // ({first_name} etc.) foram substituídos SEM escapar (enqueueCampaign em
+  // api/server.js só escapa quando pm === 'HTML') — um nome de lead com "&"
+  // ou "<" quebraria o parse do Telegram se a gente forçasse HTML por cima
+  // sem tratar isso. Por isso escapamos o texto base primeiro nesse caso, e
+  // só então anexamos a tag.
+  const wasHtml = parseMode === 'HTML'
+  const escapeIfNeeded = wasHtml ? (s) => s : escapeHtmlEntities
+  const textToSend  = withDisclaimer(escapeIfNeeded(text))
+  const captionText = withDisclaimer(escapeIfNeeded(caption || text || ''))
+
+  // Não afeta video_note (não manda texto/legenda algum, ver MEDIA_CAPS).
+  if (fileType !== 'video_note') baseOpts.parse_mode = 'HTML'
+
+  const mediaOpts = caps.caption
     ? { caption: captionText, ...baseOpts }
     : { ...baseOpts }
 
