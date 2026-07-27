@@ -6,7 +6,7 @@
 
 const express = require('express')
 
-module.exports = function createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons }) {
+module.exports = function createTemplatesRouter({ db, log, requireAuth, getOperator, parseButtons, retentionDays }) {
   const router = express.Router()
 
   router.get('/', requireAuth, async (req, res) => {
@@ -25,7 +25,7 @@ module.exports = function createTemplatesRouter({ db, log, requireAuth, getOpera
   router.get('/report', requireAuth, async (req, res) => {
     try {
       const report = await db.getTemplateReport()
-      return res.json({ ok: true, report })
+      return res.json({ ok: true, report, retentionDays })
     } catch (e) {
       log.error('API', 'GET /api/templates/report', { erro: e.message })
       return res.status(500).json({ ok: false, error: e.message })

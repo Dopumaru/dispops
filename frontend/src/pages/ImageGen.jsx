@@ -58,8 +58,8 @@ export function ImageGen({ toast }) {
           <div className="page-sub">Geração de imagens com IA — aceita imagem de referência</div>
         </div>
         {usage && (
-          <span style={{ fontSize: 12, color: usage.used >= usage.limit ? 'var(--red)' : 'var(--muted)' }}>
-            {usage.used}/{usage.limit} hoje
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+            {usage.used} {usage.used === 1 ? 'imagem' : 'imagens'} hoje
           </span>
         )}
       </div>
