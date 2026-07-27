@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { createRequire } from 'module'
 
 const require = createRequire(import.meta.url)
-const { checkBetCompliance, ADVERTENCIAS } = require('../shared/betCompliance.js')
+const { checkBetCompliance, ADVERTENCIAS, withDisclaimer } = require('../shared/betCompliance.js')
 
 const ADV = ADVERTENCIAS[0] // "...Apostar pode causar dependência"
 
@@ -109,6 +109,31 @@ describe('checkBetCompliance — domínio dos botões', () => {
     ]
     const f = checkBetCompliance(`${ADV}`, mistos, { allowedDomains: ['casaautorizada.bet.br'] })
     expect(codigos(f)).not.toContain('dominio_nao_autorizado')
+  })
+})
+
+describe('withDisclaimer — anexado automático ao envio', () => {
+  it('anexa a advertência fixa ao final, separada por linha em branco', () => {
+    expect(withDisclaimer('Live às 20h!')).toBe(`Live às 20h!\n\n${ADVERTENCIAS[0]}`)
+  })
+
+  it('usa exatamente o texto pedido, sem variar entre as três opções', () => {
+    expect(ADVERTENCIAS[0]).toBe('Ministério da Fazenda adverte: Apostar pode causar dependência')
+  })
+
+  it('mensagem vazia vira só a advertência (nunca envia mensagem em branco)', () => {
+    expect(withDisclaimer('')).toBe(ADVERTENCIAS[0])
+    expect(withDisclaimer(null)).toBe(ADVERTENCIAS[0])
+    expect(withDisclaimer(undefined)).toBe(ADVERTENCIAS[0])
+  })
+
+  it('não duplica se o texto já contiver a advertência (ex: digitada à mão)', () => {
+    const jaTem = `Live às 20h. ${ADVERTENCIAS[0]}`
+    expect(withDisclaimer(jaTem)).toBe(jaTem)
+  })
+
+  it('tira espaço em branco nas pontas antes de decidir', () => {
+    expect(withDisclaimer('   ')).toBe(ADVERTENCIAS[0])
   })
 })
 

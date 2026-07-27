@@ -6,7 +6,7 @@ import { MsgEditor } from '../components/MessageEditor'
 import { AnimatedNumber } from '../components/AnimatedNumber'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
-import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
+import { ComplianceWarning, useComplianceFindings, DisclaimerAutoAttachNotice } from '../components/ComplianceWarning'
 import { TemplatePickerModal } from './Templates'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor, botBadgeStyle } from '../lib/botColor'
@@ -1650,6 +1650,7 @@ useEffect(() => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="card">
               <div className="card-title">Prévia</div>
+              <DisclaimerAutoAttachNotice fileType={form.fileType} />
               <Preview
                message={form.message} buttons={buttons}
                fileType={form.fileType} selectedFile={selectedFile}

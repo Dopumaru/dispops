@@ -16,6 +16,7 @@ const { makeRedis, redis, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const log          = require('../shared/log')
 const crypto       = require('crypto')
+const { withDisclaimer } = require('../shared/betCompliance')
 
 // ── Configuração ──────────────────────────────────────────────────────────────
 
@@ -406,6 +407,13 @@ const MEDIA_CAPS = {
   video_note: { caption: false, markup: true,  fileReq: true  },
 }
 
+// withDisclaimer (advertência obrigatória, Portaria SPA/MF nº 1.964/2026) vem
+// de shared/betCompliance — anexada automaticamente a TODA mensagem enviada,
+// seja disparo imediato, agendado, sequência ou teste A/B: este é o único
+// ponto real de saída pro Telegram (sendTelegram), então cobre todos os
+// caminhos sem precisar duplicar em cada rota.
+let warnedVideoNoteOnce = false
+
 // ── Envio Telegram ────────────────────────────────────────────────────────────────
 
 async function sendTelegram(bot, tokenKey, payload) {
@@ -437,14 +445,24 @@ async function sendTelegram(bot, tokenKey, payload) {
   if (parseMode)    baseOpts.parse_mode   = parseMode
   if (reply_markup) baseOpts.reply_markup = reply_markup
 
-  const captionText = caption || text || ''
+  // Anexa a advertência obrigatória à mensagem que efetivamente sai — texto
+  // puro na sendMessage, e no caption pra tipos de mídia que suportam. Vídeo
+  // circular (video_note) não tem NENHUM campo de texto/legenda no Telegram —
+  // não tem como anexar nada ali, então só registramos o aviso.
+  const textToSend  = withDisclaimer(text)
+  const captionText = withDisclaimer(caption || text || '')
   const mediaOpts   = caps.caption
     ? { caption: captionText, ...baseOpts }
     : { ...baseOpts }
 
+  if (fileType === 'video_note' && !warnedVideoNoteOnce) {
+    warnedVideoNoteOnce = true
+    log.warn('WORKER', 'Conformidade: vídeo circular não suporta legenda — advertência obrigatória não pôde ser anexada a esse tipo de mídia', {})
+  }
+
   switch (fileType) {
     case 'text':
-      await bot.sendMessage(chatId, text || '', baseOpts)
+      await bot.sendMessage(chatId, textToSend, baseOpts)
       break
     case 'photo':
       await bot.sendPhoto(chatId, fileUrl, mediaOpts)
@@ -469,7 +487,7 @@ async function sendTelegram(bot, tokenKey, payload) {
       break
     default:
       log.warn('WORKER', `Tipo de mídia desconhecido: "${fileType}" — enviando como texto`)
-      await bot.sendMessage(chatId, text || '', baseOpts)
+      await bot.sendMessage(chatId, textToSend, baseOpts)
   }
 
   return { ok: true }

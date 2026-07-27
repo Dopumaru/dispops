@@ -7,7 +7,7 @@ import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL } from './Cam
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
-import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
+import { ComplianceWarning, useComplianceFindings, DisclaimerAutoAttachNotice } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor } from '../lib/botColor'
 
@@ -1724,6 +1724,7 @@ export function Scheduled({ toast, registerNew }) {
             </form>
 
             <div className="sched-preview-panel">
+              <DisclaimerAutoAttachNotice fileType={form.type} />
               <MessagePreview
                 type={form.type}
                 message={form.message}
