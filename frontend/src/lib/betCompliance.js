@@ -74,13 +74,11 @@ export function checkBetCompliance(text, buttons = [], options = {}) {
   const findings = []
   const normalized = normalizeText(text)
 
-  if (!ADVERTENCIAS.some(a => normalized.includes(normalizeText(a)))) {
-    findings.push({
-      codigo: 'advertencia_ausente',
-      severidade: 'alta',
-      motivo: 'Sem a advertência obrigatória do Ministério da Fazenda',
-    })
-  }
+  // Não checa mais a ausência da advertência aqui: ela é anexada
+  // automaticamente a toda mensagem no momento do envio (worker.js,
+  // withDisclaimer), então apontar "falta a advertência" na hora de compor o
+  // texto seria falso alarme permanente — o texto nunca tem a frase (nem deve
+  // ter, pra não duplicar), mas a mensagem que sai sempre tem.
 
   // A advertência oficial "Aposta não é investimento" contém a palavra
   // "investimento" — sem removê-la antes da varredura, a própria frase exigida
