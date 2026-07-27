@@ -9,33 +9,16 @@ const ADV = ADVERTENCIAS[0] // "...Apostar pode causar dependência"
 const codigos = (f) => f.map(x => x.codigo)
 const motivos = (f) => f.map(x => x.motivo).join(' | ')
 
-describe('checkBetCompliance — advertência obrigatória', () => {
-  it('aponta quando a advertência está ausente', () => {
-    const f = checkBetCompliance('Live hoje às 20h, participe!')
-    expect(codigos(f)).toContain('advertencia_ausente')
-  })
-
-  it('aceita a advertência mesmo dentro de tags HTML', () => {
-    const f = checkBetCompliance(`Live às 20h\n<b>${ADV}</b>`)
-    expect(codigos(f)).not.toContain('advertencia_ausente')
-  })
-
-  it('aceita qualquer uma das três advertências oficiais', () => {
-    for (const a of ADVERTENCIAS) {
-      const f = checkBetCompliance(`Live às 20h. ${a}`)
-      expect(codigos(f), `falhou para: ${a}`).not.toContain('advertencia_ausente')
-    }
-  })
-
-  it('não exige acentuação idêntica para reconhecer a advertência', () => {
-    const semAcento = 'Ministerio da Fazenda adverte: Apostar pode causar dependencia'
-    const f = checkBetCompliance(`Live às 20h. ${semAcento}`)
-    expect(codigos(f)).not.toContain('advertencia_ausente')
-  })
-
+// checkBetCompliance NÃO checa mais ausência de advertência: ela passou a ser
+// anexada automaticamente a toda mensagem no momento do envio (withDisclaimer,
+// testado mais abaixo) — apontar "falta a advertência" ao compor o texto seria
+// falso alarme permanente, já que o texto nunca (e não deve) conter a frase.
+describe('checkBetCompliance — advertência oficial não gera falso positivo', () => {
   it('a advertência "Aposta não é investimento" não dispara alerta contra si mesma', () => {
     // Ela contém a palavra "investimento", que é termo vigiado — sem tratamento
-    // especial, a frase exigida pela lei acusaria a própria mensagem.
+    // especial, a frase exigida pela lei acusaria a própria mensagem (relevante
+    // se alguém digitar a advertência manualmente, ou ela aparecer em algum
+    // texto por outro motivo).
     const f = checkBetCompliance(`Live às 20h. ${ADVERTENCIAS[2]}`)
     expect(f).toEqual([])
   })
