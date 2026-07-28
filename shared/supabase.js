@@ -740,6 +740,42 @@ async function resumeScheduleSeries(familyId) {
   return { ok: true, scheduled: next };
 }
 
+// Descarta manualmente uma série "parada" — marca a última ocorrência como
+// 'canceled' pra ela sair da lista de "parada" (vira "cancelada") e ficar
+// elegível pro purge de retenção normal (purgeOldScheduled), sem apagar nada
+// na hora. Usado pelo botão "Descartar" na página de Saúde.
+async function dismissScheduleSeries(familyId, canceledBy = null) {
+  if (!enabled()) return { ok: false, error: "Banco não configurado" };
+  if (!familyId || !UUID_REGEX.test(String(familyId))) return { ok: false, error: "ID inválido" };
+
+  const sc = await getLatestScheduledForFamily(familyId);
+  if (!sc) return { ok: false, error: "Série não encontrada" };
+  if (["pending", "fetching_leads", "running"].includes(sc.status)) {
+    return { ok: false, error: "Série está ativa — cancele pela aba Ativos" };
+  }
+  if (sc.status === "canceled") return { ok: true, alreadyDismissed: true };
+
+  await cancelScheduled(sc.id, canceledBy);
+  return { ok: true };
+}
+
+// Descarta todas as séries atualmente "paradas" de uma vez — usado pelo botão
+// "Descartar todas as paradas" na página de Saúde, pra não precisar clicar
+// série por série quando há muitas acumuladas.
+async function dismissAllStoppedSeries(canceledBy = null) {
+  if (!enabled()) return { ok: false, error: "Banco não configurado", dismissed: 0 };
+  const series = await getScheduleSeriesHealth();
+  const stopped = series.filter(s => s.health === "parada");
+  let dismissed = 0;
+  const failed = [];
+  for (const s of stopped) {
+    const r = await dismissScheduleSeries(s.familyId, canceledBy);
+    if (r.ok) dismissed++;
+    else failed.push({ familyId: s.familyId, label: s.label, error: r.error });
+  }
+  return { ok: true, dismissed, failed };
+}
+
 async function getScheduledById(id) {
   if (!enabled()) return null;
   const { data } = await db()
@@ -2250,7 +2286,7 @@ module.exports = {
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId, getScheduleSeriesHealth,
-  resumeScheduleSeries,
+  resumeScheduleSeries, dismissScheduleSeries, dismissAllStoppedSeries,
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   getScheduled, getScheduledByDate, createSkippedOccurrence,
   cancelScheduled, cancelScheduledSeries,

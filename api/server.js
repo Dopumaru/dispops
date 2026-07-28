@@ -1456,6 +1456,32 @@ app.post('/api/scheduled/health/:familyId/resume', requireAuth, async (req, res)
   }
 })
 
+// Botão "Descartar" da página de Saúde — marca a última ocorrência de uma
+// série "parada" como cancelada, tirando ela da lista de alerta.
+app.post('/api/scheduled/health/:familyId/dismiss', requireAuth, async (req, res) => {
+  try {
+    const result = await db.dismissScheduleSeries(req.params.familyId, getOperator(req))
+    if (!result.ok) return res.status(400).json(result)
+    return res.json(result)
+  } catch (e) {
+    log.error('API', 'POST /api/scheduled/health/:familyId/dismiss', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// Botão "Descartar todas as paradas" — descarta em lote pra não precisar
+// clicar série por série quando há muitas acumuladas.
+app.post('/api/scheduled/health/dismiss-all', requireAuth, async (req, res) => {
+  try {
+    const result = await db.dismissAllStoppedSeries(getOperator(req))
+    if (!result.ok) return res.status(400).json(result)
+    return res.json(result)
+  } catch (e) {
+    log.error('API', 'POST /api/scheduled/health/dismiss-all', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.get('/api/scheduled/estimate', requireAuth, async (req, res) => {
   try {
     const leads    = parseInt(req.query.leads    || 0)
