@@ -1110,6 +1110,7 @@ export function Scheduled({ toast, registerNew }) {
   const [history, setHistory] = useState([])
   const [healthSeries, setHealthSeries] = useState([])
   const [healthLoading, setHealthLoading] = useState(false)
+  const [resumingFamilyId, setResumingFamilyId] = useState(null)
   const [bots, setBots]       = useState([])
   const [savedLists, setSavedLists] = useState([])
   const [modal, setModal]     = useState(false)
@@ -1190,6 +1191,24 @@ export function Scheduled({ toast, registerNew }) {
       setHealthSeries(d.series || [])
     } catch {}
     finally { setHealthLoading(false) }
+  }
+
+  async function handleResumeSeries(familyId) {
+    setResumingFamilyId(familyId)
+    try {
+      const d = await api.resumeScheduleSeries(familyId)
+      if (d.alreadyActive) {
+        toast('Essa série já tem uma ocorrência ativa', 'ok')
+      } else {
+        toast('Série reagendada — próxima ocorrência criada', 'ok')
+      }
+      await loadHealth()
+      await loadList()
+    } catch (e) {
+      toast(e.message || 'Não foi possível reagendar a série', 'err')
+    } finally {
+      setResumingFamilyId(null)
+    }
   }
 
   // Poll adaptativo: 5s se tem itens ativos (running/paused/fetching_leads), 15s caso contrário
@@ -1993,7 +2012,7 @@ export function Scheduled({ toast, registerNew }) {
             <div className="table-wrap">
               <table>
                 <thead>
-                  <tr><th>Label</th><th>Bot</th><th>Recorrência</th><th>Última ocorrência</th><th>Status</th></tr>
+                  <tr><th>Label</th><th>Bot</th><th>Recorrência</th><th>Última ocorrência</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
                   {healthSeries.map(s => {
@@ -2012,6 +2031,17 @@ export function Scheduled({ toast, registerNew }) {
                         <td className="mono" style={{ fontSize: 12 }}>{new Date(s.lastScheduledAt).toLocaleString('pt-BR')}</td>
                         <td>
                           <span className="badge" style={{ background: st.bg, color: st.color }}>{st.label}</span>
+                        </td>
+                        <td>
+                          {s.health === 'parada' && (
+                            <button
+                              className="btn btn-sm btn-ghost"
+                              disabled={resumingFamilyId === s.familyId}
+                              onClick={() => handleResumeSeries(s.familyId)}
+                            >
+                              {resumingFamilyId === s.familyId ? 'Reagendando…' : 'Reagendar agora'}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     )

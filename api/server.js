@@ -1443,6 +1443,19 @@ app.get('/api/scheduled/health', requireAuth, async (req, res) => {
   }
 })
 
+// Botão "Reagendar agora" da página de Saúde — religa manualmente uma série
+// marcada como "parada", criando a próxima ocorrência a partir da última.
+app.post('/api/scheduled/health/:familyId/resume', requireAuth, async (req, res) => {
+  try {
+    const result = await db.resumeScheduleSeries(req.params.familyId)
+    if (!result.ok) return res.status(400).json(result)
+    return res.json(result)
+  } catch (e) {
+    log.error('API', 'POST /api/scheduled/health/:familyId/resume', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.get('/api/scheduled/estimate', requireAuth, async (req, res) => {
   try {
     const leads    = parseInt(req.query.leads    || 0)

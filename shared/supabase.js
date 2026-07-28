@@ -698,6 +698,48 @@ async function getScheduleSeriesHealth() {
   return result;
 }
 
+async function getLatestScheduledForFamily(familyId) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .select("*")
+    .or(`id.eq.${familyId},recurring_parent_id.eq.${familyId}`)
+    .order("scheduled_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) { console.error("❌ getLatestScheduledForFamily:", error.message); return null; }
+  return data || null;
+}
+
+// Religa manualmente uma série "parada" (ver getScheduleSeriesHealth) — cria a
+// próxima ocorrência a partir da última linha da família, reaproveitando a
+// mesma lógica de rescheduleFromCanceled. Usado pelo botão "Reagendar agora"
+// na página de Saúde; nunca roda sozinho, só quando o operador pede.
+async function resumeScheduleSeries(familyId) {
+  if (!enabled()) return { ok: false, error: "Banco não configurado" };
+  if (!familyId || !UUID_REGEX.test(String(familyId))) return { ok: false, error: "ID inválido" };
+
+  const sc = await getLatestScheduledForFamily(familyId);
+  if (!sc) return { ok: false, error: "Série não encontrada" };
+  if (!sc.is_recurring) return { ok: false, error: "Não é uma série recorrente" };
+  if (["pending", "fetching_leads", "running"].includes(sc.status)) {
+    return { ok: true, alreadyActive: true };
+  }
+  if (sc.status === "canceled") {
+    return { ok: false, error: "A série foi cancelada explicitamente — crie um novo agendamento pra reativar" };
+  }
+
+  const nextAt = nextRecurrenceDate(sc.scheduled_at, sc.recurrence_type, sc.recurrence_time, sc.recurrence_days);
+  if (!nextAt) return { ok: false, error: "Não foi possível calcular a próxima ocorrência" };
+  if (sc.recurrence_end_date && nextAt >= new Date(sc.recurrence_end_date)) {
+    return { ok: false, error: "A série já passou da data de término configurada" };
+  }
+
+  const next = await rescheduleFromCanceled(sc);
+  if (!next) return { ok: false, error: "Não foi possível reagendar — veja os logs do servidor" };
+  return { ok: true, scheduled: next };
+}
+
 async function getScheduledById(id) {
   if (!enabled()) return null;
   const { data } = await db()
@@ -2208,6 +2250,7 @@ module.exports = {
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
   getScheduledHistory, getScheduledById, getScheduledByCampaignId, getScheduleSeriesHealth,
+  resumeScheduleSeries,
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   getScheduled, getScheduledByDate, createSkippedOccurrence,
   cancelScheduled, cancelScheduledSeries,
