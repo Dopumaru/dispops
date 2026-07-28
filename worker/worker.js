@@ -1081,6 +1081,26 @@ async function processSingleScheduled(sc) {
       erro: e.message,
     })
     await db.updateScheduledStatus(sc.id, 'failed')
+
+    // Se o disparo nem chegou a sair (bot ocupado, timeout, planilha lenta,
+    // qualquer instabilidade pontual), a série recorrente morria em silêncio
+    // aqui — só os dois outros caminhos (conclusão normal em finalizeCampaign
+    // e cancelamento manual) criavam a próxima ocorrência. Reaproveita a mesma
+    // lógica do cancelamento (já trata dedup e fim de série) pra uma falha
+    // isolada não derrubar a recorrência inteira.
+    if (sc.is_recurring) {
+      const next = await db.rescheduleFromCanceled(sc).catch(err => {
+        log.error('CRON', 'reschedule após falha de disparo não funcionou', {
+          id: sc.id.slice(0, 8) + '…', erro: err.message,
+        })
+        return null
+      })
+      if (next) {
+        log.ok('CRON', 'Próxima ocorrência criada após falha de disparo — série recorrente preservada', {
+          id: next.id?.slice(0, 8) + '…', scheduled_at: next.scheduled_at,
+        })
+      }
+    }
   }
 }
 
