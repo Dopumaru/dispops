@@ -1049,14 +1049,16 @@ async function rescheduleIfRecurring(campaignId) {
     .limit(1);
   if (existing && existing.length > 0) return null;
 
-  // FIX: usa 9999 como fallback para evitar que reagendamentos parem
-  // quando o worker não tem SCHEDULE_LIMIT definido no ambiente
-  const SCHEDULE_LIMIT = Number(process.env.SCHEDULE_LIMIT) || 9999;
-  const activeCount = await countActiveSchedules();
-  if (activeCount >= SCHEDULE_LIMIT) {
-    console.warn(`⚠️ rescheduleIfRecurring: limite de ${SCHEDULE_LIMIT} atingido`);
-    return null;
-  }
+  // Sem checagem de SCHEDULE_LIMIT aqui de propósito: essa constante é o teto de
+  // agendamentos que um humano pode CRIAR manualmente pela API (api/server.js),
+  // pensado pra evitar que alguém acumule uma fila gigante sem querer. Reagendar
+  // uma série recorrente é diferente — é 1-pra-1, sempre troca a ocorrência que
+  // acabou de terminar pela próxima, nunca aumenta o total de agendamentos ativos.
+  // Aplicar o mesmo teto aqui bloqueava TODAS as séries recorrentes assim que o
+  // total de agendamentos ativos (recorrentes + avulsos) cruzasse o limite manual
+  // — foi exatamente isso que fez as 24 séries pararem ao mesmo tempo em produção.
+  // rescheduleFromCanceled (cancelamento/falha) nunca teve esse teto, por isso
+  // só esse caminho (conclusão normal) travava.
 
   const { data: nextRow, error } = await db()
     .from("dops_scheduled")
