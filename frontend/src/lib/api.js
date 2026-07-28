@@ -66,6 +66,7 @@ export const api = {
   // Agendamentos
   getScheduled:        ()           => req('GET',   '/api/scheduled'),
   getScheduledHistory: (limit = 50) => req('GET',   `/api/scheduled/history?limit=${limit}`),
+  getScheduleHealth:   ()           => req('GET',   '/api/scheduled/health'),
   createScheduled:     (form)       => req('POST',  '/api/scheduled', form, true),
   updateScheduled:     (id, data)   => req('PATCH', `/api/scheduled/${id}`, data),
   cancelScheduled:     (id)         => req('POST',  `/api/scheduled/${id}/cancel`),

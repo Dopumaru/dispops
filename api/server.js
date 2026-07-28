@@ -1430,6 +1430,19 @@ app.get('/api/scheduled/history', requireAuth, async (req, res) => {
   }
 })
 
+// Saúde das séries recorrentes — agrupa por família e aponta quais pararam
+// sem motivo esperado (nem fim de recorrência, nem cancelamento). Usado pela
+// página de saúde e pelo badge de alerta na barra lateral.
+app.get('/api/scheduled/health', requireAuth, async (req, res) => {
+  try {
+    const series = await db.getScheduleSeriesHealth()
+    return res.json({ ok: true, series })
+  } catch (e) {
+    log.error('API', 'GET /api/scheduled/health', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
 app.get('/api/scheduled/estimate', requireAuth, async (req, res) => {
   try {
     const leads    = parseInt(req.query.leads    || 0)

@@ -233,6 +233,12 @@ html, body {
   flex-shrink: 0;
 }
 
+/* Variante de alerta — série recorrente parada, não campanha rodando */
+.nav-badge-danger {
+  background: rgba(248, 113, 113, 0.15);
+  color: var(--red, #f87171);
+}
+
 /* ═══════════════════════════════════════
    SIDEBAR
 ═══════════════════════════════════════ */
