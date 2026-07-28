@@ -1211,6 +1211,35 @@ export function Scheduled({ toast, registerNew }) {
     }
   }
 
+  async function handleDismissSeries(familyId) {
+    if (!confirm('Descartar essa série parada? Ela sai da lista de alerta (vira "cancelada") e não volta sozinha — pra reativar depois seria preciso criar um agendamento novo.')) return
+    setResumingFamilyId(familyId)
+    try {
+      await api.dismissScheduleSeries(familyId)
+      toast('Série descartada', 'ok')
+      await loadHealth()
+    } catch (e) {
+      toast(e.message || 'Não foi possível descartar a série', 'err')
+    } finally {
+      setResumingFamilyId(null)
+    }
+  }
+
+  async function handleDismissAllStopped() {
+    const count = healthSeries.filter(s => s.health === 'parada').length
+    if (!count) return
+    if (!confirm(`Descartar as ${count} séries paradas? Elas saem da lista de alerta (viram "canceladas") e não voltam sozinhas — pra reativar alguma depois seria preciso criar um agendamento novo.`)) return
+    setHealthLoading(true)
+    try {
+      const d = await api.dismissAllStoppedSeries()
+      toast(`${d.dismissed} série(s) descartada(s)`, 'ok')
+      await loadHealth()
+    } catch (e) {
+      toast(e.message || 'Não foi possível descartar as séries', 'err')
+      setHealthLoading(false)
+    }
+  }
+
   // Poll adaptativo: 5s se tem itens ativos (running/paused/fetching_leads), 15s caso contrário
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
@@ -1996,9 +2025,16 @@ export function Scheduled({ toast, registerNew }) {
 
       {tab === 'health' && (
         <div className="card">
-          <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 14 }}>
-            Uma série "parada" já deveria ter gerado a próxima ocorrência e não gerou — sem fim de recorrência
-            configurado nem cancelamento, isso indica que algo travou no meio do caminho. Vale investigar.
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
+            <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+              Uma série "parada" já deveria ter gerado a próxima ocorrência e não gerou — sem fim de recorrência
+              configurado nem cancelamento, isso indica que algo travou no meio do caminho. Vale investigar.
+            </div>
+            {healthSeries.some(s => s.health === 'parada') && (
+              <button className="btn btn-ghost btn-sm" style={{ whiteSpace: 'nowrap' }} onClick={handleDismissAllStopped}>
+                Descartar todas as paradas ({healthSeries.filter(s => s.health === 'parada').length})
+              </button>
+            )}
           </div>
 
           {healthLoading ? (
@@ -2032,15 +2068,26 @@ export function Scheduled({ toast, registerNew }) {
                         <td>
                           <span className="badge" style={{ background: st.bg, color: st.color }}>{st.label}</span>
                         </td>
-                        <td>
+                        <td style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start', minWidth: 110 }}>
                           {s.health === 'parada' && (
-                            <button
-                              className="btn btn-sm btn-ghost"
-                              disabled={resumingFamilyId === s.familyId}
-                              onClick={() => handleResumeSeries(s.familyId)}
-                            >
-                              {resumingFamilyId === s.familyId ? 'Reagendando…' : 'Reagendar agora'}
-                            </button>
+                            <>
+                              <button
+                                className="btn btn-sm btn-ghost"
+                                style={{ width: '100%' }}
+                                disabled={resumingFamilyId === s.familyId}
+                                onClick={() => handleResumeSeries(s.familyId)}
+                              >
+                                {resumingFamilyId === s.familyId ? '…' : 'Reagendar'}
+                              </button>
+                              <button
+                                className="btn btn-sm btn-ghost"
+                                style={{ width: '100%' }}
+                                disabled={resumingFamilyId === s.familyId}
+                                onClick={() => handleDismissSeries(s.familyId)}
+                              >
+                                Descartar
+                              </button>
+                            </>
                           )}
                         </td>
                       </tr>
