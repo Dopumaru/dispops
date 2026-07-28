@@ -930,8 +930,16 @@ function ListLeadsPicker({ lists, listId, onListId, botId }) {
 }
 
 /* ── Campaigns ──────────────────────────────────────────────────────────────────────── */
-export function Campaigns({ toast, registerNew, settings }) {
+export function Campaigns({ toast, registerNew, settings, showActiveRequest }) {
   const [tab, setTab]         = useState('new')
+
+  // Contador (não booleano) — muda a cada clique na badge de campanhas ativas
+  // da topbar, mesmo que já estejamos na página de Disparos numa aba
+  // diferente. Um valor fixo tipo initialTab só funcionaria na primeira
+  // navegação; um contador sempre dispara o efeito de novo.
+  useEffect(() => {
+    if (showActiveRequest) setTab('active')
+  }, [showActiveRequest])
   const [historySearch, setHistorySearch] = useState('')
   const [bots, setBots]       = useState([])
   const [sheets, setSheets]   = useState([])

@@ -53,6 +53,7 @@ export default function App() {
   )
 
   const newActionRef = useRef(null)
+  const [showActiveRequest, setShowActiveRequest] = useState(0)
   const navRefs = useRef({})
   const [navIndicator, setNavIndicator] = useState({ top: 0, height: 0, opacity: 0 })
 
@@ -132,7 +133,8 @@ export default function App() {
 
         <div className="topbar-right">
           {activeCampaigns > 0 && (
-            <button className="topbar-campaign-badge" onClick={() => navigate('campaigns')}
+            <button className="topbar-campaign-badge"
+              onClick={() => { setShowActiveRequest(n => n + 1); navigate('campaigns') }}
               title="Ver campanhas em andamento">
               <span className="topbar-campaign-dot" />
               <AnimatedNumber value={activeCampaigns} /> rodando
@@ -195,7 +197,7 @@ export default function App() {
       <main className="main">
         <div key={pageKey} className="page-transition">
           {page === 'dashboard' && <Dashboard settings={settings} />}
-          {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} />}
+          {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
           {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
           {page === 'lists'     && <Lists toast={toast} />}
