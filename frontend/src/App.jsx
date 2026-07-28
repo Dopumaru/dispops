@@ -19,6 +19,7 @@ import { AnimatedNumber } from './components/AnimatedNumber'
 import { NotificationBell } from './components/NotificationCenter'
 import { useToast } from './hooks/useToast'
 import { useActiveCampaigns } from './hooks/useActiveCampaigns'
+import { useScheduleHealth } from './hooks/useScheduleHealth'
 import { useSettings } from './hooks/useSettings'
 import {
   LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon, Link2
@@ -51,6 +52,14 @@ export default function App() {
     settings.autoRefreshActive === false ? null : (settings.autoRefreshInterval || 8) * 1000,
     settings.browserNotifications,
   )
+  // Alerta quando uma série recorrente para de gerar próxima ocorrência sem
+  // motivo esperado (nem fim de recorrência, nem cancelamento) — problema que
+  // antes só aparecia se alguém notasse uma linha "Falhou" perdida no
+  // histórico. Intervalo mais longo que o de campanhas: não é algo que muda
+  // segundo a segundo.
+  const stoppedSchedules = useScheduleHealth(60000, sc => {
+    toast(`Agendamento "${sc.label || 'sem nome'}" parou de se repetir — confira em Agendamentos`, 'err')
+  })
 
   const newActionRef = useRef(null)
   const [showActiveRequest, setShowActiveRequest] = useState(0)
@@ -184,6 +193,11 @@ export default function App() {
               {p.label}
               {p.id === 'campaigns' && activeCampaigns > 0 && (
                 <span className="nav-badge">{activeCampaigns}</span>
+              )}
+              {p.id === 'scheduled' && stoppedSchedules > 0 && (
+                <span className="nav-badge nav-badge-danger" title="Série(s) recorrente(s) parada(s) — veja Agendamentos">
+                  {stoppedSchedules}
+                </span>
               )}
             </button>
           )

@@ -600,6 +600,72 @@ async function getScheduledHistory(limit = 50) {
   return data || [];
 }
 
+// Saúde das séries recorrentes — agrupa por família (raiz = recurring_parent_id
+// ou o próprio id, pra quem é a raiz) e classifica cada série:
+//   'ativa'     — tem alguma ocorrência pending/fetching_leads/running
+//   'cancelada' — a ocorrência mais recente foi cancelada explicitamente
+//   'encerrada' — chegou ao fim natural (recurrence_end_date já passou)
+//   'parada'    — nenhuma ocorrência ativa, sem motivo esperado (o problema
+//                 real: reagendamento falhou silenciosamente em algum ponto)
+// Usado tanto pra página de saúde dos agendamentos quanto pro badge de alerta
+// na barra lateral — uma série 'parada' é sempre algo a investigar.
+async function getScheduleSeriesHealth() {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_scheduled")
+    .select("id, label, bot_username, status, scheduled_at, recurrence_type, recurrence_time, recurrence_end_date, recurring_parent_id")
+    .eq("is_recurring", true)
+    .order("scheduled_at", { ascending: true });
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ getScheduleSeriesHealth:", error.message);
+    return [];
+  }
+
+  const families = new Map();
+  for (const row of data || []) {
+    const familyId = row.recurring_parent_id || row.id;
+    if (!families.has(familyId)) families.set(familyId, []);
+    families.get(familyId).push(row);
+  }
+
+  const ACTIVE = new Set(["pending", "fetching_leads", "running"]);
+  const now = Date.now();
+  const result = [];
+
+  for (const [familyId, rows] of families) {
+    rows.sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
+    const latest = rows[rows.length - 1];
+    const hasActive = rows.some(r => ACTIVE.has(r.status));
+
+    let health;
+    if (hasActive) {
+      health = "ativa";
+    } else if (latest.status === "canceled") {
+      health = "cancelada";
+    } else if (latest.recurrence_end_date && new Date(latest.recurrence_end_date).getTime() <= now) {
+      health = "encerrada";
+    } else {
+      health = "parada";
+    }
+
+    result.push({
+      familyId,
+      label: latest.label,
+      botUsername: latest.bot_username,
+      recurrenceType: latest.recurrence_type,
+      recurrenceTime: latest.recurrence_time,
+      lastStatus: latest.status,
+      lastScheduledAt: latest.scheduled_at,
+      health,
+    });
+  }
+
+  // Paradas primeiro — é o que precisa de atenção.
+  const ORDER = { parada: 0, ativa: 1, cancelada: 2, encerrada: 3 };
+  result.sort((a, b) => (ORDER[a.health] - ORDER[b.health]) || (new Date(b.lastScheduledAt) - new Date(a.lastScheduledAt)));
+  return result;
+}
+
 async function getScheduledById(id) {
   if (!enabled()) return null;
   const { data } = await db()
@@ -2107,7 +2173,7 @@ module.exports = {
   linkCampaignToAbTest,
   // agendamentos
   createScheduled, getPendingScheduled, getScheduledList,
-  getScheduledHistory, getScheduledById, getScheduledByCampaignId,
+  getScheduledHistory, getScheduledById, getScheduledByCampaignId, getScheduleSeriesHealth,
   updateScheduledStatus, finalizeScheduled, updateScheduledOccurrence,
   getScheduled, getScheduledByDate, createSkippedOccurrence,
   cancelScheduled, cancelScheduledSeries,

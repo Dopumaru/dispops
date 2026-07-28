@@ -1108,6 +1108,8 @@ export function Scheduled({ toast, registerNew }) {
   const [historyDateTo, setHistoryDateTo]     = useState('')
   const [list, setList]       = useState([])
   const [history, setHistory] = useState([])
+  const [healthSeries, setHealthSeries] = useState([])
+  const [healthLoading, setHealthLoading] = useState(false)
   const [bots, setBots]       = useState([])
   const [savedLists, setSavedLists] = useState([])
   const [modal, setModal]     = useState(false)
@@ -1181,12 +1183,22 @@ export function Scheduled({ toast, registerNew }) {
     } catch {}
   }
 
+  async function loadHealth() {
+    setHealthLoading(true)
+    try {
+      const d = await api.getScheduleHealth()
+      setHealthSeries(d.series || [])
+    } catch {}
+    finally { setHealthLoading(false) }
+  }
+
   // Poll adaptativo: 5s se tem itens ativos (running/paused/fetching_leads), 15s caso contrário
   useEffect(() => {
     api.listBots().then(d => setBots(d.bots || [])).catch(() => {})
     api.listLists().then(d => setSavedLists(d.lists || [])).catch(() => {})
     loadList()
     loadHistory()
+    loadHealth()
   }, [])
 
   const prevListLengthRef = useRef(list.length)
@@ -1815,6 +1827,16 @@ export function Scheduled({ toast, registerNew }) {
         <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => { setTab('history'); loadHistory() }}>
           <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><History size={13} /> Histórico</span>
         </button>
+        <button className={`tab ${tab === 'health' ? 'active' : ''}`} onClick={() => { setTab('health'); loadHealth() }}>
+          <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <AlertCircle size={13} /> Saúde
+            {healthSeries.some(s => s.health === 'parada') && (
+              <span className="badge" style={{ padding: '1px 6px', background: 'rgba(248,113,113,.15)', color: 'var(--red, #f87171)' }}>
+                {healthSeries.filter(s => s.health === 'parada').length}
+              </span>
+            )}
+          </span>
+        </button>
       </div>
 
       {tab === 'active' && (
@@ -1950,6 +1972,54 @@ export function Scheduled({ toast, registerNew }) {
               </>
             )
           })()}
+        </div>
+      )}
+
+      {tab === 'health' && (
+        <div className="card">
+          <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 14 }}>
+            Uma série "parada" já deveria ter gerado a próxima ocorrência e não gerou — sem fim de recorrência
+            configurado nem cancelamento, isso indica que algo travou no meio do caminho. Vale investigar.
+          </div>
+
+          {healthLoading ? (
+            <div className="empty"><div className="empty-title">Carregando…</div></div>
+          ) : healthSeries.length === 0 ? (
+            <div className="empty">
+              <AlertCircle size={32} />
+              <div className="empty-title">Nenhuma série recorrente encontrada</div>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Label</th><th>Bot</th><th>Recorrência</th><th>Última ocorrência</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  {healthSeries.map(s => {
+                    const HEALTH_STYLE = {
+                      parada:    { label: 'Parada',    bg: 'rgba(248,113,113,.15)', color: 'var(--red, #f87171)' },
+                      ativa:     { label: 'Ativa',     bg: 'rgba(34,211,160,.15)',  color: 'var(--green)' },
+                      cancelada: { label: 'Cancelada', bg: 'rgba(156,163,175,.15)', color: 'var(--muted)' },
+                      encerrada: { label: 'Encerrada', bg: 'rgba(156,163,175,.15)', color: 'var(--muted)' },
+                    }
+                    const st = HEALTH_STYLE[s.health] || HEALTH_STYLE.encerrada
+                    return (
+                      <tr key={s.familyId}>
+                        <td style={{ fontWeight: 600 }}>{s.label || '(sem nome)'}</td>
+                        <td>{s.botUsername ? `@${s.botUsername}` : '—'}</td>
+                        <td>{s.recurrenceType === 'weekly' ? 'Semanal' : 'Diário'} às {s.recurrenceTime || '—'}</td>
+                        <td className="mono" style={{ fontSize: 12 }}>{new Date(s.lastScheduledAt).toLocaleString('pt-BR')}</td>
+                        <td>
+                          <span className="badge" style={{ background: st.bg, color: st.color }}>{st.label}</span>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
