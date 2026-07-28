@@ -611,11 +611,18 @@ async function getScheduledHistory(limit = 50) {
 // na barra lateral — uma série 'parada' é sempre algo a investigar.
 async function getScheduleSeriesHealth() {
   if (!enabled()) return [];
+  // Ordem DESCENDENTE + limite explícito: séries recorrentes rodando há meses
+  // (lives diárias/semanais) acumulam facilmente milhares de linhas em
+  // dops_scheduled, e o Postgrest corta em 1000 por padrão. Buscando do mais
+  // recente pro mais antigo, a ocorrência atual/futura de cada família (o que
+  // realmente importa aqui) sempre entra dentro do corte — só o rabo de
+  // histórico antigo é que fica de fora, e não faz falta pra saúde da série.
   const { data, error } = await db()
     .from("dops_scheduled")
     .select("id, label, bot_username, status, scheduled_at, recurrence_type, recurrence_time, recurrence_end_date, recurring_parent_id")
     .eq("is_recurring", true)
-    .order("scheduled_at", { ascending: true });
+    .order("scheduled_at", { ascending: false })
+    .limit(5000);
   if (error) {
     if (!isMissingSchemaError(error)) console.error("❌ getScheduleSeriesHealth:", error.message);
     return [];
