@@ -609,14 +609,19 @@ async function getScheduledHistory(limit = 50) {
 //                 real: reagendamento falhou silenciosamente em algum ponto)
 // Usado tanto pra página de saúde dos agendamentos quanto pro badge de alerta
 // na barra lateral — uma série 'parada' é sempre algo a investigar.
-async function getScheduleSeriesHealth() {
-  if (!enabled()) return [];
-  // Ordem DESCENDENTE + limite explícito: séries recorrentes rodando há meses
-  // (lives diárias/semanais) acumulam facilmente milhares de linhas em
-  // dops_scheduled, e o Postgrest corta em 1000 por padrão. Buscando do mais
-  // recente pro mais antigo, a ocorrência atual/futura de cada família (o que
-  // realmente importa aqui) sempre entra dentro do corte — só o rabo de
-  // histórico antigo é que fica de fora, e não faz falta pra saúde da série.
+function classifyHealth(latestStatus, hasActive, recurrenceEndDate) {
+  const now = Date.now();
+  if (hasActive) return "ativa";
+  if (latestStatus === "canceled") return "cancelada";
+  if (recurrenceEndDate && new Date(recurrenceEndDate).getTime() <= now) return "encerrada";
+  return "parada";
+}
+
+// Fallback client-side caso a RPC get_schedule_series_latest ainda não tenha
+// sido criada no banco (42883 — função inexistente). Continua sujeito ao
+// corte de linhas do Postgrest em séries com histórico muito grande — por
+// isso a RPC é o caminho correto; isto é só uma rede de segurança temporária.
+async function getScheduleSeriesHealthFallback() {
   const { data, error } = await db()
     .from("dops_scheduled")
     .select("id, label, bot_username, status, scheduled_at, recurrence_type, recurrence_time, recurrence_end_date, recurring_parent_id")
@@ -624,7 +629,7 @@ async function getScheduleSeriesHealth() {
     .order("scheduled_at", { ascending: false })
     .limit(5000);
   if (error) {
-    if (!isMissingSchemaError(error)) console.error("❌ getScheduleSeriesHealth:", error.message);
+    if (!isMissingSchemaError(error)) console.error("❌ getScheduleSeriesHealth (fallback):", error.message);
     return [];
   }
 
@@ -636,25 +641,11 @@ async function getScheduleSeriesHealth() {
   }
 
   const ACTIVE = new Set(["pending", "fetching_leads", "running"]);
-  const now = Date.now();
   const result = [];
-
   for (const [familyId, rows] of families) {
     rows.sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
     const latest = rows[rows.length - 1];
     const hasActive = rows.some(r => ACTIVE.has(r.status));
-
-    let health;
-    if (hasActive) {
-      health = "ativa";
-    } else if (latest.status === "canceled") {
-      health = "cancelada";
-    } else if (latest.recurrence_end_date && new Date(latest.recurrence_end_date).getTime() <= now) {
-      health = "encerrada";
-    } else {
-      health = "parada";
-    }
-
     result.push({
       familyId,
       label: latest.label,
@@ -663,9 +654,43 @@ async function getScheduleSeriesHealth() {
       recurrenceTime: latest.recurrence_time,
       lastStatus: latest.status,
       lastScheduledAt: latest.scheduled_at,
-      health,
+      health: classifyHealth(latest.status, hasActive, latest.recurrence_end_date),
     });
   }
+  return result;
+}
+
+async function getScheduleSeriesHealth() {
+  if (!enabled()) return [];
+
+  // Agregação feita no Postgres via RPC (mesmo padrão de get_click_counts_batch):
+  // pega, por família (recurring_parent_id ou o próprio id pra quem é raiz), só a
+  // linha mais recente + se existe alguma ocorrência ativa — sem trazer o histórico
+  // inteiro pro Node. Isso elimina de vez o corte de 1000/5000 linhas do Postgrest,
+  // que voltava a acontecer em produção com séries diárias rodando há meses (24
+  // séries diárias desde janeiro somam bem mais de 5000 linhas sozinhas).
+  const { data, error } = await db().rpc("get_schedule_series_latest");
+
+  if (error) {
+    // 42883 = função ainda não criada no banco — usa o fallback client-side
+    // até a migração (ver SQL em docs internos) ser aplicada no Supabase.
+    if (error.code === "42883" || /function .* does not exist/i.test(error.message || "")) {
+      return getScheduleSeriesHealthFallback();
+    }
+    if (!isMissingSchemaError(error)) console.error("❌ getScheduleSeriesHealth:", error.message);
+    return [];
+  }
+
+  const result = (data || []).map(row => ({
+    familyId: row.family_id,
+    label: row.label,
+    botUsername: row.bot_username,
+    recurrenceType: row.recurrence_type,
+    recurrenceTime: row.recurrence_time,
+    lastStatus: row.status,
+    lastScheduledAt: row.scheduled_at,
+    health: classifyHealth(row.status, row.has_active, row.recurrence_end_date),
+  }));
 
   // Paradas primeiro — é o que precisa de atenção.
   const ORDER = { parada: 0, ativa: 1, cancelada: 2, encerrada: 3 };
