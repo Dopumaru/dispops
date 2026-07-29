@@ -1242,57 +1242,115 @@ app.post('/api/campaigns/:id/clicks/create-list', requireAuth, async (req, res) 
   }
 })
 
+// Extraído de GET /api/campaigns/:id/status pra ser reaproveitado também pelo
+// SSE de /api/campaigns/:id/events — mesma lógica, duas formas de entrega
+// (poll sob demanda vs. stream empurrado), sem duplicar a computação em si.
+async function computeCampaignStatus(campaignId) {
+  // getCampaign (Supabase) e hgetall (Redis) são independentes — busca em
+  // paralelo em vez de em série, essa rota é chamada a cada poucos segundos
+  // por campanha ativa e cada ida a mais em série soma no tempo de resposta.
+  const [c, raw] = await Promise.all([
+    db.getCampaign(campaignId),
+    redis.hgetall(`dispops:campaign:${campaignId}:counters`),
+  ])
+  if (!c) return null
+  const sent     = parseInt(raw?.sent     || c.sent     || 0)
+  const failed   = parseInt(raw?.failed   || c.failed   || 0)
+  const canceled = parseInt(raw?.canceled || c.canceled || 0)
+  const done     = sent + failed + canceled
+  const total    = c.leads_count || 0
+  const tokenKey = c.bot_token || ''
+  // Se todos os leads foram processados mas o banco ainda mostra 'running',
+  // considera como 'completed' (finalizeCampaign pode ter falhado silenciosamente)
+  const derivedStatus = (c.status === 'running' && total > 0 && done >= total)
+    ? 'completed'
+    : c.status
+  // Se derivado como completed, tenta corrigir o banco em background
+  if (derivedStatus === 'completed' && c.status === 'running') {
+    // Calcula duração real baseada no created_at da campanha
+    const durationSec = c.created_at
+      ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
+      : 0
+    db.finalizeCampaign(campaignId, {
+      sent, failed, canceled, status: 'completed', durationSec
+    }).catch(() => {})
+    // Corrige também o dops_scheduled caso o finalizeScheduled tenha falhado
+    db.finalizeScheduled(campaignId, 'completed').catch(() => {})
+    if (c.bot_token) releaseBotLock(c.bot_token, campaignId).catch(() => {})
+  }
+  const eta = derivedStatus === 'running'
+    ? await calcEta(tokenKey, total, done, c.rate_per_sec)
+    : { estimatedSeconds: 0, estimatedFinishAt: null, currentRate: c.rate_per_sec || 0 }
+  return {
+    ok: true, status: derivedStatus, total, sent, failed, canceled,
+    progress: total > 0 ? Math.round((done / total) * 100) : 0,
+    eta: {
+      estimatedSeconds:  eta.estimatedSeconds,
+      estimatedFinishAt: eta.estimatedFinishAt,
+      currentRate:       parseFloat(eta.currentRate.toFixed(2)),
+      formatted:         formatEta(eta.estimatedSeconds),
+    },
+  }
+}
+
 app.get('/api/campaigns/:id/status', requireAuth, async (req, res) => {
   try {
-    // getCampaign (Supabase) e hgetall (Redis) são independentes — busca em
-    // paralelo em vez de em série, essa rota é chamada a cada poucos segundos
-    // por campanha ativa e cada ida a mais em série soma no tempo de resposta.
-    const [c, raw] = await Promise.all([
-      db.getCampaign(req.params.id),
-      redis.hgetall(`dispops:campaign:${req.params.id}:counters`),
-    ])
-    if (!c) return res.status(404).json({ ok: false, error: 'Não encontrado' })
-    const sent     = parseInt(raw?.sent     || c.sent     || 0)
-    const failed   = parseInt(raw?.failed   || c.failed   || 0)
-    const canceled = parseInt(raw?.canceled || c.canceled || 0)
-    const done     = sent + failed + canceled
-    const total    = c.leads_count || 0
-    const tokenKey = c.bot_token || ''
-    // Se todos os leads foram processados mas o banco ainda mostra 'running',
-    // considera como 'completed' (finalizeCampaign pode ter falhado silenciosamente)
-    const derivedStatus = (c.status === 'running' && total > 0 && done >= total)
-      ? 'completed'
-      : c.status
-    // Se derivado como completed, tenta corrigir o banco em background
-    if (derivedStatus === 'completed' && c.status === 'running') {
-      // Calcula duração real baseada no created_at da campanha
-      const durationSec = c.created_at
-        ? Math.round((Date.now() - new Date(c.created_at).getTime()) / 1000)
-        : 0
-      db.finalizeCampaign(req.params.id, {
-        sent, failed, canceled, status: 'completed', durationSec
-      }).catch(() => {})
-      // Corrige também o dops_scheduled caso o finalizeScheduled tenha falhado
-      db.finalizeScheduled(req.params.id, 'completed').catch(() => {})
-      if (c.bot_token) releaseBotLock(c.bot_token, req.params.id).catch(() => {})
-    }
-    const eta = derivedStatus === 'running'
-      ? await calcEta(tokenKey, total, done, c.rate_per_sec)
-      : { estimatedSeconds: 0, estimatedFinishAt: null, currentRate: c.rate_per_sec || 0 }
-    return res.json({
-      ok: true, status: derivedStatus, total, sent, failed, canceled,
-      progress: total > 0 ? Math.round((done / total) * 100) : 0,
-      eta: {
-        estimatedSeconds:  eta.estimatedSeconds,
-        estimatedFinishAt: eta.estimatedFinishAt,
-        currentRate:       parseFloat(eta.currentRate.toFixed(2)),
-        formatted:         formatEta(eta.estimatedSeconds),
-      },
-    })
+    const result = await computeCampaignStatus(req.params.id)
+    if (!result) return res.status(404).json({ ok: false, error: 'Não encontrado' })
+    return res.json(result)
   } catch (e) {
     log.error('API', 'GET /api/campaigns/:id/status', { id: req.params.id, erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
+})
+
+// Stream ao vivo do progresso de uma campanha (SSE) — substitui o polling de
+// 5s do card "Campanhas em andamento" do Dashboard por atualização empurrada
+// a cada 2s, sem esperar o próximo ciclo de poll do cliente. Fecha sozinho
+// quando a campanha termina (status final) ou depois de um teto de segurança,
+// pra nunca deixar uma conexão pendurada indefinidamente.
+const SSE_MAX_DURATION_MS = 2 * 60 * 60 * 1000 // 2h — muito acima de qualquer campanha real
+app.get('/api/campaigns/:id/events', requireAuth, async (req, res) => {
+  const campaignId = req.params.id
+  res.writeHead(200, {
+    'Content-Type':      'text/event-stream',
+    'Cache-Control':     'no-cache',
+    'Connection':        'keep-alive',
+    'X-Accel-Buffering': 'no', // evita buffering em proxies (nginx) na frente da API
+  })
+
+  let closed = false
+  const startedAt = Date.now()
+
+  function send(data) {
+    if (closed) return
+    res.write(`data: ${JSON.stringify(data)}\n\n`)
+  }
+
+  async function tick() {
+    if (closed) return
+    try {
+      const result = await computeCampaignStatus(campaignId)
+      if (!result) { send({ ok: false, error: 'Não encontrado' }); stop(); return }
+      send(result)
+      const isTerminal = !['running', 'pending'].includes(result.status)
+      if (isTerminal || Date.now() - startedAt > SSE_MAX_DURATION_MS) stop()
+    } catch (e) {
+      log.error('API', 'SSE /api/campaigns/:id/events', { id: campaignId.slice(0, 8) + '…', erro: e.message })
+      stop()
+    }
+  }
+
+  function stop() {
+    if (closed) return
+    closed = true
+    clearInterval(timer)
+    res.end()
+  }
+
+  const timer = setInterval(tick, 2000)
+  req.on('close', stop)
+  tick() // primeira atualização imediata, não espera 2s
 })
 
 app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {

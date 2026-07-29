@@ -6,6 +6,7 @@ import {
 import { api } from '../lib/api'
 import { AnimatedNumber } from '../components/AnimatedNumber'
 import { Sparkline } from '../components/Sparkline'
+import { useCampaignStatusStream } from '../hooks/useCampaignStatusStream'
 
 function fmtDuration(sec) {
   if (!sec || sec <= 0) return '—'
@@ -136,19 +137,7 @@ const TYPE_LABEL = {
 
 /* Campanha ativa — card com identidade */
 function ActiveCampaignRow({ campaign, bots }) {
-  const [live, setLive] = useState(null)
-
-  useEffect(() => {
-    let cancelled = false
-    const refresh = () => {
-      api.getCampaignStatus(campaign.id)
-        .then(d => { if (!cancelled) setLive(d) })
-        .catch(() => {})
-    }
-    refresh()
-    const t = setInterval(refresh, 5000)
-    return () => { cancelled = true; clearInterval(t) }
-  }, [campaign.id])
+  const live = useCampaignStatusStream(campaign.id)
 
   const sent   = live?.sent     ?? campaign.sent     ?? 0
   const failed = live?.failed   ?? campaign.failed   ?? 0

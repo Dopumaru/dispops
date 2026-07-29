@@ -382,6 +382,14 @@ html, body {
   animation: pageFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* Fallback do Suspense enquanto o chunk de uma página lazy-loaded baixa —
+   só aparece na primeira visita a cada página nessa sessão do navegador. */
+.page-loading {
+  display: flex;
+  justify-content: center;
+  padding: 40px 0;
+}
+
 /* ═══════════════════════════════════════
    CARDS
 ═══════════════════════════════════════ */
