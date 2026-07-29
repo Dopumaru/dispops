@@ -2209,12 +2209,14 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
         await releaseBotLock(effectiveToken, lockOwner)
         log.warn('API', 'Lock órfão liberado automaticamente', {
           schedule: scheduleId.slice(0, 8) + '…',
+          campaign: campaignId.slice(0, 8) + '…',
           owner:    lockOwner.slice(0, 8) + '…',
           status:   ownerCampaign.status,
         })
       } else {
         log.warn('API', 'Dispatch bloqueado — bot já em uso', {
           schedule: scheduleId.slice(0, 8) + '…',
+          campaign: campaignId.slice(0, 8) + '…',
           owner:    lockOwner.slice(0, 8) + '…',
         })
         return res.status(409).json({
@@ -2242,7 +2244,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       // Carrega contatos da dops_contacts no momento do disparo (dados sempre atualizados)
       const botRecord = await db.getBot(sc.bot_id)
       if (!botRecord?.workspace_id) {
-        log.error('API', 'Dispatch contacts: bot sem workspace_id', { schedule: scheduleId.slice(0, 8) + '…' })
+        log.error('API', 'Dispatch contacts: bot sem workspace_id', { schedule: scheduleId.slice(0, 8) + '…', campaign: campaignId.slice(0, 8) + '…' })
         await db.updateScheduledStatus(scheduleId, 'failed')
         await releaseBotLock(effectiveToken, campaignId)
         return res.status(400).json({ ok: false, error: 'Bot não tem workspace_id vinculado' })
@@ -2264,7 +2266,7 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
     }
 
     if (!leads.length) {
-      log.warn('API', 'Dispatch sem leads — agendamento marcado como falhou', { schedule: scheduleId.slice(0, 8) + '…' })
+      log.warn('API', 'Dispatch sem leads — agendamento marcado como falhou', { schedule: scheduleId.slice(0, 8) + '…', campaign: campaignId.slice(0, 8) + '…' })
       await db.updateScheduledStatus(scheduleId, 'failed')
       await releaseBotLock(effectiveToken, campaignId)
       return res.status(400).json({ ok: false, error: 'Nenhum lead disponível' })
@@ -2329,7 +2331,11 @@ app.post('/internal/schedule-dispatch', requireInternal, async (req, res) => {
       eta: { estimatedSeconds, estimatedFinishAt, currentRate, formatted: formatEta(estimatedSeconds) },
     })
   } catch (e) {
-    log.error('API', '/internal/schedule-dispatch', { erro: e.message })
+    log.error('API', '/internal/schedule-dispatch', {
+      schedule: req.body?.scheduleId ? req.body.scheduleId.slice(0, 8) + '…' : '?',
+      campaign: req.body?.campaignId ? req.body.campaignId.slice(0, 8) + '…' : '?',
+      erro: e.message,
+    })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
