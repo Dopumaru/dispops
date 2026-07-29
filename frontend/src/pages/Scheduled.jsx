@@ -10,6 +10,7 @@ import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 import { ComplianceWarning, useComplianceFindings, DisclaimerAutoAttachNotice } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor } from '../lib/botColor'
+import { TableSkeleton } from '../components/TableSkeleton'
 
 function StatusBadge({ status }) {
   const map = {
@@ -893,7 +894,7 @@ function ScheduleCalendar({
   })()
 
   return (
-    <div>
+    <div className="tab-panel">
       {/* Cabeçalho */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
         {/* Legenda bots */}
@@ -1922,7 +1923,7 @@ export function Scheduled({ toast, registerNew }) {
       )}
 
       {tab === 'history' && (
-        <div className="card">
+        <div className="card tab-panel">
           {(() => {
             const q = historySearch.trim().toLowerCase()
             const fromTs = historyDateFrom ? new Date(historyDateFrom + 'T00:00:00').getTime() : null
@@ -2039,7 +2040,7 @@ export function Scheduled({ toast, registerNew }) {
       )}
 
       {tab === 'health' && (
-        <div className="card">
+        <div className="card tab-panel">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
             <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
               Uma série "parada" já deveria ter gerado a próxima ocorrência e não gerou — sem fim de recorrência
@@ -2073,7 +2074,7 @@ export function Scheduled({ toast, registerNew }) {
           })()}
 
           {healthLoading ? (
-            <div className="empty"><div className="empty-title">Carregando…</div></div>
+            <TableSkeleton rows={3} />
           ) : healthSeries.length === 0 ? (
             <div className="empty">
               <AlertCircle size={32} />

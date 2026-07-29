@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { History as HistoryIcon, Plus, XCircle, PauseCircle, RefreshCw } from 'lucide-react'
 import { api } from '../lib/api'
+import { TableSkeleton } from '../components/TableSkeleton'
 
 const ACTION_META = {
   created:  { label: 'criou',    icon: Plus,        color: 'var(--green, #10b981)' },
@@ -133,10 +134,7 @@ export function History({ toast }) {
 
       <div className="card">
         {events === null ? (
-          <div className="empty">
-            <HistoryIcon size={32} />
-            <div className="empty-title">Carregando…</div>
-          </div>
+          <TableSkeleton rows={5} />
         ) : events.length === 0 ? (
           <div className="empty">
             <HistoryIcon size={32} />
