@@ -948,6 +948,10 @@ export function Campaigns({ toast, registerNew, settings, showActiveRequest }) {
   const [history, setHistory] = useState([])
   const [retentionDays, setRetentionDays] = useState(null)
   const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
+  // Só mostra os erros de validação (campo obrigatório etc.) depois que o usuário
+  // mexeu em algo — evita que um formulário em branco, recém-aberto, já apareça
+  // com "Selecione um bot" / "Mensagem obrigatória" em vermelho sem ele ter feito nada.
+  const [formTouched, setFormTouched] = useState(false)
   const [ratePerSecond, setRatePerSecond] = useState(settings?.defaultRatePerSecond ?? getDefaultRate('text'))
   const [trackClicks, setTrackClicks]     = useState(false)
   const [buttons, setButtons] = useState([])
@@ -1160,6 +1164,7 @@ useEffect(() => {
     } catch {}
   }
   function setF(k, v) {
+    setFormTouched(true)
     setForm(f => ({ ...f, [k]: v }))
     if (k === 'botId' && leadsSource === 'contacts') {
       fetchContactsTotal(contactStatuses, v)
@@ -1399,12 +1404,12 @@ useEffect(() => {
                     className="select"
                     value={form.botId}
                     onChange={e => setF('botId', e.target.value)}
-                    style={formErrors.botId ? { borderColor: 'var(--red)' } : undefined}
+                    style={formTouched && formErrors.botId ? { borderColor: 'var(--red)' } : undefined}
                   >
                     <option value="">Selecionar bot</option>
                     {bots.map(b => <option key={b.id} value={b.id}>{b.name}{b.username ? ` (@${b.username})` : ''}</option>)}
                   </select>
-                  {formErrors.botId && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 4 }}>{formErrors.botId}</div>}
+                  {formTouched && formErrors.botId && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 4 }}>{formErrors.botId}</div>}
                 </div>
                 <div>
                   <label className="label">Tipo de mensagem</label>
@@ -1457,7 +1462,7 @@ useEffect(() => {
                 botId={form.botId}
                 onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
               />
-              {formErrors.message && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.message}</div>}
+              {formTouched && formErrors.message && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.message}</div>}
               <ComplianceWarning findings={complianceFindings} compact />
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '16px 0 10px' }}>
@@ -1511,10 +1516,10 @@ useEffect(() => {
                   <ListLeadsPicker
                     lists={lists}
                     listId={listId}
-                    onListId={id => { setListId(id); setLaunchEta(null) }}
+                    onListId={id => { setFormTouched(true); setListId(id); setLaunchEta(null) }}
                     botId={form.botId}
                   />
-                  {formErrors.listId && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.listId}</div>}
+                  {formTouched && formErrors.listId && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.listId}</div>}
                 </div>
               )}
 
@@ -1673,7 +1678,7 @@ useEffect(() => {
               selectedFile={selectedFile} onSelectedFile={setSelectedFile}
               message={form.message} buttons={buttons} toast={toast}
             />
-            {formErrors.fileUrl && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.fileUrl}</div>}
+            {formTouched && formErrors.fileUrl && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.fileUrl}</div>}
           </div>
         </div>
       )}

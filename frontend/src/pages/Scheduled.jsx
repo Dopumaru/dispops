@@ -923,6 +923,21 @@ function ScheduleCalendar({
         </div>
       </div>
 
+      {/* Resumo da semana — quantos disparos (reais, não previstos) e total de leads
+          na janela visível. Preenche o espaço que sobrava acima da grade quando há
+          poucos itens na semana, com informação útil em vez de vazio. */}
+      {(() => {
+        const weekReal = allEvents.filter(s => !s._projected)
+        if (!weekReal.length) return null
+        const totalLeads = weekReal.reduce((sum, s) => sum + (s.leads_count || 0), 0)
+        return (
+          <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--muted)', marginBottom: 14 }}>
+            <span>{weekReal.length} disparo{weekReal.length > 1 ? 's' : ''} essa semana</span>
+            {totalLeads > 0 && <span>{totalLeads.toLocaleString('pt-BR')} leads no total</span>}
+          </div>
+        )
+      })()}
+
       {/* Grid de dias — rola na horizontal se a tela for estreita demais pras 7 colunas
           (cada dia tem um conteúdo mínimo: círculo da data + rótulo, não dá pra espremer
           mais que isso sem cortar, então vira scroll em vez de estourar a página). */}
@@ -2036,6 +2051,26 @@ export function Scheduled({ toast, registerNew }) {
               </button>
             )}
           </div>
+
+          {healthSeries.length > 0 && (() => {
+            const HEALTH_STYLE = {
+              parada:    { label: 'Parada',    bg: 'rgba(248,113,113,.15)', color: 'var(--red, #f87171)' },
+              ativa:     { label: 'Ativa',     bg: 'rgba(34,211,160,.15)',  color: 'var(--green)' },
+              cancelada: { label: 'Cancelada', bg: 'rgba(156,163,175,.15)', color: 'var(--muted)' },
+              encerrada: { label: 'Encerrada', bg: 'rgba(156,163,175,.15)', color: 'var(--muted)' },
+            }
+            const ORDER = ['ativa', 'parada', 'cancelada', 'encerrada']
+            const counts = ORDER.map(h => ({ h, n: healthSeries.filter(s => s.health === h).length })).filter(c => c.n > 0)
+            return (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 18 }}>
+                {counts.map(({ h, n }) => (
+                  <span key={h} className="badge" style={{ background: HEALTH_STYLE[h].bg, color: HEALTH_STYLE[h].color, fontSize: 12 }}>
+                    {n} {HEALTH_STYLE[h].label.toLowerCase()}{n > 1 ? 's' : ''}
+                  </span>
+                ))}
+              </div>
+            )
+          })()}
 
           {healthLoading ? (
             <div className="empty"><div className="empty-title">Carregando…</div></div>
