@@ -744,7 +744,7 @@ async function rescheduleAfterCampaignEnd(campaignId, status) {
   if (lock !== 'OK') return
 
   const rescheduled = await db.rescheduleIfRecurring(campaignId).catch(e => {
-    log.error('WORKER', 'rescheduleIfRecurring falhou', { erro: e.message, campaignId })
+    log.error('WORKER', 'rescheduleIfRecurring falhou', { campaign: campaignId.slice(0, 8) + '…', erro: e.message })
     return null
   })
 
@@ -757,11 +757,11 @@ async function rescheduleAfterCampaignEnd(campaignId, status) {
       const sc = await db.getScheduledByCampaignId(campaignId)
       if (sc && sc.is_recurring) {
         await db.rescheduleFromCanceled(sc).catch(e =>
-          log.warn('WORKER', 'rescheduleFromCanceled falhou', { erro: e.message, id: campaignId.slice(0, 8) + '…' })
+          log.warn('WORKER', 'rescheduleFromCanceled falhou', { campaign: campaignId.slice(0, 8) + '…', erro: e.message })
         )
       }
     } catch (e) {
-      log.error('WORKER', 'Erro ao buscar agendamento para reagendar', { erro: e.message })
+      log.error('WORKER', 'Erro ao buscar agendamento para reagendar', { campaign: campaignId.slice(0, 8) + '…', erro: e.message })
     }
   }
 }
@@ -1038,6 +1038,7 @@ async function processSingleScheduled(sc) {
 
   log.campaign('CRON', 'Disparando agendamento', {
     schedule: sc.id.slice(0, 8) + '…',
+    campaign: campaignId.slice(0, 8) + '…',
     label:    sc.label || '(sem label)',
     bot:      sc.bot_username ? '@' + sc.bot_username : '…',
   })
@@ -1086,7 +1087,8 @@ async function processSingleScheduled(sc) {
 
   } catch (e) {
     log.error('CRON', 'processSingleScheduled falhou', {
-      id:   sc.id.slice(0, 8) + '…',
+      schedule: sc.id.slice(0, 8) + '…',
+      campaign: campaignId.slice(0, 8) + '…',
       erro: e.message,
     })
     await db.updateScheduledStatus(sc.id, 'failed')
@@ -1100,12 +1102,13 @@ async function processSingleScheduled(sc) {
     if (sc.is_recurring) {
       const next = await db.rescheduleFromCanceled(sc).catch(err => {
         log.error('CRON', 'reschedule após falha de disparo não funcionou', {
-          id: sc.id.slice(0, 8) + '…', erro: err.message,
+          schedule: sc.id.slice(0, 8) + '…', campaign: campaignId.slice(0, 8) + '…', erro: err.message,
         })
         return null
       })
       if (next) {
         log.ok('CRON', 'Próxima ocorrência criada após falha de disparo — série recorrente preservada', {
+          schedule: sc.id.slice(0, 8) + '…', campaign: campaignId.slice(0, 8) + '…',
           id: next.id?.slice(0, 8) + '…', scheduled_at: next.scheduled_at,
         })
       }
@@ -1135,7 +1138,7 @@ async function recoverZombieCampaigns() {
             const { sent, failed, canceled } = await getCounters(c.id)
             const status = canceled > 0 && sent === 0 ? 'canceled' : 'completed'
             log.warn('WORKER', 'Campanha zumbi detectada no boot — finalizando', {
-              id: c.id.slice(0, 8) + '…', status, sent, failed, canceled,
+              campaign: c.id.slice(0, 8) + '…', status, sent, failed, canceled,
             })
             await db.finalizeCampaign(c.id, { sent, failed, canceled, status, durationSec: 0 })
             await db.finalizeScheduled(c.id, status).catch(() => {})
@@ -1147,7 +1150,7 @@ async function recoverZombieCampaigns() {
             // mais chance de cruzar com um deploy) morria em silêncio. Reaproveita a mesma
             // lógica usada na conclusão normal.
             await rescheduleAfterCampaignEnd(c.id, status).catch(e =>
-              log.error('WORKER', 'rescheduleAfterCampaignEnd falhou (zumbi)', { id: c.id.slice(0, 8) + '…', erro: e.message })
+              log.error('WORKER', 'rescheduleAfterCampaignEnd falhou (zumbi)', { campaign: c.id.slice(0, 8) + '…', erro: e.message })
             )
           }
         } catch (e) {
