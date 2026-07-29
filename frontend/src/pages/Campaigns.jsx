@@ -10,6 +10,7 @@ import { ComplianceWarning, useComplianceFindings, DisclaimerAutoAttachNotice } 
 import { TemplatePickerModal } from './Templates'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor, botBadgeStyle } from '../lib/botColor'
+import { TableSkeleton } from '../components/TableSkeleton'
 
 export const FILE_TYPE_LABEL = {
   text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
@@ -1391,7 +1392,7 @@ useEffect(() => {
       </div>
 
       {tab === 'new' && (
-        <div className="campaigns-new-grid">
+        <div className="campaigns-new-grid tab-panel">
 
           {/* Coluna esquerda */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -1685,7 +1686,7 @@ useEffect(() => {
 
       {/* Aba Ativos */}
       {tab === 'active' && (
-        <div className="card">
+        <div className="card tab-panel">
           {active.length === 0
             ? <div className="empty"><Send size={32} /><div className="empty-title">Nenhuma campanha ativa</div></div>
             : (
@@ -1758,7 +1759,7 @@ useEffect(() => {
 
       {/* Aba Histórico */}
       {tab === 'history' && (
-        <div className="card">
+        <div className="card tab-panel">
           {(() => {
             // Sem filtro por data: o purge deixa aqui no máximo a janela de
             // retenção (~30 dias), curta demais pra justificar recorte por
@@ -1872,9 +1873,9 @@ useEffect(() => {
       )}
 
       {tab === 'abtests' && (
-        <div className="card">
+        <div className="card tab-panel">
           {abTestsLoading ? (
-            <div style={{ color: 'var(--muted)', fontSize: 13, padding: '20px 0' }}>Carregando...</div>
+            <TableSkeleton rows={3} />
           ) : abTests.length === 0 ? (
             <div className="empty"><Table2 size={32} /><div className="empty-title">Nenhum teste A/B ainda</div></div>
           ) : (

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { AnimatedNumber } from '../components/AnimatedNumber'
+import { Sparkline } from '../components/Sparkline'
 
 function fmtDuration(sec) {
   if (!sec || sec <= 0) return '—'
@@ -91,17 +92,26 @@ function CardRowSkeleton() {
   )
 }
 
-function StatCard({ icon, label, value, sub, color, tooltip }) {
+function StatCard({ icon, label, value, sub, color, tooltip, trend }) {
   return (
     <div className="stat-card" style={{ '--stat-c': color }} title={tooltip}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
         <span className="stat-icon" style={{ marginBottom: 0 }}>{icon}</span>
         <span className="stat-label" style={{ margin: 0 }}>{label}</span>
       </div>
-      <div className="stat-value">
-        {typeof value === 'number' ? <AnimatedNumber value={value} /> : (value ?? '—')}
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
+        <div>
+          <div className="stat-value">
+            {typeof value === 'number' ? <AnimatedNumber value={value} /> : (value ?? '—')}
+          </div>
+          {sub && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>{sub}</div>}
+        </div>
+        {trend && trend.length >= 2 && (
+          <div style={{ paddingBottom: 2 }} title="Últimos 7 dias">
+            <Sparkline data={trend.map(t => ({ value: t }))} color={color} />
+          </div>
+        )}
       </div>
-      {sub && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>{sub}</div>}
     </div>
   )
 }
@@ -360,8 +370,10 @@ export function Dashboard({ settings } = {}) {
         ) : (
           <>
             <StatCard icon={<Send size={15} />} label="Enviados hoje" value={stats?.todaySent ?? null}
-              sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null} color="var(--green)" />
-            <StatCard icon={<XCircle size={15} />} label="Falhas hoje" value={stats?.todayFailed ?? null} color="var(--red)" />
+              sub={stats?.totalSentAllTime != null ? `${fmtNum(stats.totalSentAllTime)} no total` : null} color="var(--green)"
+              trend={stats?.dailyTrend?.map(d => d.sent)} />
+            <StatCard icon={<XCircle size={15} />} label="Falhas hoje" value={stats?.todayFailed ?? null} color="var(--red)"
+              trend={stats?.dailyTrend?.map(d => d.failed)} />
             <StatCard icon={<TrendingUp size={15} />} label="Taxa de sucesso" value={successRate != null ? `${successRate}%` : '—'}
               sub={successRate != null ? (successRate >= 90 ? 'Excelente' : successRate >= 70 ? 'Regular' : 'Crítico') : 'Nenhum envio hoje'} color={rateColor}
               tooltip="% de envios de hoje que chegaram com sucesso (enviados / (enviados + falhas)). Campanhas de reengajamento não entram nessa conta." />

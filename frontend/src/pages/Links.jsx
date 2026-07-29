@@ -4,6 +4,7 @@ import { Link2, Plus, Pencil, Trash2, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
 import { botBadgeStyle } from '../lib/botColor'
+import { TableSkeleton } from '../components/TableSkeleton'
 
 export function Links({ toast }) {
   const [links, setLinks] = useState([])
@@ -100,7 +101,7 @@ export function Links({ toast }) {
 
       <div className="card">
         {loading ? (
-          <div className="empty"><div className="empty-title">Carregando…</div></div>
+          <TableSkeleton rows={4} />
         ) : filtered.length === 0 ? (
           <div className="empty">
             <Link2 size={32} />

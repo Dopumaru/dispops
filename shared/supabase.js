@@ -1290,6 +1290,43 @@ async function getWorkspaceHealth() {
     .sort((a, b) => (b.successRate || 0) - (a.successRate || 0));
 }
 
+// Últimos N dias de enviados/falhas por dia — usado no sparkline dos cards
+// do Dashboard. Filtra por data (não por linha), então não corre risco do
+// corte de 1000 linhas do Postgrest mesmo se o volume diário crescer muito —
+// uma semana de campanhas nunca chega perto do limit(5000) usado aqui.
+async function getDailyTrend(days = 7) {
+  if (!enabled()) return [];
+  const since = new Date();
+  since.setUTCDate(since.getUTCDate() - (days - 1));
+  since.setUTCHours(0, 0, 0, 0);
+
+  const { data, error } = await db()
+    .from("dops_campaigns")
+    .select("created_at, sent, failed, is_reengage")
+    .gte("created_at", since.toISOString())
+    .limit(5000);
+  if (error) { console.error("❌ getDailyTrend:", error.message); return []; }
+
+  const byDay = new Map();
+  for (const c of data || []) {
+    if (c.is_reengage) continue;
+    const dayKey = new Date(c.created_at).toISOString().slice(0, 10);
+    if (!byDay.has(dayKey)) byDay.set(dayKey, { day: dayKey, sent: 0, failed: 0 });
+    const entry = byDay.get(dayKey);
+    entry.sent += c.sent || 0;
+    entry.failed += c.failed || 0;
+  }
+
+  const result = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    result.push(byDay.get(key) || { day: key, sent: 0, failed: 0 });
+  }
+  return result;
+}
+
 async function getDashboardStats() {
   if (!enabled()) return {};
   // BRT = UTC-3 — "hoje" começa às 03:00 UTC (00:00 BRT)
@@ -1305,6 +1342,7 @@ async function getDashboardStats() {
     recentRes,
     nextSchedRes,
     allTimeRes,
+    dailyTrend,
   ] = await Promise.all([
     db().from("dops_campaigns")
       .select("id, sent, failed, status, created_at, type, duration_sec, leads_count, is_reengage")
@@ -1334,6 +1372,8 @@ async function getDashboardStats() {
     // Conforme o histórico cresce, aquilo ficava mais pesado a cada refresh
     // do Dashboard. A função SQL soma direto no Postgres e retorna 1 número.
     db().rpc("get_total_sent_completed"),
+
+    getDailyTrend(7),
   ]);
 
   const todayCampaigns = campaignsRes.data || [];
@@ -1358,6 +1398,7 @@ async function getDashboardStats() {
     totalSentAllTime,
     recentCampaigns:   recentRes.data  || [],
     nextScheduledList: nextSchedRes.data || [],
+    dailyTrend,
   };
 }
 
@@ -2326,7 +2367,7 @@ module.exports = {
   // leads de agendamento (temporários)
   saveLeadsBatch, loadLeadsBatches, deleteLeadsBatches,
   // métricas
-  getDashboardStats, getWorkspaceHealth,
+  getDashboardStats, getWorkspaceHealth, getDailyTrend,
   // templates
   listTemplates, saveTemplate, updateTemplate, deleteTemplate, getTemplateReport,
   listLinks, createLink, updateLink, deleteLink,

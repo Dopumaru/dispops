@@ -7,6 +7,7 @@ import { botBadgeStyle } from '../lib/botColor'
 import { MessagePreviewModal } from './Campaigns'
 import { api } from '../lib/api'
 import { useUndoableDelete, UndoBar } from '../hooks/useUndoableDelete'
+import { TableSkeleton } from '../components/TableSkeleton'
 
 const EMPTY_FORM = { name: '', message: '', fileType: 'text', fileUrl: '', buttons: [], bot_id: '' }
 
@@ -228,10 +229,7 @@ function TemplateReportModal({ onClose }) {
           </div>
 
           {loading ? (
-            <div className="empty">
-              <Loader2 size={24} className="spin" style={{ opacity: 0.5 }} />
-              <div className="empty-title" style={{ marginTop: 8 }}>Carregando relatório…</div>
-            </div>
+            <TableSkeleton rows={4} />
           ) : error ? (
             <div className="empty">
               <div className="empty-title">Erro ao carregar: {error}</div>
@@ -406,12 +404,7 @@ export function Templates({ toast }) {
       )}
 
       {loading ? (
-        <div className="card">
-          <div className="empty">
-            <Loader2 size={28} className="spin" style={{ opacity: 0.5 }} />
-            <div className="empty-title" style={{ marginTop: 12 }}>Carregando templates…</div>
-          </div>
-        </div>
+        <div className="card"><TableSkeleton rows={4} /></div>
       ) : filtered.length === 0 ? (
         <div className="card">
           <div className="empty">

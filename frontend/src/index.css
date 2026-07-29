@@ -927,6 +927,13 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 .tab:hover { color: var(--text2); }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 
+/* Conteúdo de aba — fade suave ao trocar em vez de aparecer seco (só no
+   mount, então não interfere em re-renders normais por polling/estado). */
+.tab-panel { animation: fadeIn 0.18s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .tab-panel { animation: none; }
+}
+
 .tab-count {
   font-size: 11px;
   font-family: var(--mono);
