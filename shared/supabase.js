@@ -841,25 +841,55 @@ async function finalizeScheduled(campaignId, campaignStatus) {
     if (error) console.error("❌ finalizeScheduled (by campaign_id):", error.message);
     await deleteLeadsBatches(sc.id);
     console.log(`🧹 Leads de dops_scheduled_leads removidos para schedule ${sc.id}`);
-  } else {
-    // Fallback: campaign_id pode estar null (agendamentos criados antes do fix)
-    // Usa o campaignId para buscar em dops_campaigns e pegar o scheduleId via campaign_id
-    const { data: running } = await db()
+    return;
+  }
+
+  // Diagnóstico: existe uma linha com esse campaign_id, só que num status
+  // inesperado (ajuda a entender POR QUE a busca normal não bateu, caso isso
+  // aconteça de novo — não sabemos ainda a causa raiz dessa falha pontual).
+  const { data: anyMatch } = await db()
+    .from("dops_scheduled")
+    .select("id, status, label")
+    .eq("campaign_id", campaignId)
+    .maybeSingle();
+  if (anyMatch) {
+    console.warn(`⚠️ finalizeScheduled: agendamento ${anyMatch.id.slice(0, 8)}… ("${anyMatch.label || ''}") tem campaign_id=${campaignId.slice(0, 8)}… mas status inesperado ("${anyMatch.status}") — não foi tocado`);
+    return;
+  }
+
+  // Fallback: campaign_id nunca chegou a ser gravado nessa linha (agendamentos
+  // criados antes do fix, ou alguma falha pontual na gravação). Restringe os
+  // candidatos ao MESMO bot da campanha em vez de pegar qualquer linha
+  // running/fetching_leads do banco inteiro — a trava de lock garante só uma
+  // campanha rodando por bot por vez, então isso identifica a linha certa mesmo
+  // com várias séries disparando no mesmo horário (ex.: múltiplas séries "14h"
+  // simultâneas, que antes podiam ser confundidas entre si por este fallback).
+  const { data: campaign } = await db().from("dops_campaigns").select("bot_id").eq("id", campaignId).maybeSingle();
+  const botId = campaign?.bot_id || null;
+  if (!botId) {
+    console.error(`❌ finalizeScheduled: sem campaign_id nem bot_id pra localizar o agendamento da campanha ${campaignId.slice(0, 8)}… — nada foi atualizado`);
+    return;
+  }
+
+  const { data: running } = await db()
+    .from("dops_scheduled")
+    .select("id, label")
+    .eq("bot_id", botId)
+    .in("status", ["running", "fetching_leads"])
+    .order("updated_at", { ascending: false })
+    .limit(1);
+
+  if (running && running.length > 0) {
+    const fallbackId = running[0].id;
+    const { error } = await db()
       .from("dops_scheduled")
-      .select("id")
-      .in("status", ["running", "fetching_leads"])
-      .order("updated_at", { ascending: false })
-      .limit(1);
-    if (running && running.length > 0) {
-      const fallbackId = running[0].id;
-      const { error } = await db()
-        .from("dops_scheduled")
-        .update({ status: schedStatus, campaign_id: campaignId, updated_at: new Date().toISOString() })
-        .eq("id", fallbackId);
-      if (error) console.error("❌ finalizeScheduled (fallback):", error.message);
-      else console.log(`⚠️ finalizeScheduled fallback usado para campanha ${campaignId.slice(0,8)}…`);
-      await deleteLeadsBatches(fallbackId);
-    }
+      .update({ status: schedStatus, campaign_id: campaignId, updated_at: new Date().toISOString() })
+      .eq("id", fallbackId);
+    if (error) console.error("❌ finalizeScheduled (fallback):", error.message);
+    else console.warn(`⚠️ finalizeScheduled fallback usado (por bot) — campanha=${campaignId.slice(0, 8)}… bot=${botId.slice(0, 8)}… agendamento=${fallbackId.slice(0, 8)}… label="${running[0].label || ''}"`);
+    await deleteLeadsBatches(fallbackId);
+  } else {
+    console.error(`❌ finalizeScheduled: nenhum agendamento running/fetching_leads pro bot ${botId.slice(0, 8)}… (campanha ${campaignId.slice(0, 8)}…) — nada foi atualizado`);
   }
 }
 
