@@ -729,32 +729,41 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
     log.warn('WORKER', 'releaseBotLock ignorado — token ausente', { id: campaignId.slice(0, 8) + '…' })
   }
 
-  const lockKey = `dispops:reschedule_lock:${campaignId}`
-  const lock    = await redis.set(lockKey, WORKER_NAME, 'NX', 'EX', 60).catch(() => null)
-  if (lock === 'OK') {
-    const rescheduled = await db.rescheduleIfRecurring(campaignId).catch(e => {
-      log.error('WORKER', 'rescheduleIfRecurring falhou', { erro: e.message, campaignId })
-      return null
-    })
-
-    // FIX: se a campanha foi cancelada mid-dispatch (usuário cancelou o envio em andamento),
-    // rescheduleIfRecurring pula por causa do status 'canceled' — mas a série deve continuar.
-    // Usamos rescheduleFromCanceled como fallback para garantir a próxima ocorrência.
-    if (!rescheduled && status === 'canceled') {
-      try {
-        const sc = await db.getScheduledByCampaignId(campaignId)
-        if (sc && sc.is_recurring) {
-          await db.rescheduleFromCanceled(sc).catch(e =>
-            log.warn('WORKER', 'rescheduleFromCanceled falhou', { erro: e.message, id: campaignId.slice(0, 8) + '…' })
-          )
-        }
-      } catch (e) {
-        log.error('WORKER', 'Erro ao buscar agendamento para reagendar', { erro: e.message })
-      }
-    }
-  }
+  await rescheduleAfterCampaignEnd(campaignId, status)
 
   await redis.del(`dispops:campaign:${campaignId}:counters`)
+}
+
+// Chamada em toda finalização de campanha (conclusão normal em
+// logCampaignEndIfDone e recuperação de campanha zumbi no boot em
+// recoverZombieCampaigns) — garante que uma série recorrente sempre ganha
+// sua próxima ocorrência, não importa por qual caminho a campanha terminou.
+async function rescheduleAfterCampaignEnd(campaignId, status) {
+  const lockKey = `dispops:reschedule_lock:${campaignId}`
+  const lock    = await redis.set(lockKey, WORKER_NAME, 'NX', 'EX', 60).catch(() => null)
+  if (lock !== 'OK') return
+
+  const rescheduled = await db.rescheduleIfRecurring(campaignId).catch(e => {
+    log.error('WORKER', 'rescheduleIfRecurring falhou', { erro: e.message, campaignId })
+    return null
+  })
+
+  // FIX: se a campanha foi cancelada mid-dispatch (usuário cancelou o envio em andamento,
+  // ou o worker reiniciou no meio de um disparo grande e a campanha virou zumbi),
+  // rescheduleIfRecurring pula por causa do status 'canceled' — mas a série deve continuar.
+  // Usamos rescheduleFromCanceled como fallback para garantir a próxima ocorrência.
+  if (!rescheduled && status === 'canceled') {
+    try {
+      const sc = await db.getScheduledByCampaignId(campaignId)
+      if (sc && sc.is_recurring) {
+        await db.rescheduleFromCanceled(sc).catch(e =>
+          log.warn('WORKER', 'rescheduleFromCanceled falhou', { erro: e.message, id: campaignId.slice(0, 8) + '…' })
+        )
+      }
+    } catch (e) {
+      log.error('WORKER', 'Erro ao buscar agendamento para reagendar', { erro: e.message })
+    }
+  }
 }
 
 // ── Worker principal ──────────────────────────────────────────────────────────────
@@ -1132,6 +1141,14 @@ async function recoverZombieCampaigns() {
             await db.finalizeScheduled(c.id, status).catch(() => {})
             // Usa bot_token da campanha (vem do Supabase no boot — aceitável neste contexto)
             if (c.bot_token) await releaseBotLock(c.bot_token, c.id).catch(() => {})
+            // FIX: campanha zumbi era finalizada aqui sem nunca passar pelo caminho normal
+            // de reagendamento (logCampaignEndIfDone) — uma série recorrente cujo disparo
+            // caía bem no meio de um restart do worker (bases grandes demoram mais e têm
+            // mais chance de cruzar com um deploy) morria em silêncio. Reaproveita a mesma
+            // lógica usada na conclusão normal.
+            await rescheduleAfterCampaignEnd(c.id, status).catch(e =>
+              log.error('WORKER', 'rescheduleAfterCampaignEnd falhou (zumbi)', { id: c.id.slice(0, 8) + '…', erro: e.message })
+            )
           }
         } catch (e) {
           log.error('WORKER', 'recoverZombieCampaigns: erro ao checar campanha', {
