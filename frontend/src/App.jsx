@@ -3,6 +3,7 @@ import { api } from './lib/api'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
 import { DeskPet } from './components/DeskPet'
+import { ErrorBoundary } from './components/ErrorBoundary'
 
 // Code-splitting: só Login e Dashboard (a página inicial de todo mundo depois
 // do login) vão no bundle principal — o resto só é baixado quando a pessoa
@@ -214,19 +215,21 @@ export default function App() {
 
       <main className="main">
         <div key={pageKey} className="page-transition">
-          <Suspense fallback={<div className="page-loading"><div className="skeleton skeleton-title" style={{ width: 220 }} /></div>}>
-            {page === 'dashboard' && <Dashboard settings={settings} />}
-            {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
-            {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-            {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-            {page === 'lists'     && <Lists toast={toast} />}
-            {page === 'bots'      && <Bots toast={toast} />}
-            {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-            {page === 'links'     && <Links toast={toast} />}
-            {page === 'images'    && <ImageGen toast={toast} />}
-            {page === 'history'   && <History toast={toast} />}
-            {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense fallback={<div className="page-loading"><div className="skeleton skeleton-title" style={{ width: 220 }} /></div>}>
+              {page === 'dashboard' && <Dashboard settings={settings} />}
+              {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
+              {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {page === 'lists'     && <Lists toast={toast} />}
+              {page === 'bots'      && <Bots toast={toast} />}
+              {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {page === 'links'     && <Links toast={toast} />}
+              {page === 'images'    && <ImageGen toast={toast} />}
+              {page === 'history'   && <History toast={toast} />}
+              {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </main>
 
