@@ -1,18 +1,22 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { api } from './lib/api'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
-import { Bots } from './pages/Bots'
-import { Campaigns } from './pages/Campaigns'
-import { Scheduled } from './pages/Scheduled'
-import { Sequences } from './pages/Sequences'
-import { Templates } from './pages/Templates'
-import { Links } from './pages/Links'
-import { ImageGen } from './pages/ImageGen'
-import { History } from './pages/History'
 import { DeskPet } from './components/DeskPet'
-import { Lists } from './pages/Lists'
-import { Settings } from './pages/Settings'
+
+// Code-splitting: só Login e Dashboard (a página inicial de todo mundo depois
+// do login) vão no bundle principal — o resto só é baixado quando a pessoa
+// realmente navega até aquela página, em vez de carregar tudo de uma vez.
+const Bots      = lazy(() => import('./pages/Bots').then(m => ({ default: m.Bots })))
+const Campaigns = lazy(() => import('./pages/Campaigns').then(m => ({ default: m.Campaigns })))
+const Scheduled = lazy(() => import('./pages/Scheduled').then(m => ({ default: m.Scheduled })))
+const Sequences = lazy(() => import('./pages/Sequences').then(m => ({ default: m.Sequences })))
+const Templates = lazy(() => import('./pages/Templates').then(m => ({ default: m.Templates })))
+const Links     = lazy(() => import('./pages/Links').then(m => ({ default: m.Links })))
+const ImageGen  = lazy(() => import('./pages/ImageGen').then(m => ({ default: m.ImageGen })))
+const History   = lazy(() => import('./pages/History').then(m => ({ default: m.History })))
+const Lists     = lazy(() => import('./pages/Lists').then(m => ({ default: m.Lists })))
+const Settings  = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })))
 import { ToastList } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
 import { AnimatedNumber } from './components/AnimatedNumber'
@@ -210,17 +214,19 @@ export default function App() {
 
       <main className="main">
         <div key={pageKey} className="page-transition">
-          {page === 'dashboard' && <Dashboard settings={settings} />}
-          {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
-          {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-          {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-          {page === 'lists'     && <Lists toast={toast} />}
-          {page === 'bots'      && <Bots toast={toast} />}
-          {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-          {page === 'links'     && <Links toast={toast} />}
-          {page === 'images'    && <ImageGen toast={toast} />}
-          {page === 'history'   && <History toast={toast} />}
-          {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
+          <Suspense fallback={<div className="page-loading"><div className="skeleton skeleton-title" style={{ width: 220 }} /></div>}>
+            {page === 'dashboard' && <Dashboard settings={settings} />}
+            {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
+            {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+            {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+            {page === 'lists'     && <Lists toast={toast} />}
+            {page === 'bots'      && <Bots toast={toast} />}
+            {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+            {page === 'links'     && <Links toast={toast} />}
+            {page === 'images'    && <ImageGen toast={toast} />}
+            {page === 'history'   && <History toast={toast} />}
+            {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
+          </Suspense>
         </div>
       </main>
 
