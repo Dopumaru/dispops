@@ -2,8 +2,22 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'url'
 import { dirname, resolve } from 'path'
+import { execSync } from 'child_process'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
+
+// Hash curto do commit atual, embutido no bundle em tempo de build — mostrado
+// no rodapé da sidebar pra confirmar qual deploy está no ar de verdade (ver
+// App.jsx). Se o .git não estiver disponível no contexto de build (algumas
+// plataformas de deploy só copiam os arquivos, sem o histórico), cai pra
+// 'dev' em vez de quebrar o build.
+function getBuildSha() {
+  try {
+    return execSync('git rev-parse --short HEAD', { cwd: __dirname }).toString().trim()
+  } catch {
+    return 'dev'
+  }
+}
 
 // Plugin que decodifica escapes unicode \uXXXX de volta para UTF-8 no bundle final
 function preserveUtf8() {
@@ -26,6 +40,10 @@ function preserveUtf8() {
 export default defineConfig({
   plugins: [react()],
   root: __dirname,
+  define: {
+    __BUILD_SHA__:  JSON.stringify(getBuildSha()),
+    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+  },
   build: {
     outDir: resolve(__dirname, 'dist'),
     emptyOutDir: true,

@@ -209,7 +209,9 @@ export default function App() {
         })}
         <div className="sidebar-spacer" />
         <div className="sidebar-footer">
-          <div className="sidebar-version">dispops v1.0</div>
+          <div className="sidebar-version" title={`Build ${new Date(__BUILD_TIME__).toLocaleString('pt-BR')}`}>
+            dispops v1.0 · {__BUILD_SHA__}
+          </div>
         </div>
       </nav>
 
