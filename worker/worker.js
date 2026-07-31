@@ -1072,6 +1072,25 @@ async function processSingleScheduled(sc) {
       signal: AbortSignal.timeout(120_000), // 2min — bases grandes com 40k+ contatos precisam de mais tempo
     })
 
+    if (res.status === 409) {
+      // Bot ainda ocupado com outra campanha (ex.: dois agendamentos pro mesmo
+      // bot marcados perto o suficiente pra um ainda estar rodando quando o
+      // outro vence). Isso não é uma falha real — só significa "ainda não é a
+      // vez desse agendamento". Volta pra 'pending' (sem mexer em scheduled_at)
+      // em vez de marcar como falhou: o próximo tick do CRON, ~15s depois,
+      // tenta de novo, e assim por diante até o bot ficar livre. Sem isso, o
+      // segundo agendamento simplesmente morria toda vez que colidia com o
+      // primeiro ainda em andamento.
+      const txt = await res.text().catch(() => '')
+      log.warn('CRON', 'Bot ocupado com outra campanha — agendamento volta pra fila, tenta de novo em breve', {
+        schedule: sc.id.slice(0, 8) + '…',
+        campaign: campaignId.slice(0, 8) + '…',
+        detalhe:  txt,
+      })
+      await db.updateScheduledStatus(sc.id, 'pending', { campaign_id: null })
+      return
+    }
+
     if (!res.ok) {
       const txt = await res.text().catch(() => '')
       throw new Error(`dispatch falhou: ${res.status} ${txt}`)
