@@ -42,7 +42,7 @@ const ADMIN_PASSWORD  = process.env.ADMIN_PASSWORD
 const INTERNAL_KEY    = process.env.INTERNAL_KEY
 // Domínio público desta própria API — usado só pro webhook de moderação
 // (POST /webhook/moderation/:id) registrar sua própria URL no Telegram via
-// setWebhook. Mesma variável já usada em worker.js pros links de clique.
+// setWebHook. Mesma variável já usada em worker.js pros links de clique.
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
 const SESSION_TTL_SEC = parseInt(process.env.SESSION_TTL_SEC || '86400')
 const SCHEDULE_LIMIT  = parseInt(process.env.SCHEDULE_LIMIT  || '20')
@@ -3072,7 +3072,14 @@ app.post('/api/moderation/bots', requireAuth, async (req, res) => {
     const webhookSecret = generateWebhookSecret()
     const modBot = await db.createModBot({ token, username: me.username, name: me.first_name, webhookSecret, createdBy: getOperator(req) })
 
-    await tgBot.setWebhook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret })
+    try {
+      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret })
+    } catch (webhookErr) {
+      // Sem o webhook registrado no Telegram, esse bot nunca vai receber updates —
+      // não faz sentido deixar um cadastro "fantasma" no banco, então desfaz.
+      await db.deleteModBot(modBot.id).catch(() => {})
+      throw webhookErr
+    }
 
     log.ok('API', 'Bot de moderação cadastrado', { username: '@' + (me.username || '?') })
     return res.json({ ok: true, bot: { id: modBot.id, username: modBot.username, name: modBot.name, created_at: modBot.created_at } })
@@ -3087,7 +3094,7 @@ app.delete('/api/moderation/bots/:id', requireAuth, async (req, res) => {
     const modBot = await db.getModBot(req.params.id)
     if (modBot) {
       const tgBot = new TelegramBot(modBot.token, { polling: false })
-      await tgBot.deleteWebhook().catch(() => {})
+      await tgBot.deleteWebHook().catch(() => {})
     }
     await db.deleteModBot(req.params.id)
     return res.json({ ok: true })
@@ -3199,7 +3206,7 @@ app.post('/api/moderation/flags/:id/dismiss', requireAuth, (req, res) => resolve
 
 // Recebe updates do Telegram pro bot de moderação — NUNCA atrás de
 // requireAuth (é o próprio Telegram chamando), a segurança aqui é o
-// secret_token que só o Telegram e este servidor conhecem (ver setWebhook
+// secret_token que só o Telegram e este servidor conhecem (ver setWebHook
 // acima). Qualquer requisição sem o header certo é descartada sem processar
 // nada — não expõe nenhuma ação, só ignora silenciosamente.
 app.post('/webhook/moderation/:modBotId', async (req, res) => {
