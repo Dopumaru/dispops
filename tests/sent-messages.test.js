@@ -22,6 +22,7 @@ function makeFakeClient(tables, { missingTable = false } = {}) {
       const b = {
         select() { return b; },
         eq(col, val) { filters.push((r) => String(r[col]) === String(val)); return b; },
+        in(col, vals) { filters.push((r) => vals.map(String).includes(String(r[col]))); return b; },
         lt(col, val) { filters.push((r) => new Date(r[col]) < new Date(val)); return b; },
         limit(n) { limitN = n; return b; },
         insert(obj) { insertObj = obj; return b; },
@@ -205,5 +206,28 @@ describe("markMessagesDeleted", () => {
   it("não quebra se as colunas ainda não existirem (42P01)", () => {
     const db = loadDbWith({}, { missingTable: true });
     return expect(db.markMessagesDeleted("camp-1", { deletedCount: 1, failedCount: 0 })).resolves.toBeUndefined();
+  });
+});
+
+describe("getCampaignsSummaryByIds", () => {
+  it("traz status, created_at e o resumo de apagamento pelas ids pedidas", () => {
+    const campaigns = [
+      { id: "camp-1", status: "completed", created_at: "2026-01-01T00:00:00.000Z", messages_deleted_at: null },
+      { id: "camp-2", status: "running", created_at: "2026-01-02T00:00:00.000Z" },
+      { id: "camp-3", status: "completed", created_at: "2026-01-03T00:00:00.000Z" },
+    ];
+    const db = loadDbWith({ dops_campaigns: campaigns });
+    return db.getCampaignsSummaryByIds(["camp-1", "camp-3"]).then((result) => {
+      expect(Object.keys(result).sort()).toEqual(["camp-1", "camp-3"]);
+      expect(result["camp-1"].status).toBe("completed");
+      expect(result["camp-3"].created_at).toBe("2026-01-03T00:00:00.000Z");
+    });
+  });
+
+  it("devolve objeto vazio pra lista de ids vazia", () => {
+    const db = loadDbWith({});
+    return db.getCampaignsSummaryByIds([]).then((result) => {
+      expect(result).toEqual({});
+    });
   });
 });

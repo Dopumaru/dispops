@@ -431,6 +431,26 @@ async function getCampaign(id) {
   return data;
 }
 
+// Busca só o essencial pra decidir se o botão "Apagar mensagens" faz
+// sentido numa lista de campanhas (usado pelo histórico de Agendamentos,
+// que não tem essas colunas — elas vivem em dops_campaigns, não em
+// dops_scheduled). Status e created_at são os mesmos usados na validação
+// real da rota de apagar; os campos messages_deleted_* dão o indicador
+// permanente de que já foi apagada.
+async function getCampaignsSummaryByIds(ids) {
+  if (!enabled() || !ids?.length) return {};
+  const query = (cols) => db().from("dops_campaigns").select(cols).in("id", ids);
+  const extraCols = "id, status, created_at, messages_deleted_at, messages_deleted_count, messages_delete_failed_count, messages_deleted_by";
+  let { data, error } = await query(extraCols);
+  if (error?.code === "42703") {
+    ({ data, error } = await query("id, status, created_at"));
+  }
+  if (error) { console.error("❌ getCampaignsSummaryByIds:", error.message); return {}; }
+  const result = {};
+  for (const row of data || []) result[row.id] = row;
+  return result;
+}
+
 async function getActiveCampaigns() {
   if (!enabled()) return [];
   const { data } = await db()
@@ -2445,7 +2465,7 @@ module.exports = {
   createCampaign, updateCampaignCounters, finalizeCampaign,
   insertSentMessages, getSentMessages, markMessagesDeleted, deleteSentMessagesForCampaign,
   pauseCampaign, resumeCampaign,
-  getCampaign, getActiveCampaigns, getCampaignHistory,
+  getCampaign, getActiveCampaigns, getCampaignHistory, getCampaignsSummaryByIds,
   purgeOldCampaigns, purgeOldClicks, purgeOldScheduled, purgeOldSentMessages,
   // cliques rastreados (opcional, por campanha)
   recordClick, getClickCounts, getClickBreakdown,

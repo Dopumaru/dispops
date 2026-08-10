@@ -19,7 +19,7 @@ export const FILE_TYPE_LABEL = {
 
 // Mesma margem usada no backend (47h) — evita mostrar o botão de apagar
 // mensagens numa campanha que a API já vai recusar por estar fora da janela.
-const DELETE_MESSAGES_WINDOW_MS = 47 * 60 * 60 * 1000
+export const DELETE_MESSAGES_WINDOW_MS = 47 * 60 * 60 * 1000
 
 /* ── StatusBadge ───────────────────────────────────────────────────────────────────────── */
 function StatusBadge({ status }) {
