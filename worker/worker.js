@@ -914,16 +914,18 @@ const worker = new Worker(
         return r
       }
 
-      await incCampaign(campaignId, 'sent')
-      await onSuccess(tokenKey)
-      await logCampaignProgress(campaignId)
-
       // Guarda (chatId, message_id) pra permitir apagar a mensagem depois —
       // ver botão "Apagar mensagens" no histórico. Só acumula em Redis (mesmo
       // padrão de :blocked_users/:reengaged_users), sincroniza pro Supabase
       // em lote na finalização. Isolado de propósito com .catch() próprio:
       // uma falha aqui NUNCA pode ser confundida com falha de envio — a
       // mensagem já foi entregue, só a marcação de "pode apagar" é best-effort.
+      // IMPORTANTE: precisa rodar ANTES de incCampaign — com concurrency > 1,
+      // o incCampaign de UM job pode fazer o contador bater o total e outro
+      // job (já terminado) disparar logCampaignEndIfDone concorrentemente,
+      // que lê e limpa essa lista do Redis. Se o rpush deste job ainda não
+      // tivesse rodado nesse instante, essa mensagem ficaria de fora do lote
+      // gravado no Supabase — apagável apenas via reenvio, não pelo botão.
       if (r?.messageId) {
         try {
           await redis.rpush(
@@ -934,6 +936,10 @@ const worker = new Worker(
           log.error('WORKER', 'Erro ao guardar message_id (não afeta o envio, já entregue)', { erro: e.message })
         }
       }
+
+      await incCampaign(campaignId, 'sent')
+      await onSuccess(tokenKey)
+      await logCampaignProgress(campaignId)
 
       // Reengajamento: se esta campanha dispara só para 'bloqueado' e o envio
       // teve sucesso, o lead voltou a receber mensagens — acumula para
