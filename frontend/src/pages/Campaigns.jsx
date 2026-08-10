@@ -1228,7 +1228,7 @@ useEffect(() => {
     setButtons(parsedButtons.filter(b => b && b.text))
     setRatePerSecond(getDefaultRate(fileType))
     setListId('')
-    setContactStatus('')
+    setContactStatuses([])
     setContactsTotal(null)
     setLaunchEta(null)
     setSelectedFile(null)
