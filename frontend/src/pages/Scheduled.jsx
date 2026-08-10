@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight, Users } from 'lucide-react'
 import { MsgEditor, TestSender } from '../components/MessageEditor'
-import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL } from './Campaigns'
+import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL, DELETE_MESSAGES_WINDOW_MS } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
@@ -1136,6 +1136,8 @@ export function Scheduled({ toast, registerNew }) {
   const [templatePicker, setTemplatePicker] = useState(false)
   const [previewItem, setPreviewItem]   = useState(null)
   const [clickBreakdownId, setClickBreakdownId] = useState(null)
+  const [deleteMsgState, setDeleteMsgState] = useState({}) // campaignId -> { total, deleted, failed, done, progress }
+  const deleteMsgTimers = useRef({})
   const [editMsgTarget, setEditMsgTarget] = useState(null)
   const [monitorTarget, setMonitorTarget] = useState(null)
   const [calView, setCalView]   = useState('month')
@@ -1365,6 +1367,45 @@ export function Scheduled({ toast, registerNew }) {
     setRatePerSecond(s.rate_per_sec || getDefaultRate(s.type || s.file_type || 'text'))
     setModal(true)
   }
+
+  // Mesma lógica de Campaigns.jsx (histórico de Disparos) — reaproveitada
+  // aqui porque uma campanha disparada por agendamento é uma campanha igual
+  // a qualquer outra (mesma dops_campaigns), só que os dados de status/idade
+  // reais vêm prefixados como campaign_* no histórico de agendamentos, pra
+  // não colidir com o status/created_at do agendamento em si.
+  function pollScheduleDeleteStatus(campaignId) {
+    clearTimeout(deleteMsgTimers.current[campaignId])
+    deleteMsgTimers.current[campaignId] = setTimeout(async () => {
+      try {
+        const s = await api.getDeleteMessagesStatus(campaignId)
+        if (!s.active && s.done === undefined) return
+        setDeleteMsgState(prev => ({
+          ...prev,
+          [campaignId]: { total: s.total, deleted: s.deleted, failed: s.failed, done: s.done, progress: s.progress },
+        }))
+        if (s.active) pollScheduleDeleteStatus(campaignId)
+        else toast(`Apagamento concluído — ${s.deleted} apagada(s)${s.failed ? `, ${s.failed} falha(s)` : ''}`, s.failed ? 'warn' : 'ok')
+      } catch {
+        pollScheduleDeleteStatus(campaignId)
+      }
+    }, 1500)
+  }
+
+  async function deleteScheduleMessages(s) {
+    const campaignId = s.campaign_id
+    if (!campaignId || deleteMsgState[campaignId]) return
+    if (!window.confirm('Apagar todas as mensagens enviadas nesse disparo? Essa ação usa o bot do Telegram para apagar cada mensagem e não pode ser desfeita.')) return
+    try {
+      const d = await api.deleteMessages(campaignId)
+      setDeleteMsgState(prev => ({ ...prev, [campaignId]: { total: d.total, deleted: 0, failed: 0, done: 0, progress: 0 } }))
+      pollScheduleDeleteStatus(campaignId)
+    } catch (e) { toast(e.message, 'err') }
+  }
+
+  useEffect(() => {
+    const timers = deleteMsgTimers.current
+    return () => { Object.values(timers).forEach(clearTimeout) }
+  }, [])
 
   function handleEditMsgSave(id, updated) {
     setList(l => l.map(s => s.id === id ? { ...s, label: updated.label, message: updated.message, buttons: updated.buttons } : s))
@@ -2018,14 +2059,42 @@ export function Scheduled({ toast, registerNew }) {
                           )}
                         </td>
                         <td>
-                          <div style={{ display: 'flex', gap: 6 }}>
-                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...s, bot_color: bots.find(b => b.id === s.bot_id)?.color })}>
-                              <Eye size={12} />
-                            </button>
-                            <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
-                              <Copy size={12} />
-                            </button>
-                          </div>
+                          {(() => {
+                            const campaignId = s.campaign_id
+                            const delState = campaignId ? deleteMsgState[campaignId] : null
+                            const persistedDeleted = s.messages_deleted_at
+                            const canDelete = campaignId
+                              && ['completed', 'canceled', 'failed'].includes(s.campaign_status)
+                              && s.campaign_created_at
+                              && (Date.now() - new Date(s.campaign_created_at).getTime()) < DELETE_MESSAGES_WINDOW_MS
+                            return (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...s, bot_color: bots.find(b => b.id === s.bot_id)?.color })}>
+                                  <Eye size={12} />
+                                </button>
+                                <button className="btn btn-ghost btn-sm" title="Duplicar agendamento" onClick={() => duplicateSchedule(s)}>
+                                  <Copy size={12} />
+                                </button>
+                                {delState ? (
+                                  <span style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }} title={`${delState.deleted} apagada(s), ${delState.failed} falha(s) de ${delState.total}`}>
+                                    {delState.progress < 100 ? `Apagando... ${delState.progress}%` : `Concluído — ${delState.deleted}/${delState.total}${delState.failed ? ` (${delState.failed} falhas)` : ''}`}
+                                  </span>
+                                ) : persistedDeleted ? (
+                                  <span
+                                    style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }}
+                                    title={`${s.messages_deleted_count ?? 0} mensagem(ns) apagada(s)${s.messages_delete_failed_count ? `, ${s.messages_delete_failed_count} falha(s)` : ''}${s.messages_deleted_by ? ` — por ${s.messages_deleted_by}` : ''}`}
+                                  >
+                                    <Trash2 size={11} />
+                                    Apagadas {new Date(persistedDeleted).toLocaleDateString('pt-BR')}
+                                  </span>
+                                ) : canDelete && (
+                                  <button className="btn btn-ghost btn-sm" title="Apagar mensagens enviadas nesse disparo" onClick={() => deleteScheduleMessages(s)}>
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </td>
                       </tr>
                     ))}

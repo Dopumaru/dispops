@@ -1578,6 +1578,26 @@ app.get('/api/scheduled/history', requireAuth, async (req, res) => {
       }
     }
 
+    // Pro botão "Apagar mensagens" também aparecer aqui: status/created_at reais
+    // e o indicador de já-apagada vivem em dops_campaigns, não em dops_scheduled
+    // (nomes prefixados com campaign_ pra não colidir com o status/created_at
+    // do próprio agendamento, já usados pelo StatusBadge da tela).
+    const allCampaignIds = history.filter(s => s.campaign_id).map(s => s.campaign_id)
+    if (allCampaignIds.length > 0) {
+      const summaries = await db.getCampaignsSummaryByIds(allCampaignIds)
+      for (const s of history) {
+        const c = s.campaign_id && summaries[s.campaign_id]
+        if (c) {
+          s.campaign_status               = c.status
+          s.campaign_created_at           = c.created_at
+          s.messages_deleted_at           = c.messages_deleted_at
+          s.messages_deleted_count        = c.messages_deleted_count
+          s.messages_delete_failed_count  = c.messages_delete_failed_count
+          s.messages_deleted_by           = c.messages_deleted_by
+        }
+      }
+    }
+
     return res.json({ ok: true, history })
   } catch (e) {
     log.error('API', 'GET /api/scheduled/history', { erro: e.message })
