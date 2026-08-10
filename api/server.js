@@ -555,6 +555,28 @@ async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null
   return { queued, estimatedSeconds, estimatedFinishAt, currentRate: rps }
 }
 
+// Enfileira um job de apagar por mensagem — mesmo padrão de chunk do
+// enqueueCampaign (addBulk em lotes, libera o event loop entre eles), mas
+// sem nenhum dos campos de campanha (sem message/fileType/etc, sem steps):
+// é só "apague esse chat_id/message_id nesse bot". requestId é o próprio
+// campaignId, usado pra acumular deleted/failed em dispops:delete:<id>:counters.
+async function enqueueDeleteMessages({ requestId, botToken, entries }) {
+  let queued = 0
+  for (let offset = 0; offset < entries.length; offset += ENQUEUE_CHUNK) {
+    const chunk = entries.slice(offset, offset + ENQUEUE_CHUNK)
+    const jobs = chunk.map((e, j) => ({
+      name: 'delete_message',
+      data: { requestId, botToken, chatId: e.chat_id, messageId: e.message_id },
+      opts: { jobId: `del_${requestId}_${offset + j}` },
+    }))
+    await queue.addBulk(jobs)
+    queued += jobs.length
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await redis.set(`dispops:delete:${requestId}:total`, String(queued), 'EX', 7 * 86400)
+  return queued
+}
+
 function buildPreviewPayload(record) {
   const buttons = (() => {
     try {
@@ -1385,6 +1407,78 @@ app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeo
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'POST /api/campaigns/:id/cancel', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// A API do Telegram só deixa um bot apagar mensagens que ele mesmo enviou
+// até 48h depois do envio — usa 47h de margem pra nunca mandar um job que a
+// própria API vai recusar por estar bem em cima da hora.
+const DELETE_MESSAGES_WINDOW_MS = 47 * 60 * 60 * 1000
+
+// ── Apagar mensagens de uma campanha ──────────────────────────────────────────────────────────
+app.post('/api/campaigns/:id/delete-messages', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
+  try {
+    const id = req.params.id
+    const c = await db.getCampaign(id)
+    if (!c) return res.status(404).json({ ok: false, error: 'Campanha não encontrada' })
+
+    const ageMs = Date.now() - new Date(c.created_at).getTime()
+    if (ageMs > DELETE_MESSAGES_WINDOW_MS) {
+      return res.status(400).json({ ok: false, error: 'O Telegram só permite apagar mensagens enviadas há menos de 48h — essa campanha já passou desse prazo.' })
+    }
+    if (!['completed', 'canceled', 'failed'].includes(c.status)) {
+      return res.status(400).json({ ok: false, error: 'Só é possível apagar mensagens de uma campanha já finalizada.' })
+    }
+
+    // Idempotente: se já existe uma execução (em andamento ou concluída) pra essa
+    // campanha, não reenfileira — os jobs usam jobId determinístico por campanha,
+    // então um reenfileiramento não reprocessaria nada, só apagaria os contadores
+    // reais e deixaria o front travado em "Apagando..." pra sempre.
+    const existingTotal = await redis.get(`dispops:delete:${id}:total`)
+    if (existingTotal) {
+      return res.json({ ok: true, total: parseInt(existingTotal), alreadyStarted: true })
+    }
+
+    const entries = await db.getSentMessages(id)
+    if (!entries.length) {
+      return res.status(400).json({ ok: false, error: 'Nenhuma mensagem registrada pra essa campanha (ou o recurso ainda não estava disponível quando ela rodou).' })
+    }
+
+    const queued = await enqueueDeleteMessages({ requestId: id, botToken: c.bot_token, entries })
+
+    log.warn('API', 'Apagamento de mensagens iniciado', {
+      campanha: id.slice(0, 8) + '…',
+      total:    queued,
+      por:      getOperator(req) || '—',
+    })
+
+    return res.json({ ok: true, total: queued })
+  } catch (e) {
+    log.error('API', 'POST /api/campaigns/:id/delete-messages', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.get('/api/campaigns/:id/delete-status', requireAuth, async (req, res) => {
+  try {
+    const id = req.params.id
+    const [total, counters] = await Promise.all([
+      redis.get(`dispops:delete:${id}:total`),
+      redis.hgetall(`dispops:delete:${id}:counters`),
+    ])
+    if (!total) return res.json({ ok: true, active: false })
+    const deleted = parseInt(counters?.deleted || 0)
+    const failed  = parseInt(counters?.failed  || 0)
+    const totalN  = parseInt(total)
+    const done    = deleted + failed
+    return res.json({
+      ok: true, active: done < totalN,
+      total: totalN, deleted, failed, done,
+      progress: totalN > 0 ? Math.round((done / totalN) * 100) : 0,
+    })
+  } catch (e) {
+    log.error('API', 'GET /api/campaigns/:id/delete-status', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })

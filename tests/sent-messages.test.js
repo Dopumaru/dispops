@@ -1,0 +1,160 @@
+// tests/sent-messages.test.js — cobre o rastro de (chat_id, message_id) por
+// campanha, que dá base pro botão "Apagar mensagens dessa campanha".
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createRequire } from "node:module";
+import NodeModule from "node:module";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const require = createRequire(import.meta.url);
+
+function makeFakeClient(tables, { missingTable = false } = {}) {
+  return {
+    from(table) {
+      const rows = tables[table] || (tables[table] = []);
+      let filters = [];
+      let limitN = null;
+      let insertObj = null;
+      let isDelete = false;
+
+      const b = {
+        select() { return b; },
+        eq(col, val) { filters.push((r) => String(r[col]) === String(val)); return b; },
+        lt(col, val) { filters.push((r) => new Date(r[col]) < new Date(val)); return b; },
+        limit(n) { limitN = n; return b; },
+        insert(obj) { insertObj = obj; return b; },
+        delete() { isDelete = true; return b; },
+        then(resolve, reject) { return exec().then(resolve, reject); },
+      };
+
+      function exec() {
+        if (missingTable && table === "dops_sent_messages") {
+          return Promise.resolve({ data: null, error: { code: "42P01", message: 'relation "dops_sent_messages" does not exist' } });
+        }
+        if (insertObj) {
+          const arr = Array.isArray(insertObj) ? insertObj : [insertObj];
+          const inserted = arr.map((r, i) => ({ id: `row-${rows.length + i}`, ...r }));
+          rows.push(...inserted);
+          return Promise.resolve({ data: inserted, error: null });
+        }
+        let data = rows.filter((r) => filters.every((f) => f(r)));
+        if (limitN != null) data = data.slice(0, limitN);
+        if (isDelete) {
+          for (const r of data) {
+            const idx = rows.indexOf(r);
+            if (idx >= 0) rows.splice(idx, 1);
+          }
+          return Promise.resolve({ data, error: null });
+        }
+        return Promise.resolve({ data, error: null });
+      }
+      return b;
+    },
+  };
+}
+
+let origResolve = null;
+let tmpFile = null;
+
+function loadDbWith(tables, opts) {
+  global.__TEST_FAKE_CLIENT__ = makeFakeClient(tables, opts);
+  const dbPath = require.resolve("../shared/supabase.js");
+  delete require.cache[dbPath];
+  return require("../shared/supabase.js");
+}
+
+beforeEach(() => {
+  process.env.SUPABASE_URL = "https://exemplo.supabase.co";
+  process.env.SUPABASE_SERVICE_KEY = "chave-fake-de-teste";
+  tmpFile = path.join(os.tmpdir(), `fake-supabase-js-${Date.now()}-${Math.random().toString(36).slice(2)}.cjs`);
+  fs.writeFileSync(tmpFile, "module.exports = { createClient: () => global.__TEST_FAKE_CLIENT__ };");
+  origResolve = NodeModule._resolveFilename;
+  NodeModule._resolveFilename = function (request, ...args) {
+    if (request === "@supabase/supabase-js") return tmpFile;
+    return origResolve.call(this, request, ...args);
+  };
+});
+
+afterEach(() => {
+  NodeModule._resolveFilename = origResolve;
+  if (tmpFile && fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_KEY;
+  delete global.__TEST_FAKE_CLIENT__;
+  const dbPath = require.resolve("../shared/supabase.js");
+  delete require.cache[dbPath];
+});
+
+describe("insertSentMessages / getSentMessages", () => {
+  it("grava e depois lê as mensagens de uma campanha", () => {
+    const db = loadDbWith({});
+    return db.insertSentMessages("camp-1", [
+      { chatId: 111, messageId: 501 },
+      { chatId: 222, messageId: 502 },
+    ]).then((n) => {
+      expect(n).toBe(2);
+      return db.getSentMessages("camp-1");
+    }).then((rows) => {
+      expect(rows.length).toBe(2);
+      expect(rows.map((r) => r.chat_id).sort()).toEqual(["111", "222"]);
+      expect(rows.map((r) => r.message_id).sort()).toEqual([501, 502]);
+    });
+  });
+
+  it("getSentMessages só retorna registros da campanha pedida", () => {
+    const db = loadDbWith({});
+    return db.insertSentMessages("camp-A", [{ chatId: 1, messageId: 10 }])
+      .then(() => db.insertSentMessages("camp-B", [{ chatId: 2, messageId: 20 }]))
+      .then(() => db.getSentMessages("camp-A"))
+      .then((rows) => {
+        expect(rows.length).toBe(1);
+        expect(rows[0].chat_id).toBe("1");
+      });
+  });
+
+  it("insertSentMessages não quebra se a tabela ainda não existir (42P01)", () => {
+    const db = loadDbWith({}, { missingTable: true });
+    return db.insertSentMessages("camp-1", [{ chatId: 1, messageId: 10 }]).then((n) => {
+      expect(n).toBe(0);
+    });
+  });
+
+  it("getSentMessages retorna lista vazia se a tabela ainda não existir", () => {
+    const db = loadDbWith({}, { missingTable: true });
+    return db.getSentMessages("camp-1").then((rows) => {
+      expect(rows).toEqual([]);
+    });
+  });
+
+  it("insertSentMessages com lista vazia não faz nada", () => {
+    const db = loadDbWith({});
+    return db.insertSentMessages("camp-1", []).then((n) => {
+      expect(n).toBe(0);
+    });
+  });
+});
+
+describe("purgeOldSentMessages", () => {
+  it("remove só os registros mais antigos que a janela de retenção", () => {
+    const now = Date.now();
+    const rows = [
+      { id: "old-1", campaign_id: "camp-A", chat_id: "1", message_id: 10, created_at: new Date(now - 40 * 86400000).toISOString() },
+      { id: "recent-1", campaign_id: "camp-B", chat_id: "2", message_id: 20, created_at: new Date(now - 1 * 86400000).toISOString() },
+    ];
+    const db = loadDbWith({ dops_sent_messages: rows });
+    return db.purgeOldSentMessages(30).then((deleted) => {
+      expect(deleted).toBe(1);
+      return db.getSentMessages("camp-B");
+    }).then((remaining) => {
+      expect(remaining.length).toBe(1);
+    });
+  });
+
+  it("não quebra se a tabela ainda não existir (42P01)", () => {
+    const db = loadDbWith({}, { missingTable: true });
+    return db.purgeOldSentMessages(30).then((deleted) => {
+      expect(deleted).toBe(0);
+    });
+  });
+});

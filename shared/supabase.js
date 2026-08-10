@@ -322,6 +322,42 @@ async function finalizeCampaign(id, { sent, failed, canceled, status, durationSe
   if (error) console.error("❌ finalizeCampaign:", error.message);
 }
 
+// Guarda (chatId, message_id) de cada mensagem entregue por uma campanha —
+// só isso permite apagar depois, já que o Telegram exige o message_id exato
+// pra deletar. Se a tabela ainda não existir (migration pendente), degrada
+// silenciosamente: o recurso de apagar mensagens fica indisponível, mas nada
+// mais no envio é afetado.
+async function insertSentMessages(campaignId, entries) {
+  if (!enabled() || !entries?.length) return 0;
+  const rows = entries.map(e => ({
+    campaign_id: campaignId,
+    chat_id:     String(e.chatId),
+    message_id:  e.messageId,
+  }));
+  const { data, error } = await db().from("dops_sent_messages").insert(rows).select("id");
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ insertSentMessages:", error.message);
+    return 0;
+  }
+  return (data || []).length;
+}
+
+// Usado pelo botão "Apagar mensagens dessa campanha" — traz todos os
+// (chat_id, message_id) gravados pra essa campanha específica.
+async function getSentMessages(campaignId) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_sent_messages")
+    .select("id, chat_id, message_id")
+    .eq("campaign_id", campaignId)
+    .limit(200000); // bem acima de qualquer base real — evita o corte padrão do Postgrest
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ getSentMessages:", error.message);
+    return [];
+  }
+  return data || [];
+}
+
 async function pauseCampaign(id, pausedBy = null) {
   if (!enabled()) return;
   const base = {
@@ -419,6 +455,24 @@ async function purgeOldClicks(retentionDays = 30) {
     .select("id");
   if (error) {
     console.error("❌ purgeOldClicks:", error.message);
+    return 0;
+  }
+  return (data || []).length;
+}
+
+// Mesma janela de retenção das campanhas — sem isso, dops_sent_messages
+// (que só existe pra permitir apagar mensagens até 48h depois do envio)
+// cresceria pra sempre com registros que já passaram muito da janela útil.
+async function purgeOldSentMessages(retentionDays = 30) {
+  if (!enabled()) return 0;
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await db()
+    .from("dops_sent_messages")
+    .delete()
+    .lt("created_at", cutoff)
+    .select("id");
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ purgeOldSentMessages:", error.message);
     return 0;
   }
   return (data || []).length;
@@ -2345,9 +2399,10 @@ module.exports = {
   listSheets, getSheet, createSheet, deleteSheet,
   // campanhas
   createCampaign, updateCampaignCounters, finalizeCampaign,
+  insertSentMessages, getSentMessages,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
-  purgeOldCampaigns, purgeOldClicks, purgeOldScheduled,
+  purgeOldCampaigns, purgeOldClicks, purgeOldScheduled, purgeOldSentMessages,
   // cliques rastreados (opcional, por campanha)
   recordClick, getClickCounts, getClickBreakdown,
   // teste A/B de copy
