@@ -3220,7 +3220,17 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     if (!msg || !msg.text || !msg.chat?.id) return
 
     const group = await db.getModGroupByChatId(modBot.id, msg.chat.id)
-    if (!group || !group.banned_words?.length) return
+    if (!group) {
+      // Grupo ainda não cadastrado nesse bot — loga o chat_id pra facilitar
+      // o cadastro (evita depender de bot de terceiros só pra descobrir o
+      // chat_id: basta adicionar o bot de moderação no grupo e mandar
+      // qualquer mensagem, o chat_id aparece aqui no log).
+      log.info('API', 'Mensagem de grupo ainda não cadastrado na moderação', {
+        chat_id: msg.chat.id, titulo: msg.chat.title || '(sem título)', bot: modBot.username || modBot.id,
+      })
+      return
+    }
+    if (!group.banned_words?.length) return
 
     const matched = matchBannedWord(msg.text, group.banned_words)
     if (!matched) return
