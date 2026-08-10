@@ -814,6 +814,37 @@ async function rescheduleAfterCampaignEnd(campaignId, status) {
 // Deliberadamente SEM nenhuma lógica de campanha (sem incCampaign, sem
 // logCampaignProgress, sem blocked/reengage) — é um job completamente à
 // parte do pipeline de envio.
+// Verifica se o apagamento de mensagens dessa campanha terminou (todos os
+// jobs já contaram como apagado ou falho) e, se sim, grava o resultado final
+// no histórico — uma vez só, protegido por lock no Redis (mesmo padrão do
+// doneKey em logCampaignEndIfDone). É esse registro permanente no Supabase,
+// não o progresso em memória do navegador de quem clicou, que dá respaldo
+// visual de que a campanha foi apagada — sobrevive a reload e aparece pra
+// qualquer usuário que abra a tela depois.
+async function finalizeDeleteRunIfDone(requestId) {
+  try {
+    const total = await redis.get(`dispops:delete:${requestId}:total`)
+    if (!total) return
+    const totalN    = parseInt(total)
+    const counters  = await redis.hgetall(`dispops:delete:${requestId}:counters`)
+    const deleted   = parseInt(counters?.deleted || 0)
+    const failed    = parseInt(counters?.failed  || 0)
+    if (deleted + failed < totalN) return
+
+    const lockKey  = `dispops:delete:${requestId}:persisted`
+    const acquired = await redis.set(lockKey, WORKER_NAME, 'NX', 'EX', 3600)
+    if (acquired !== 'OK') return
+
+    const deletedBy = await redis.get(`dispops:delete:${requestId}:by`).catch(() => null)
+    await db.markMessagesDeleted(requestId, { deletedCount: deleted, failedCount: failed, deletedBy })
+    log.info('WORKER', 'Apagamento de mensagens concluído e registrado no histórico', {
+      id: requestId.slice(0, 8) + '…', apagadas: deleted, falhas: failed,
+    })
+  } catch (e) {
+    log.error('WORKER', 'Erro ao finalizar apagamento de mensagens', { erro: e.message })
+  }
+}
+
 async function handleDeleteMessageJob(job) {
   const { requestId, chatId, messageId, botToken } = job.data
   const tokenKey = botToken || DEFAULT_TOKEN || ''
@@ -837,6 +868,7 @@ async function handleDeleteMessageJob(job) {
     await bot.deleteMessage(chatId, messageId)
     await onSuccess(tokenKey)
     await redis.hincrby(`dispops:delete:${requestId}:counters`, 'deleted', 1)
+    await finalizeDeleteRunIfDone(requestId)
     return { ok: true }
   } catch (err) {
     const msg = err?.message || String(err)
@@ -854,6 +886,7 @@ async function handleDeleteMessageJob(job) {
     // chat não encontrado etc.) — não bloqueia as outras, só conta como
     // "não foi possível apagar essa".
     await redis.hincrby(`dispops:delete:${requestId}:counters`, 'failed', 1)
+    await finalizeDeleteRunIfDone(requestId)
     return { ok: false, error: msg }
   }
 }

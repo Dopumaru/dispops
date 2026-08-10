@@ -358,6 +358,27 @@ async function getSentMessages(campaignId) {
   return data || [];
 }
 
+// Grava no histórico que as mensagens dessa campanha foram apagadas — chamado
+// pelo worker assim que o último job de apagar termina (sucesso ou falha por
+// item). É o que dá o respaldo visual permanente no histórico (sobrevive a
+// reload e aparece pra qualquer usuário), diferente do progresso em tempo
+// real, que só existe em memória no navegador de quem clicou.
+async function markMessagesDeleted(campaignId, { deletedCount, failedCount, deletedBy } = {}) {
+  if (!enabled()) return;
+  const { error } = await db()
+    .from("dops_campaigns")
+    .update({
+      messages_deleted_at:          new Date().toISOString(),
+      messages_deleted_count:       deletedCount ?? 0,
+      messages_delete_failed_count: failedCount ?? 0,
+      messages_deleted_by:          deletedBy || null,
+    })
+    .eq("id", campaignId);
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ markMessagesDeleted:", error.message);
+  }
+}
+
 async function pauseCampaign(id, pausedBy = null) {
   if (!enabled()) return;
   const base = {
@@ -416,9 +437,13 @@ async function getCampaignHistory(limit = 50) {
     .order("created_at", { ascending: false })
     .limit(limit);
 
-  const { data, error } = await query(`${baseCols}, created_by, canceled_by, paused_by, template_id`);
+  const extraCols = `created_by, canceled_by, paused_by, template_id,
+      messages_deleted_at, messages_deleted_count, messages_delete_failed_count, messages_deleted_by`;
+
+  const { data, error } = await query(`${baseCols}, ${extraCols}`);
   if (error?.code === "42703") {
-    // Colunas de atribuição ainda não existem — segue mostrando o histórico sem elas.
+    // Alguma coluna extra ainda não existe (atribuição ou apagamento de
+    // mensagens) — segue mostrando o histórico sem elas.
     const { data: data2, error: error2 } = await query(baseCols);
     if (error2) console.error("❌ getCampaignHistory:", error2.message);
     return data2 || [];
@@ -2399,7 +2424,7 @@ module.exports = {
   listSheets, getSheet, createSheet, deleteSheet,
   // campanhas
   createCampaign, updateCampaignCounters, finalizeCampaign,
-  insertSentMessages, getSentMessages,
+  insertSentMessages, getSentMessages, markMessagesDeleted,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
   purgeOldCampaigns, purgeOldClicks, purgeOldScheduled, purgeOldSentMessages,

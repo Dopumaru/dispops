@@ -16,6 +16,7 @@ function makeFakeClient(tables, { missingTable = false } = {}) {
       let filters = [];
       let limitN = null;
       let insertObj = null;
+      let updateObj = null;
       let isDelete = false;
 
       const b = {
@@ -24,13 +25,14 @@ function makeFakeClient(tables, { missingTable = false } = {}) {
         lt(col, val) { filters.push((r) => new Date(r[col]) < new Date(val)); return b; },
         limit(n) { limitN = n; return b; },
         insert(obj) { insertObj = obj; return b; },
+        update(obj) { updateObj = obj; return b; },
         delete() { isDelete = true; return b; },
         then(resolve, reject) { return exec().then(resolve, reject); },
       };
 
       function exec() {
-        if (missingTable && table === "dops_sent_messages") {
-          return Promise.resolve({ data: null, error: { code: "42P01", message: 'relation "dops_sent_messages" does not exist' } });
+        if (missingTable && (table === "dops_sent_messages" || table === "dops_campaigns")) {
+          return Promise.resolve({ data: null, error: { code: "42P01", message: `relation "${table}" does not exist` } });
         }
         if (insertObj) {
           const arr = Array.isArray(insertObj) ? insertObj : [insertObj];
@@ -39,6 +41,10 @@ function makeFakeClient(tables, { missingTable = false } = {}) {
           return Promise.resolve({ data: inserted, error: null });
         }
         let data = rows.filter((r) => filters.every((f) => f(r)));
+        if (updateObj) {
+          for (const r of data) Object.assign(r, updateObj);
+          return Promise.resolve({ data, error: null });
+        }
         if (limitN != null) data = data.slice(0, limitN);
         if (isDelete) {
           for (const r of data) {
@@ -156,5 +162,24 @@ describe("purgeOldSentMessages", () => {
     return db.purgeOldSentMessages(30).then((deleted) => {
       expect(deleted).toBe(0);
     });
+  });
+});
+
+describe("markMessagesDeleted", () => {
+  it("grava data, contadores e quem apagou na campanha", () => {
+    const campaigns = [{ id: "camp-1", status: "completed" }];
+    const db = loadDbWith({ dops_campaigns: campaigns });
+    return db.markMessagesDeleted("camp-1", { deletedCount: 3, failedCount: 1, deletedBy: "teste" }).then(() => {
+      const row = campaigns.find((c) => c.id === "camp-1");
+      expect(row.messages_deleted_count).toBe(3);
+      expect(row.messages_delete_failed_count).toBe(1);
+      expect(row.messages_deleted_by).toBe("teste");
+      expect(row.messages_deleted_at).toBeTruthy();
+    });
+  });
+
+  it("não quebra se as colunas ainda não existirem (42P01)", () => {
+    const db = loadDbWith({}, { missingTable: true });
+    return expect(db.markMessagesDeleted("camp-1", { deletedCount: 1, failedCount: 0 })).resolves.toBeUndefined();
   });
 });

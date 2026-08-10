@@ -1900,6 +1900,11 @@ useEffect(() => {
                         <td>
                           {(() => {
                             const delState = deleteMsgState[c.id]
+                            // c.messages_deleted_at vem do histórico (Supabase) — gravado pelo
+                            // worker quando o apagamento termina, então sobrevive a reload e
+                            // aparece igual pra qualquer usuário, diferente de deleteMsgState
+                            // (que só existe na memória de quem clicou nesta sessão).
+                            const persistedDeleted = c.messages_deleted_at
                             const canDelete = ['completed', 'canceled', 'failed'].includes(c.status)
                               && (Date.now() - new Date(c.created_at).getTime()) < DELETE_MESSAGES_WINDOW_MS
                             return (
@@ -1909,6 +1914,14 @@ useEffect(() => {
                                 {delState ? (
                                   <span style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }} title={`${delState.deleted} apagada(s), ${delState.failed} falha(s) de ${delState.total}`}>
                                     {delState.progress < 100 ? `Apagando... ${delState.progress}%` : `Concluído — ${delState.deleted}/${delState.total}${delState.failed ? ` (${delState.failed} falhas)` : ''}`}
+                                  </span>
+                                ) : persistedDeleted ? (
+                                  <span
+                                    style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }}
+                                    title={`${c.messages_deleted_count ?? 0} mensagem(ns) apagada(s)${c.messages_delete_failed_count ? `, ${c.messages_delete_failed_count} falha(s)` : ''}${c.messages_deleted_by ? ` — por ${c.messages_deleted_by}` : ''}`}
+                                  >
+                                    <Trash2 size={11} />
+                                    Apagadas {new Date(persistedDeleted).toLocaleDateString('pt-BR')}
                                   </span>
                                 ) : canDelete && (
                                   <button className="btn btn-ghost btn-sm" title="Apagar mensagens enviadas nessa campanha" onClick={() => deleteMessages(c)}><Trash2 size={12} /></button>
