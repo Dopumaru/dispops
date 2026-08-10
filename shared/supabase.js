@@ -2584,6 +2584,134 @@ async function cancelGroupSend(id, canceledBy) {
   if (error) console.error("❌ cancelGroupSend:", error.message);
 }
 
+// ── Moderação de grupos ────────────────────────────────────────────────────────────────────
+// Bloco isolado, independente de dops_groups/dops_group_sends (envio) e de
+// todo o resto do sistema. Bot de moderação é um cadastro à parte
+// (dops_mod_bots) — nunca reaproveita um bot já usado pra disparo, porque
+// esse precisa receber updates via webhook (ver POST /webhook/moderation
+// em api/server.js), e um bot já com webhook de outro sistema (ex: Digisac)
+// nem pode assumir um segundo webhook.
+
+async function createModBot({ token, username, name, webhookSecret, createdBy }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_mod_bots")
+    .insert({ token, username: username || null, name: name || null, webhook_secret: webhookSecret, created_by: createdBy || null })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function listModBots() {
+  if (!enabled()) return [];
+  const { data, error } = await db().from("dops_mod_bots").select("id, username, name, created_at, created_by").order("created_at", { ascending: true });
+  if (error) { if (!isMissingSchemaError(error)) console.error("❌ listModBots:", error.message); return []; }
+  return data || [];
+}
+
+async function getModBot(id) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_mod_bots").select("*").eq("id", id).maybeSingle();
+  return data;
+}
+
+async function deleteModBot(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_mod_bots").delete().eq("id", id);
+  if (error) console.error("❌ deleteModBot:", error.message);
+}
+
+async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChatId, createdBy }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_mod_groups")
+    .insert({
+      mod_bot_id: modBotId, chat_id: String(chatId), title: title || null,
+      banned_words: bannedWords || [], notify_chat_id: notifyChatId || null, created_by: createdBy || null,
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function listModGroups(modBotId) {
+  if (!enabled()) return [];
+  let query = db().from("dops_mod_groups").select("*").order("created_at", { ascending: true });
+  if (modBotId) query = query.eq("mod_bot_id", modBotId);
+  const { data, error } = await query;
+  if (error) { if (!isMissingSchemaError(error)) console.error("❌ listModGroups:", error.message); return []; }
+  return data || [];
+}
+
+async function getModGroup(id) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_mod_groups").select("*").eq("id", id).maybeSingle();
+  return data;
+}
+
+async function getModGroupByChatId(modBotId, chatId) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_mod_groups").select("*").eq("mod_bot_id", modBotId).eq("chat_id", String(chatId)).maybeSingle();
+  return data;
+}
+
+async function updateModGroup(id, { bannedWords, notifyChatId }) {
+  if (!enabled()) return;
+  const updates = {};
+  if (bannedWords   !== undefined) updates.banned_words   = bannedWords;
+  if (notifyChatId  !== undefined) updates.notify_chat_id = notifyChatId || null;
+  const { error } = await db().from("dops_mod_groups").update(updates).eq("id", id);
+  if (error) console.error("❌ updateModGroup:", error.message);
+}
+
+async function deleteModGroup(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_mod_groups").delete().eq("id", id);
+  if (error) console.error("❌ deleteModGroup:", error.message);
+}
+
+async function createModFlag({ groupId, senderUserId, senderUsername, messageText, matchedWord, messageId }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_mod_flags")
+    .insert({
+      group_id: groupId, sender_user_id: senderUserId ? String(senderUserId) : null,
+      sender_username: senderUsername || null, message_text: messageText || null,
+      matched_word: matchedWord || null, message_id: messageId || null, status: "pending",
+    })
+    .select()
+    .single();
+  if (error) { console.error("❌ createModFlag:", error.message); return null; }
+  return data;
+}
+
+async function listModFlags(status) {
+  if (!enabled()) return [];
+  let query = db().from("dops_mod_flags").select("*").order("created_at", { ascending: false }).limit(200);
+  if (status) query = status === "pending" ? query.eq("status", "pending") : query.neq("status", "pending");
+  const { data, error } = await query;
+  if (error) { if (!isMissingSchemaError(error)) console.error("❌ listModFlags:", error.message); return []; }
+  return data || [];
+}
+
+async function getModFlag(id) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_mod_flags").select("*").eq("id", id).maybeSingle();
+  return data;
+}
+
+async function resolveModFlag(id, { status, resolvedBy }) {
+  if (!enabled()) return;
+  const { error } = await db()
+    .from("dops_mod_flags")
+    .update({ status, resolved_by: resolvedBy || null, resolved_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("status", "pending"); // idempotente — não reprocessa um flag já resolvido
+  if (error) console.error("❌ resolveModFlag:", error.message);
+}
+
 module.exports = {
   enabled,
   // bots
@@ -2637,4 +2765,8 @@ module.exports = {
   listGroups, createGroup, getGroup, getGroupsByIds, deleteGroup,
   createGroupSend, getGroupSend, getPendingGroupSends, getActiveGroupSends, getGroupSendHistory,
   updateGroupSendResult, cancelGroupSend,
+  // moderação de grupos (isolado do resto)
+  createModBot, listModBots, getModBot, deleteModBot,
+  createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,
+  createModFlag, listModFlags, getModFlag, resolveModFlag,
 };
