@@ -560,7 +560,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null
 // sem nenhum dos campos de campanha (sem message/fileType/etc, sem steps):
 // é só "apague esse chat_id/message_id nesse bot". requestId é o próprio
 // campaignId, usado pra acumular deleted/failed em dispops:delete:<id>:counters.
-async function enqueueDeleteMessages({ requestId, botToken, entries }) {
+async function enqueueDeleteMessages({ requestId, botToken, entries, deletedBy }) {
   let queued = 0
   for (let offset = 0; offset < entries.length; offset += ENQUEUE_CHUNK) {
     const chunk = entries.slice(offset, offset + ENQUEUE_CHUNK)
@@ -574,6 +574,9 @@ async function enqueueDeleteMessages({ requestId, botToken, entries }) {
     await new Promise(resolve => setImmediate(resolve))
   }
   await redis.set(`dispops:delete:${requestId}:total`, String(queued), 'EX', 7 * 86400)
+  // Lido pelo worker só na finalização (quando grava messages_deleted_by no
+  // histórico) — não afeta em nada o processamento dos jobs de apagar.
+  if (deletedBy) await redis.set(`dispops:delete:${requestId}:by`, deletedBy, 'EX', 7 * 86400)
   return queued
 }
 
@@ -1445,7 +1448,7 @@ app.post('/api/campaigns/:id/delete-messages', requireAuth, campaignLimiter, req
       return res.status(400).json({ ok: false, error: 'Nenhuma mensagem registrada pra essa campanha (ou o recurso ainda não estava disponível quando ela rodou).' })
     }
 
-    const queued = await enqueueDeleteMessages({ requestId: id, botToken: c.bot_token, entries })
+    const queued = await enqueueDeleteMessages({ requestId: id, botToken: c.bot_token, entries, deletedBy: getOperator(req) })
 
     log.warn('API', 'Apagamento de mensagens iniciado', {
       campanha: id.slice(0, 8) + '…',
