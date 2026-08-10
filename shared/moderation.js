@@ -14,15 +14,66 @@ function normalizeText(s) {
     .trim()
 }
 
-// Retorna a primeira palavra da lista encontrada no texto (comparação
-// tolerante a acento/caixa), ou null se nenhuma bater.
+// Distância de edição (Levenshtein) — quantas inserções/remoções/trocas de
+// caractere separam duas strings. Usada só pra tolerar erro de digitação
+// (ex: "prvado" pra "privado"), não pra achar sinônimos nem nada semântico.
+function levenshtein(a, b) {
+  const m = a.length, n = b.length
+  if (m === 0) return n
+  if (n === 0) return m
+  let prev = new Array(n + 1)
+  let curr = new Array(n + 1)
+  for (let j = 0; j <= n; j++) prev[j] = j
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+    }
+    ;[prev, curr] = [curr, prev]
+  }
+  return prev[n]
+}
+
+// Quanto maior a palavra, mais folga pra erro de digitação — numa palavra de
+// 3 letras, 1 erro já pode virar outra palavra completamente diferente
+// (ex: "sim"→"fim"), então ali exige igualdade exata.
+function maxEditDistance(len) {
+  if (len <= 3) return 0
+  if (len <= 6) return 1
+  return 2
+}
+
+// Retorna a primeira palavra da lista encontrada no texto — tolerante a
+// caixa/acento sempre, e a erro de digitação (distância de edição) pra
+// palavras proibidas de um termo só (frases com espaço continuam exigindo
+// substring exato, comparar frase inteira por edição não faz sentido).
+// Ou null se nada bater.
 function matchBannedWord(text, bannedWords) {
   const normalized = normalizeText(text)
   if (!normalized) return null
+
+  // Passo 1: substring exato (mesmo comportamento de sempre) — cobre frases
+  // e o caso comum de a palavra aparecer certinha ou embutida em outra.
   for (const word of bannedWords || []) {
     const w = normalizeText(word)
     if (w && normalized.includes(w)) return word
   }
+
+  // Passo 2: tolerância a erro de digitação, palavra por palavra da
+  // mensagem contra cada termo proibido de uma palavra só.
+  const tokens = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  for (const word of bannedWords || []) {
+    const w = normalizeText(word)
+    if (!w || w.includes(' ')) continue
+    const maxDist = maxEditDistance(w.length)
+    if (maxDist === 0) continue
+    for (const token of tokens) {
+      if (Math.abs(token.length - w.length) > maxDist) continue // corte rápido
+      if (levenshtein(token, w) <= maxDist) return word
+    }
+  }
+
   return null
 }
 

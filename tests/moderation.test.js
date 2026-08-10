@@ -59,6 +59,28 @@ describe("matchBannedWord", () => {
     expect(matchBannedWord("qualquer coisa", [])).toBeNull();
     expect(matchBannedWord("", ["idiota"])).toBeNull();
   });
+
+  it("tolera erro de digitação de 1 letra em palavras médias/longas", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("isso é prvado", ["privado"])).toBe("privado");
+    expect(matchBannedWord("isso é privaddo", ["privado"])).toBe("privado");
+  });
+
+  it("não confunde palavras curtas diferentes (exige exato até 3 letras)", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("é o fim", ["sim"])).toBeNull();
+  });
+
+  it("não tolera erro de digitação grande demais", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("isso é privDXXo", ["privado"])).toBeNull();
+  });
+
+  it("frase proibida (com espaço) continua exigindo substring exato, sem fuzzy", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("essa conta bankaria é sua", ["conta bancaria"])).toBeNull();
+    expect(matchBannedWord("essa conta bancaria é sua", ["conta bancaria"])).toBe("conta bancaria");
+  });
 });
 
 describe("generateWebhookSecret", () => {
