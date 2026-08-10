@@ -17,6 +17,7 @@ const Links     = lazy(() => import('./pages/Links').then(m => ({ default: m.Lin
 const ImageGen  = lazy(() => import('./pages/ImageGen').then(m => ({ default: m.ImageGen })))
 const History   = lazy(() => import('./pages/History').then(m => ({ default: m.History })))
 const Lists     = lazy(() => import('./pages/Lists').then(m => ({ default: m.Lists })))
+const Groups    = lazy(() => import('./pages/Groups').then(m => ({ default: m.Groups })))
 const Settings  = lazy(() => import('./pages/Settings').then(m => ({ default: m.Settings })))
 import { ToastList } from './components/Toast'
 import { CommandPalette } from './components/CommandPalette'
@@ -27,7 +28,7 @@ import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import { useScheduleHealth } from './hooks/useScheduleHealth'
 import { useSettings } from './hooks/useSettings'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon, Link2
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon, Link2, Users
 } from 'lucide-react'
 
 const PAGES = [
@@ -35,6 +36,7 @@ const PAGES = [
   { id: 'campaigns', label: 'Disparos',     icon: Send },
   { id: 'sequences', label: 'Sequências',   icon: GitBranch },
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
+  { id: 'groups',    label: 'Grupos',       icon: Users },
   { id: 'lists',     label: 'Listas',       icon: Database },
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
@@ -223,6 +225,7 @@ export default function App() {
               {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
               {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
               {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {page === 'groups'    && <Groups toast={toast} />}
               {page === 'lists'     && <Lists toast={toast} />}
               {page === 'bots'      && <Bots toast={toast} />}
               {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}

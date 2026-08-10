@@ -20,6 +20,7 @@ const { parse }    = require('csv-parse/sync')
 const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
+const { sendToGroups } = require('../shared/groupSend')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -2910,6 +2911,128 @@ app.post('/api/sequences', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_
     if (bot?.token && campaignId) await releaseBotLock(bot.token, campaignId).catch(() => {})
     log.error('API', 'POST /api/sequences', { erro: e.message })
     return res.status(status).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Grupos do Telegram ─────────────────────────────────────────────────────────────────
+// Bloco isolado do resto do sistema (ver shared/groupSend.js) — cadastro
+// manual de grupo (o operador cola o chat_id, obtido por fora) e disparo
+// pra um ou mais grupos, imediato ou agendado. Nenhuma rota aqui toca em
+// dops_campaigns, dops_scheduled, no bot-lock ou no limitador de taxa
+// compartilhado — grupos têm sua própria fila de estado (dops_group_sends),
+// processada pelo runGroupSends do worker só pros agendados.
+
+app.get('/api/groups', requireAuth, async (req, res) => {
+  try {
+    const groups = await db.listGroups(req.query.botId || null)
+    return res.json({ ok: true, groups })
+  } catch (e) {
+    log.error('API', 'GET /api/groups', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/groups', requireAuth, async (req, res) => {
+  try {
+    const { botId, chatId } = req.body
+    if (!botId || !chatId) return res.status(400).json({ ok: false, error: 'botId e chatId obrigatórios' })
+
+    const bot = await db.getBot(botId)
+    if (!bot) return res.status(404).json({ ok: false, error: 'Bot não encontrado' })
+
+    const tgBot = new TelegramBot(bot.token, { polling: false })
+    const chat  = await tgBot.getChat(chatId).catch(e => {
+      throw Object.assign(new Error(`Não consegui confirmar esse grupo pelo bot @${bot.username || bot.name}: ${e.message}. Confira se o bot foi adicionado ao grupo.`), { statusCode: 400 })
+    })
+    if (!['group', 'supergroup', 'channel'].includes(chat.type)) {
+      return res.status(400).json({ ok: false, error: `Esse chat_id não é um grupo/canal (tipo: ${chat.type}).` })
+    }
+
+    const group = await db.createGroup({
+      botId, chatId: String(chatId), title: chat.title || null, type: chat.type,
+      createdBy: getOperator(req),
+    })
+    log.ok('API', 'Grupo cadastrado', { titulo: chat.title, bot: bot.username || bot.name })
+    return res.json({ ok: true, group })
+  } catch (e) {
+    const status = e.statusCode || 500
+    log.error('API', 'POST /api/groups', { erro: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
+  }
+})
+
+app.delete('/api/groups/:id', requireAuth, async (req, res) => {
+  try {
+    await db.deleteGroup(req.params.id)
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/groups/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.get('/api/group-sends', requireAuth, async (req, res) => {
+  try {
+    const [active, history] = await Promise.all([
+      db.getActiveGroupSends(),
+      db.getGroupSendHistory(50),
+    ])
+    return res.json({ ok: true, active, history })
+  } catch (e) {
+    log.error('API', 'GET /api/group-sends', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/group-sends', requireAuth, campaignLimiter, requestTimeout(120_000), async (req, res) => {
+  try {
+    const { botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode, scheduledAt } = req.body
+    if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
+    if (!Array.isArray(groupIds) || !groupIds.length) return res.status(400).json({ ok: false, error: 'Selecione ao menos um grupo' })
+    if (!message && !fileUrl) return res.status(400).json({ ok: false, error: 'Mensagem ou mídia obrigatória' })
+
+    const bot = await db.getBot(botId)
+    if (!bot) return res.status(404).json({ ok: false, error: 'Bot não encontrado' })
+
+    const groups = await db.getGroupsByIds(groupIds)
+    if (!groups.length) return res.status(400).json({ ok: false, error: 'Nenhum dos grupos selecionados foi encontrado' })
+
+    const scheduledAtIso = scheduledAt ? new Date(scheduledAt).toISOString() : null
+    const isFuture = scheduledAtIso && new Date(scheduledAtIso).getTime() > Date.now() + 5000
+
+    const record = await db.createGroupSend({
+      botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode,
+      scheduledAt: isFuture ? scheduledAtIso : null,
+      createdBy: getOperator(req),
+    })
+
+    if (isFuture) {
+      log.info('API', 'Disparo pra grupos agendado', { id: record.id.slice(0, 8) + '…', grupos: groups.length, quando: scheduledAtIso })
+      return res.json({ ok: true, groupSend: record, scheduled: true })
+    }
+
+    // Imediato — roda dentro da própria requisição (volume baixo, nunca é
+    // uma base de milhares de leads como nos disparos individuais).
+    const { sentCount, failedCount, errors } = await sendToGroups(bot.token, groups, { message, fileUrl, fileType, caption, buttons })
+    await db.updateGroupSendResult(record.id, {
+      status: failedCount > 0 && sentCount === 0 ? 'failed' : 'completed',
+      sentCount, failedCount,
+    })
+    log.ok('API', 'Disparo pra grupos concluído', { id: record.id.slice(0, 8) + '…', enviados: sentCount, falhas: failedCount })
+    return res.json({ ok: true, groupSend: { ...record, sent_count: sentCount, failed_count: failedCount }, errors })
+  } catch (e) {
+    log.error('API', 'POST /api/group-sends', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/group-sends/:id/cancel', requireAuth, async (req, res) => {
+  try {
+    await db.cancelGroupSend(req.params.id, getOperator(req))
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'POST /api/group-sends/:id/cancel', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
   }
 })
 

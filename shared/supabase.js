@@ -2455,6 +2455,135 @@ async function getActionLog(limit = 50) {
   return buildActionEvents(campaigns, scheduled, templates, limit);
 }
 
+// ── Grupos do Telegram ────────────────────────────────────────────────────────────────────
+// Bloco totalmente isolado do resto do sistema — tabelas próprias
+// (dops_groups, dops_group_sends), sem nenhuma relação com dops_campaigns,
+// dops_scheduled ou o pipeline de disparo individual. Cadastro de grupo é
+// manual (o operador cola o chat_id, obtido por fora via um bot como
+// @RawDataBot) — o bot nunca "escuta" nada, só confirma o grupo via getChat
+// e continua sendo puramente emissor, como em todo o resto do sistema.
+
+async function listGroups(botId) {
+  if (!enabled()) return [];
+  let query = db().from("dops_groups").select("*").order("created_at", { ascending: true });
+  if (botId) query = query.eq("bot_id", botId);
+  const { data, error } = await query;
+  if (error) { if (!isMissingSchemaError(error)) console.error("❌ listGroups:", error.message); return []; }
+  return data || [];
+}
+
+async function createGroup({ botId, chatId, title, type, createdBy }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_groups")
+    .insert({ bot_id: botId, chat_id: String(chatId), title: title || null, type: type || null, created_by: createdBy || null })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function getGroup(id) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_groups").select("*").eq("id", id).maybeSingle();
+  return data;
+}
+
+async function getGroupsByIds(ids) {
+  if (!enabled() || !ids?.length) return [];
+  const { data, error } = await db().from("dops_groups").select("*").in("id", ids);
+  if (error) { console.error("❌ getGroupsByIds:", error.message); return []; }
+  return data || [];
+}
+
+async function deleteGroup(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_groups").delete().eq("id", id);
+  if (error) console.error("❌ deleteGroup:", error.message);
+}
+
+async function createGroupSend({ botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode, scheduledAt, createdBy }) {
+  if (!enabled()) return null;
+  const { data, error } = await db()
+    .from("dops_group_sends")
+    .insert({
+      bot_id:       botId,
+      group_ids:    groupIds || [],
+      message:      message || "",
+      file_url:     fileUrl || null,
+      file_type:    fileType || null,
+      caption:      caption || null,
+      buttons:      buttons || [],
+      parse_mode:   parseMode || null,
+      status:       scheduledAt ? "pending" : "running",
+      scheduled_at: scheduledAt || null,
+      created_by:   createdBy || null,
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+async function getGroupSend(id) {
+  if (!enabled()) return null;
+  const { data } = await db().from("dops_group_sends").select("*").eq("id", id).maybeSingle();
+  return data;
+}
+
+async function getPendingGroupSends() {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_group_sends")
+    .select("*")
+    .eq("status", "pending")
+    .lte("scheduled_at", new Date().toISOString());
+  if (error) { console.error("❌ getPendingGroupSends:", error.message); return []; }
+  return data || [];
+}
+
+async function getActiveGroupSends() {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_group_sends")
+    .select("*")
+    .in("status", ["pending", "running"])
+    .order("created_at", { ascending: false });
+  if (error) { console.error("❌ getActiveGroupSends:", error.message); return []; }
+  return data || [];
+}
+
+async function getGroupSendHistory(limit = 50) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_group_sends")
+    .select("*")
+    .in("status", ["completed", "failed", "canceled"])
+    .order("updated_at", { ascending: false })
+    .limit(limit);
+  if (error) { console.error("❌ getGroupSendHistory:", error.message); return []; }
+  return data || [];
+}
+
+async function updateGroupSendResult(id, { status, sentCount, failedCount }) {
+  if (!enabled()) return;
+  const updates = { status, updated_at: new Date().toISOString() };
+  if (sentCount   !== undefined) updates.sent_count   = sentCount;
+  if (failedCount !== undefined) updates.failed_count = failedCount;
+  const { error } = await db().from("dops_group_sends").update(updates).eq("id", id);
+  if (error) console.error("❌ updateGroupSendResult:", error.message);
+}
+
+async function cancelGroupSend(id, canceledBy) {
+  if (!enabled()) return;
+  const { error } = await db()
+    .from("dops_group_sends")
+    .update({ status: "canceled", canceled_by: canceledBy || null, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("status", "pending"); // só cancela o que ainda não começou a rodar
+  if (error) console.error("❌ cancelGroupSend:", error.message);
+}
+
 module.exports = {
   enabled,
   // bots
@@ -2504,4 +2633,8 @@ module.exports = {
   getSinucaLeaderboard, submitSinucaScore,
   getOverallLeaderboard, computeOverallPoints,
   getActionLog, buildActionEvents,
+  // grupos do Telegram (isolado do resto)
+  listGroups, createGroup, getGroup, getGroupsByIds, deleteGroup,
+  createGroupSend, getGroupSend, getPendingGroupSends, getActiveGroupSends, getGroupSendHistory,
+  updateGroupSendResult, cancelGroupSend,
 };

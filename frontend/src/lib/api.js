@@ -88,6 +88,14 @@ export const api = {
   // Histórico de ações (quem criou/cancelou/pausou o quê)
   getActionLog: (limit = 50) => req('GET', `/api/history/actions?limit=${limit}`),
 
+  // Grupos do Telegram (isolado do resto)
+  listGroups:      (botId)  => req('GET',    `/api/groups${botId ? `?botId=${botId}` : ''}`),
+  createGroup:     (data)   => req('POST',   '/api/groups', data),
+  deleteGroup:     (id)     => req('DELETE', `/api/groups/${id}`),
+  getGroupSends:   ()       => req('GET',    '/api/group-sends'),
+  createGroupSend: (data)   => req('POST',   '/api/group-sends', data),
+  cancelGroupSend: (id)     => req('POST',   `/api/group-sends/${id}/cancel`),
+
   // Placares dos minigames do DeskPet
   getPingpongLeaderboard: () => req('GET', '/api/pingpong/leaderboard'),
   submitPingpongScore: (score) => req('POST', '/api/pingpong/score', { score }),

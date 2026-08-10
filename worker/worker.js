@@ -17,6 +17,7 @@ const db           = require('../shared/supabase')
 const log          = require('../shared/log')
 const crypto       = require('crypto')
 const { withDisclaimer } = require('../shared/betCompliance')
+const { sendToGroups } = require('../shared/groupSend')
 
 // ── Configuração ──────────────────────────────────────────────────────────────
 
@@ -1393,6 +1394,48 @@ async function advanceAbTests() {
   }
 }
 
+// Processa disparos pra grupos agendados pra um horário já vencido — ver
+// shared/groupSend.js. Bloco isolado: não usa BullMQ, não toca no bot-lock
+// nem no limitador de taxa das campanhas, sem estado no Redis. Volume baixo
+// o bastante (grupos cadastrados, não uma base de leads) pra rodar direto
+// aqui no tick do CRON sem fila própria.
+async function runGroupSends() {
+  try {
+    const pending = await db.getPendingGroupSends()
+    if (!pending.length) return
+
+    for (const gs of pending) {
+      try {
+        const bot = await db.getBot(gs.bot_id)
+        if (!bot) {
+          await db.updateGroupSendResult(gs.id, { status: 'failed', sentCount: 0, failedCount: 0 })
+          continue
+        }
+        const groups = await db.getGroupsByIds(gs.group_ids || [])
+        if (!groups.length) {
+          await db.updateGroupSendResult(gs.id, { status: 'failed', sentCount: 0, failedCount: 0 })
+          continue
+        }
+        const { sentCount, failedCount } = await sendToGroups(bot.token, groups, {
+          message: gs.message, fileUrl: gs.file_url, fileType: gs.file_type,
+          caption: gs.caption, buttons: gs.buttons,
+        })
+        await db.updateGroupSendResult(gs.id, {
+          status: failedCount > 0 && sentCount === 0 ? 'failed' : 'completed',
+          sentCount, failedCount,
+        })
+        log.ok('CRON', 'Disparo agendado pra grupos concluído', {
+          id: gs.id.slice(0, 8) + '…', enviados: sentCount, falhas: failedCount,
+        })
+      } catch (e) {
+        log.error('CRON', 'Erro ao processar disparo agendado pra grupos', { id: gs.id.slice(0, 8) + '…', erro: e.message })
+      }
+    }
+  } catch (e) {
+    log.error('CRON', 'runGroupSends falhou', { erro: e.message })
+  }
+}
+
 // ── Inicia CRON ───────────────────────────────────────────────────────────────────
 
 if (CRON_ENABLED) {
@@ -1402,12 +1445,14 @@ if (CRON_ENABLED) {
     await runScheduledCampaigns()
     await runCampaignPurge()
     await advanceAbTests()
+    await runGroupSends()
   }, 10_000)
 
   setInterval(runScheduledCampaigns, CRON_INTERVAL_MS)
   setInterval(recoverStuckFetchingLeads, CRON_INTERVAL_MS * 2)
   setInterval(runCampaignPurge, PURGE_INTERVAL_MS)
   setInterval(advanceAbTests, CRON_INTERVAL_MS)
+  setInterval(runGroupSends, CRON_INTERVAL_MS)
   // FIX: roda periodicamente para finalizar campanhas que ficaram presas
   // após o boot (race condition entre workers ou falha de rede)
   setInterval(recoverZombieCampaigns, 15 * 60 * 1000)
