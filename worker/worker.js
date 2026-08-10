@@ -478,37 +478,42 @@ async function sendTelegram(bot, tokenKey, payload) {
     log.warn('WORKER', 'Conformidade: vídeo circular não suporta legenda — advertência obrigatória não pôde ser anexada a esse tipo de mídia', {})
   }
 
+  // Captura o retorno de cada bot.send* — cada um traz message_id, usado só
+  // pra permitir apagar a mensagem depois (ver recordSentMessage no chamador).
+  // Não muda nenhum comportamento de envio existente: são as mesmas chamadas
+  // de sempre, só que agora guardamos o valor que já vinha sendo descartado.
+  let sentMsg
   switch (fileType) {
     case 'text':
-      await bot.sendMessage(chatId, textToSend, baseOpts)
+      sentMsg = await bot.sendMessage(chatId, textToSend, baseOpts)
       break
     case 'photo':
-      await bot.sendPhoto(chatId, fileUrl, mediaOpts)
+      sentMsg = await bot.sendPhoto(chatId, fileUrl, mediaOpts)
       break
     case 'video':
-      await bot.sendVideo(chatId, fileUrl, mediaOpts)
+      sentMsg = await bot.sendVideo(chatId, fileUrl, mediaOpts)
       break
     case 'audio':
-      await bot.sendAudio(chatId, fileUrl, mediaOpts)
+      sentMsg = await bot.sendAudio(chatId, fileUrl, mediaOpts)
       break
     case 'voice':
-      await bot.sendVoice(chatId, fileUrl, mediaOpts)
+      sentMsg = await bot.sendVoice(chatId, fileUrl, mediaOpts)
       break
     case 'document':
-      await bot.sendDocument(chatId, fileUrl, mediaOpts)
+      sentMsg = await bot.sendDocument(chatId, fileUrl, mediaOpts)
       break
     case 'animation':
-      await bot.sendAnimation(chatId, fileUrl, mediaOpts)
+      sentMsg = await bot.sendAnimation(chatId, fileUrl, mediaOpts)
       break
     case 'video_note':
-      await bot.sendVideoNote(chatId, fileUrl, reply_markup ? { reply_markup } : {})
+      sentMsg = await bot.sendVideoNote(chatId, fileUrl, reply_markup ? { reply_markup } : {})
       break
     default:
       log.warn('WORKER', `Tipo de mídia desconhecido: "${fileType}" — enviando como texto`)
-      await bot.sendMessage(chatId, textToSend, baseOpts)
+      sentMsg = await bot.sendMessage(chatId, textToSend, baseOpts)
   }
 
-  return { ok: true }
+  return { ok: true, messageId: sentMsg?.message_id ?? null }
 }
 
 // ── Progresso de campanha (milestones) ───────────────────────────────────────
@@ -689,6 +694,37 @@ async function logCampaignEndIfDone(campaignId, startedAt, jobBotToken) {
     log.error('WORKER', 'Erro ao processar reengaged_users', { erro: e.message })
   }
 
+  // Sincroniza os (chatId, message_id) acumulados durante o disparo pro
+  // Supabase, em lote — permite apagar as mensagens dessa campanha depois
+  // (até a janela de 48h da API do Telegram). Mesmo padrão de blocked/
+  // reengaged_users acima: lê tudo do Redis, grava em chunks, limpa a chave.
+  // Se der qualquer erro (inclusive tabela ainda não migrada), só loga —
+  // nunca deve afetar o status/duração da campanha já calculados acima.
+  try {
+    const sentMsgKey = `dispops:campaign:${campaignId}:sent_messages`
+    const rawEntries = await redis.lrange(sentMsgKey, 0, -1)
+    if (rawEntries.length > 0) {
+      const entries = rawEntries
+        .map(s => { try { return JSON.parse(s) } catch { return null } })
+        .filter(Boolean)
+      const CHUNK = 500
+      let inserted = 0
+      for (let i = 0; i < entries.length; i += CHUNK) {
+        const n = await db.insertSentMessages(campaignId, entries.slice(i, i + CHUNK)).catch(e => {
+          log.error('WORKER', 'Erro ao gravar sent_messages', { erro: e.message })
+          return 0
+        })
+        inserted += n
+      }
+      log.info('WORKER', 'Mensagens enviadas registradas (permite apagar depois)', {
+        id: campaignId.slice(0, 8) + '…', quantidade: inserted,
+      })
+    }
+    await redis.del(sentMsgKey)
+  } catch (e) {
+    log.error('WORKER', 'Erro ao processar sent_messages', { erro: e.message })
+  }
+
   if (status === 'completed') {
     log.ok('WORKER', 'Campanha concluída', {
       id:        campaignId.slice(0, 8) + '…',
@@ -768,9 +804,65 @@ async function rescheduleAfterCampaignEnd(campaignId, status) {
 
 // ── Worker principal ──────────────────────────────────────────────────────────────
 
+// Job de apagar uma mensagem já enviada (botão "Apagar mensagens dessa
+// campanha" no histórico). Reaproveita o MESMO rate limiter por token do
+// envio normal (waitForSlot/onSuccess/on429/isThrottled são só funções do
+// tokenKey, sem nenhum estado de campanha) — importante porque o limite é
+// da API do Telegram por bot, não por fila, então uma campanha nova
+// disparando no mesmo bot enquanto mensagens antigas ainda estão sendo
+// apagadas precisa competir pelo mesmo orçamento de requisições.
+// Deliberadamente SEM nenhuma lógica de campanha (sem incCampaign, sem
+// logCampaignProgress, sem blocked/reengage) — é um job completamente à
+// parte do pipeline de envio.
+async function handleDeleteMessageJob(job) {
+  const { requestId, chatId, messageId, botToken } = job.data
+  const tokenKey = botToken || DEFAULT_TOKEN || ''
+
+  if (await isThrottled(tokenKey)) {
+    const ttl     = await redis.pttl(rlKey(tokenKey, 'throttle'))
+    const delayMs = ttl > 0 ? ttl + 500 : 30_000
+    await job.moveToDelayed(Date.now() + delayMs + Math.floor(Math.random() * 5000), job.token)
+    return { ok: false, throttled: true }
+  }
+
+  const slot = await waitForSlot(tokenKey, null)
+  if (slot?.delayed) {
+    const msUntilNext = 1000 - (Date.now() % 1000)
+    await job.moveToDelayed(Date.now() + msUntilNext + Math.floor(Math.random() * 500), job.token)
+    return { ok: false, rateDelayed: true }
+  }
+
+  const bot = getBot(botToken)
+  try {
+    await bot.deleteMessage(chatId, messageId)
+    await onSuccess(tokenKey)
+    await redis.hincrby(`dispops:delete:${requestId}:counters`, 'deleted', 1)
+    return { ok: true }
+  } catch (err) {
+    const msg = err?.message || String(err)
+    const is429 = err?.response?.statusCode === 429 || /too many requests/i.test(msg)
+    if (is429) {
+      const retryAfterSec = err?.response?.body?.parameters?.retry_after
+        ?? err?.response?.parameters?.retry_after
+        ?? 30
+      await on429(tokenKey, retryAfterSec)
+      const delayMs = (retryAfterSec + 3) * 1000 + Math.floor(Math.random() * 10000)
+      await job.moveToDelayed(Date.now() + delayMs, job.token)
+      return { ok: false, throttled: true }
+    }
+    // Falha permanente pra essa mensagem específica (já apagada, mais de 48h,
+    // chat não encontrado etc.) — não bloqueia as outras, só conta como
+    // "não foi possível apagar essa".
+    await redis.hincrby(`dispops:delete:${requestId}:counters`, 'failed', 1)
+    return { ok: false, error: msg }
+  }
+}
+
 const worker = new Worker(
   'dispops',
   async (job) => {
+    if (job.name === 'delete_message') return await handleDeleteMessageJob(job)
+
     const data       = job.data
     const campaignId = data.campaignId
     const tokenKey   = data.botToken || DEFAULT_TOKEN || ''
@@ -825,6 +917,23 @@ const worker = new Worker(
       await incCampaign(campaignId, 'sent')
       await onSuccess(tokenKey)
       await logCampaignProgress(campaignId)
+
+      // Guarda (chatId, message_id) pra permitir apagar a mensagem depois —
+      // ver botão "Apagar mensagens" no histórico. Só acumula em Redis (mesmo
+      // padrão de :blocked_users/:reengaged_users), sincroniza pro Supabase
+      // em lote na finalização. Isolado de propósito com .catch() próprio:
+      // uma falha aqui NUNCA pode ser confundida com falha de envio — a
+      // mensagem já foi entregue, só a marcação de "pode apagar" é best-effort.
+      if (r?.messageId) {
+        try {
+          await redis.rpush(
+            `dispops:campaign:${campaignId}:sent_messages`,
+            JSON.stringify({ chatId: data.chatId, messageId: r.messageId })
+          )
+        } catch (e) {
+          log.error('WORKER', 'Erro ao guardar message_id (não afeta o envio, já entregue)', { erro: e.message })
+        }
+      }
 
       // Reengajamento: se esta campanha dispara só para 'bloqueado' e o envio
       // teve sucesso, o lead voltou a receber mensagens — acumula para
@@ -1020,6 +1129,13 @@ async function runCampaignPurge() {
     const deletedScheduled = await db.purgeOldScheduled(CAMPAIGN_RETENTION_DAYS)
     if (deletedScheduled > 0) {
       log.info('CRON', `🧹 Purge: ${deletedScheduled} agendamento(s) encerrado(s) com mais de ${CAMPAIGN_RETENTION_DAYS} dias removido(s)`, {
+        worker:    WORKER_NAME,
+        retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
+      })
+    }
+    const deletedSentMessages = await db.purgeOldSentMessages(CAMPAIGN_RETENTION_DAYS)
+    if (deletedSentMessages > 0) {
+      log.info('CRON', `🧹 Purge: ${deletedSentMessages} registro(s) de mensagem enviada com mais de ${CAMPAIGN_RETENTION_DAYS} dias removido(s)`, {
         worker:    WORKER_NAME,
         retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
       })

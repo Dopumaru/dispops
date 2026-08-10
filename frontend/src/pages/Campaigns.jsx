@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users } from 'lucide-react'
+import { Send, Upload, X, StopCircle, History, Zap, Table2, Pause, Play, Eye, Image, Video, Mic, FileText, Clock, BookTemplate, Copy, Database, Users, Trash2 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { AnimatedNumber } from '../components/AnimatedNumber'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
@@ -16,6 +16,10 @@ export const FILE_TYPE_LABEL = {
   text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
   document: 'Documento', video_note: 'Vídeo circular', voice: 'Voz',
 }
+
+// Mesma margem usada no backend (47h) — evita mostrar o botão de apagar
+// mensagens numa campanha que a API já vai recusar por estar fora da janela.
+const DELETE_MESSAGES_WINDOW_MS = 47 * 60 * 60 * 1000
 
 /* ── StatusBadge ───────────────────────────────────────────────────────────────────────── */
 function StatusBadge({ status }) {
@@ -980,6 +984,8 @@ export function Campaigns({ toast, registerNew, settings, showActiveRequest }) {
   const [loading, setLoading]     = useState(false)
   const [canceling, setCanceling] = useState(null)
   const [toggling, setToggling]   = useState(null)
+  const [deleteMsgState, setDeleteMsgState] = useState({}) // campaignId -> { total, deleted, failed, done, progress }
+  const deleteMsgTimers = useRef({})
   const [previewItem, setPreviewItem] = useState(null)
   const [clickBreakdownId, setClickBreakdownId] = useState(null)
   const [abModalOpen, setAbModalOpen] = useState(false)
@@ -1348,6 +1354,43 @@ useEffect(() => {
     catch (e) { toast(e.message, 'err') }
     finally { setToggling(null) }
   }
+
+  function pollDeleteStatus(id) {
+    clearTimeout(deleteMsgTimers.current[id])
+    deleteMsgTimers.current[id] = setTimeout(async () => {
+      try {
+        const s = await api.getDeleteMessagesStatus(id)
+        if (!s.active && s.done === undefined) return // sem job ativo (nunca deveria acontecer aqui)
+        setDeleteMsgState(prev => ({
+          ...prev,
+          [id]: { total: s.total, deleted: s.deleted, failed: s.failed, done: s.done, progress: s.progress },
+        }))
+        if (s.active) {
+          pollDeleteStatus(id)
+        } else {
+          toast(`Apagamento concluído — ${s.deleted} apagada(s)${s.failed ? `, ${s.failed} falha(s)` : ''}`, s.failed ? 'warn' : 'ok')
+        }
+      } catch {
+        // erro transitório de rede — tenta de novo no próximo tick
+        pollDeleteStatus(id)
+      }
+    }, 1500)
+  }
+
+  async function deleteMessages(c) {
+    if (deleteMsgState[c.id]) return
+    if (!window.confirm('Apagar todas as mensagens enviadas nessa campanha? Essa ação usa o bot do Telegram para apagar cada mensagem e não pode ser desfeita.')) return
+    try {
+      const d = await api.deleteMessages(c.id)
+      setDeleteMsgState(prev => ({ ...prev, [c.id]: { total: d.total, deleted: 0, failed: 0, done: 0, progress: 0 } }))
+      pollDeleteStatus(c.id)
+    } catch (e) { toast(e.message, 'err') }
+  }
+
+  useEffect(() => {
+    const timers = deleteMsgTimers.current
+    return () => { Object.values(timers).forEach(clearTimeout) }
+  }, [])
 
   function applyTemplate(tpl) {
     setF('message', tpl.message || '')
@@ -1855,10 +1898,24 @@ useEffect(() => {
                           )}
                         </td>
                         <td>
-                          <div className="row-actions" style={{ display: 'flex', gap: 4 }}>
-                            <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username, bot_color: bots.find(b => b.id === c.bot_id)?.color })}><Eye size={12} /></button>
-                            <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
-                          </div>
+                          {(() => {
+                            const delState = deleteMsgState[c.id]
+                            const canDelete = ['completed', 'canceled', 'failed'].includes(c.status)
+                              && (Date.now() - new Date(c.created_at).getTime()) < DELETE_MESSAGES_WINDOW_MS
+                            return (
+                              <div className="row-actions" style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                                <button className="btn btn-ghost btn-sm" title="Ver mensagem" onClick={() => setPreviewItem({ ...c, bot_username: bots.find(b => b.id === c.bot_id)?.username, bot_color: bots.find(b => b.id === c.bot_id)?.color })}><Eye size={12} /></button>
+                                <button className="btn btn-ghost btn-sm" title="Reusar campanha" onClick={() => reuseFromHistory(c)}><Copy size={12} /></button>
+                                {delState ? (
+                                  <span style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }} title={`${delState.deleted} apagada(s), ${delState.failed} falha(s) de ${delState.total}`}>
+                                    {delState.progress < 100 ? `Apagando... ${delState.progress}%` : `Concluído — ${delState.deleted}/${delState.total}${delState.failed ? ` (${delState.failed} falhas)` : ''}`}
+                                  </span>
+                                ) : canDelete && (
+                                  <button className="btn btn-ghost btn-sm" title="Apagar mensagens enviadas nessa campanha" onClick={() => deleteMessages(c)}><Trash2 size={12} /></button>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </td>
                       </tr>
                     ))}
