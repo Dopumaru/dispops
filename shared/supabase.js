@@ -358,6 +358,25 @@ async function getSentMessages(campaignId) {
   return data || [];
 }
 
+// Remove os registros de (chat_id, message_id) de uma campanha depois que o
+// apagamento de mensagens termina — chamado pelo worker logo após
+// markMessagesDeleted. Nesse ponto o detalhe por mensagem não serve mais pra
+// nada (o resumo já está salvo em dops_campaigns.messages_deleted_*), então
+// não faz sentido esperar a retenção geral de dias pra limpar essa tabela.
+async function deleteSentMessagesForCampaign(campaignId) {
+  if (!enabled()) return 0;
+  const { data, error } = await db()
+    .from("dops_sent_messages")
+    .delete()
+    .eq("campaign_id", campaignId)
+    .select("id");
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ deleteSentMessagesForCampaign:", error.message);
+    return 0;
+  }
+  return (data || []).length;
+}
+
 // Grava no histórico que as mensagens dessa campanha foram apagadas — chamado
 // pelo worker assim que o último job de apagar termina (sucesso ou falha por
 // item). É o que dá o respaldo visual permanente no histórico (sobrevive a
@@ -2424,7 +2443,7 @@ module.exports = {
   listSheets, getSheet, createSheet, deleteSheet,
   // campanhas
   createCampaign, updateCampaignCounters, finalizeCampaign,
-  insertSentMessages, getSentMessages, markMessagesDeleted,
+  insertSentMessages, getSentMessages, markMessagesDeleted, deleteSentMessagesForCampaign,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory,
   purgeOldCampaigns, purgeOldClicks, purgeOldScheduled, purgeOldSentMessages,

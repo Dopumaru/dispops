@@ -141,6 +141,30 @@ describe("insertSentMessages / getSentMessages", () => {
   });
 });
 
+describe("deleteSentMessagesForCampaign", () => {
+  it("remove só os registros da campanha indicada e devolve a contagem", () => {
+    const db = loadDbWith({});
+    return db.insertSentMessages("camp-A", [{ chatId: 1, messageId: 10 }, { chatId: 2, messageId: 20 }])
+      .then(() => db.insertSentMessages("camp-B", [{ chatId: 3, messageId: 30 }]))
+      .then(() => db.deleteSentMessagesForCampaign("camp-A"))
+      .then((n) => {
+        expect(n).toBe(2);
+        return Promise.all([db.getSentMessages("camp-A"), db.getSentMessages("camp-B")]);
+      })
+      .then(([a, b]) => {
+        expect(a.length).toBe(0);
+        expect(b.length).toBe(1);
+      });
+  });
+
+  it("não quebra se a tabela ainda não existir (42P01)", () => {
+    const db = loadDbWith({}, { missingTable: true });
+    return db.deleteSentMessagesForCampaign("camp-1").then((n) => {
+      expect(n).toBe(0);
+    });
+  });
+});
+
 describe("purgeOldSentMessages", () => {
   it("remove só os registros mais antigos que a janela de retenção", () => {
     const now = Date.now();

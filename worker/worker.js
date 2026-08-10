@@ -52,6 +52,16 @@ const PAUSE_MAX_WAIT_MS = parseInt(process.env.PAUSE_MAX_WAIT_MS || String(10 * 
 // Retenção de campanhas antigas: padrão 30 dias, configurável via env
 const CAMPAIGN_RETENTION_DAYS = parseInt(process.env.CAMPAIGN_RETENTION_DAYS || '30')
 
+// dops_sent_messages só serve pra viabilizar o botão "Apagar mensagens", que
+// o Telegram já recusa depois de 48h — não faz sentido reter esses registros
+// pelos mesmos 30 dias das campanhas. Retenção própria e bem mais curta
+// (default 3 dias, uma folga sobre a janela de 48h) evita a tabela crescer
+// à toa. Ver também a limpeza imediata em finalizeDeleteRunIfDone, que apaga
+// os registros de uma campanha assim que o apagamento termina (o resumo já
+// fica salvo em dops_campaigns.messages_deleted_*, então o detalhe por
+// mensagem deixa de servir pra qualquer coisa nesse momento).
+const SENT_MESSAGES_RETENTION_DAYS = parseInt(process.env.SENT_MESSAGES_RETENTION_DAYS || '3')
+
 // CRON de purge roda uma vez por dia (24h em ms)
 const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000
 
@@ -840,6 +850,13 @@ async function finalizeDeleteRunIfDone(requestId) {
     log.info('WORKER', 'Apagamento de mensagens concluído e registrado no histórico', {
       id: requestId.slice(0, 8) + '…', apagadas: deleted, falhas: failed,
     })
+
+    // O resumo acima já cobre tudo que o histórico precisa mostrar — o
+    // detalhe por (chat_id, message_id) não serve mais pra nada depois
+    // disso, então limpa já em vez de esperar a purge diária.
+    await db.deleteSentMessagesForCampaign(requestId).catch(e =>
+      log.error('WORKER', 'Erro ao limpar sent_messages pós-apagamento', { erro: e.message })
+    )
   } catch (e) {
     log.error('WORKER', 'Erro ao finalizar apagamento de mensagens', { erro: e.message })
   }
@@ -1172,11 +1189,11 @@ async function runCampaignPurge() {
         retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
       })
     }
-    const deletedSentMessages = await db.purgeOldSentMessages(CAMPAIGN_RETENTION_DAYS)
+    const deletedSentMessages = await db.purgeOldSentMessages(SENT_MESSAGES_RETENTION_DAYS)
     if (deletedSentMessages > 0) {
-      log.info('CRON', `🧹 Purge: ${deletedSentMessages} registro(s) de mensagem enviada com mais de ${CAMPAIGN_RETENTION_DAYS} dias removido(s)`, {
+      log.info('CRON', `🧹 Purge: ${deletedSentMessages} registro(s) de mensagem enviada com mais de ${SENT_MESSAGES_RETENTION_DAYS} dia(s) removido(s)`, {
         worker:    WORKER_NAME,
-        retencao:  CAMPAIGN_RETENTION_DAYS + ' dias',
+        retencao:  SENT_MESSAGES_RETENTION_DAYS + ' dia(s)',
       })
     }
   } catch (e) {
