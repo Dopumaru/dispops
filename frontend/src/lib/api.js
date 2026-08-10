@@ -96,6 +96,19 @@ export const api = {
   createGroupSend: (data)   => req('POST',   '/api/group-sends', data),
   cancelGroupSend: (id)     => req('POST',   `/api/group-sends/${id}/cancel`),
 
+  // Moderação de grupos (isolado do resto)
+  listModBots:    ()             => req('GET',    '/api/moderation/bots'),
+  createModBot:   (token)        => req('POST',   '/api/moderation/bots', { token }),
+  deleteModBot:   (id)           => req('DELETE', `/api/moderation/bots/${id}`),
+  listModGroups:  (modBotId)     => req('GET',    `/api/moderation/groups${modBotId ? `?modBotId=${modBotId}` : ''}`),
+  createModGroup: (data)         => req('POST',   '/api/moderation/groups', data),
+  updateModGroup: (id, data)     => req('PATCH',  `/api/moderation/groups/${id}`, data),
+  deleteModGroup: (id)           => req('DELETE', `/api/moderation/groups/${id}`),
+  listModFlags:   (status)       => req('GET',    `/api/moderation/flags${status ? `?status=${status}` : ''}`),
+  banModFlag:     (id)           => req('POST',   `/api/moderation/flags/${id}/ban`),
+  timeoutModFlag: (id, minutes)  => req('POST',   `/api/moderation/flags/${id}/timeout`, { minutes }),
+  dismissModFlag: (id)           => req('POST',   `/api/moderation/flags/${id}/dismiss`),
+
   // Placares dos minigames do DeskPet
   getPingpongLeaderboard: () => req('GET', '/api/pingpong/leaderboard'),
   submitPingpongScore: (score) => req('POST', '/api/pingpong/score', { score }),

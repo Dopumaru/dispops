@@ -21,6 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
+const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -39,6 +40,10 @@ const PORT = parseInt(process.env.PORT || '3000')
 
 const ADMIN_PASSWORD  = process.env.ADMIN_PASSWORD
 const INTERNAL_KEY    = process.env.INTERNAL_KEY
+// Domínio público desta própria API — usado só pro webhook de moderação
+// (POST /webhook/moderation/:id) registrar sua própria URL no Telegram via
+// setWebhook. Mesma variável já usada em worker.js pros links de clique.
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '')
 const SESSION_TTL_SEC = parseInt(process.env.SESSION_TTL_SEC || '86400')
 const SCHEDULE_LIMIT  = parseInt(process.env.SCHEDULE_LIMIT  || '20')
 // Mesma env que o worker usa no purge — mantida em sincronia pra que o aviso de
@@ -3033,6 +3038,206 @@ app.post('/api/group-sends/:id/cancel', requireAuth, async (req, res) => {
   } catch (e) {
     log.error('API', 'POST /api/group-sends/:id/cancel', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// ── Moderação de grupos ────────────────────────────────────────────────────────────────
+// Bloco isolado do resto do sistema (ver shared/moderation.js e
+// shared/supabase.js). Único ponto do dispops que RECEBE dados do Telegram
+// em vez de só enviar — daí o bot de moderação ser sempre um cadastro à
+// parte, nunca um bot já usado em Disparos/Agendamentos/Grupos, que ficaria
+// em conflito de webhook com qualquer outro sistema que já escute esse bot
+// (ex: Digisac).
+
+app.get('/api/moderation/bots', requireAuth, async (req, res) => {
+  try {
+    const bots = await db.listModBots()
+    return res.json({ ok: true, bots })
+  } catch (e) {
+    log.error('API', 'GET /api/moderation/bots', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/moderation/bots', requireAuth, async (req, res) => {
+  try {
+    const { token } = req.body
+    if (!token) return res.status(400).json({ ok: false, error: 'token obrigatório' })
+    if (!PUBLIC_BASE_URL) return res.status(500).json({ ok: false, error: 'PUBLIC_BASE_URL não configurado no servidor — obrigatório pro webhook de moderação.' })
+
+    const tgBot = new TelegramBot(token, { polling: false })
+    const me = await tgBot.getMe().catch(() => null)
+    if (!me) return res.status(400).json({ ok: false, error: 'Token inválido' })
+
+    const webhookSecret = generateWebhookSecret()
+    const modBot = await db.createModBot({ token, username: me.username, name: me.first_name, webhookSecret, createdBy: getOperator(req) })
+
+    await tgBot.setWebhook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret })
+
+    log.ok('API', 'Bot de moderação cadastrado', { username: '@' + (me.username || '?') })
+    return res.json({ ok: true, bot: { id: modBot.id, username: modBot.username, name: modBot.name, created_at: modBot.created_at } })
+  } catch (e) {
+    log.error('API', 'POST /api/moderation/bots', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.delete('/api/moderation/bots/:id', requireAuth, async (req, res) => {
+  try {
+    const modBot = await db.getModBot(req.params.id)
+    if (modBot) {
+      const tgBot = new TelegramBot(modBot.token, { polling: false })
+      await tgBot.deleteWebhook().catch(() => {})
+    }
+    await db.deleteModBot(req.params.id)
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/moderation/bots/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.get('/api/moderation/groups', requireAuth, async (req, res) => {
+  try {
+    const groups = await db.listModGroups(req.query.modBotId || null)
+    return res.json({ ok: true, groups })
+  } catch (e) {
+    log.error('API', 'GET /api/moderation/groups', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/moderation/groups', requireAuth, async (req, res) => {
+  try {
+    const { modBotId, chatId, bannedWords, notifyChatId } = req.body
+    if (!modBotId || !chatId) return res.status(400).json({ ok: false, error: 'modBotId e chatId obrigatórios' })
+
+    const modBot = await db.getModBot(modBotId)
+    if (!modBot) return res.status(404).json({ ok: false, error: 'Bot de moderação não encontrado' })
+
+    const tgBot = new TelegramBot(modBot.token, { polling: false })
+    const chat = await tgBot.getChat(chatId).catch(e => {
+      throw Object.assign(new Error(`Não consegui confirmar esse grupo pelo bot @${modBot.username || modBot.name}: ${e.message}. Confira se o bot foi adicionado como admin.`), { statusCode: 400 })
+    })
+
+    const group = await db.createModGroup({
+      modBotId, chatId: String(chatId), title: chat.title || null,
+      bannedWords: Array.isArray(bannedWords) ? bannedWords : [], notifyChatId, createdBy: getOperator(req),
+    })
+    log.ok('API', 'Grupo cadastrado pra moderação', { titulo: chat.title })
+    return res.json({ ok: true, group })
+  } catch (e) {
+    const status = e.statusCode || 500
+    log.error('API', 'POST /api/moderation/groups', { erro: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
+  }
+})
+
+app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
+  try {
+    const { bannedWords, notifyChatId } = req.body
+    await db.updateModGroup(req.params.id, { bannedWords, notifyChatId })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'PATCH /api/moderation/groups/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.delete('/api/moderation/groups/:id', requireAuth, async (req, res) => {
+  try {
+    await db.deleteModGroup(req.params.id)
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'DELETE /api/moderation/groups/:id', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.get('/api/moderation/flags', requireAuth, async (req, res) => {
+  try {
+    const flags = await db.listModFlags(req.query.status || null)
+    return res.json({ ok: true, flags })
+  } catch (e) {
+    log.error('API', 'GET /api/moderation/flags', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+async function resolveFlagWithAction(req, res, action) {
+  try {
+    const flag = await db.getModFlag(req.params.id)
+    if (!flag) return res.status(404).json({ ok: false, error: 'Alerta não encontrado' })
+    if (flag.status !== 'pending') return res.status(400).json({ ok: false, error: 'Esse alerta já foi resolvido' })
+
+    const group = await db.getModGroup(flag.group_id)
+    if (!group) return res.status(404).json({ ok: false, error: 'Grupo não encontrado' })
+    const modBot = await db.getModBot(group.mod_bot_id)
+    if (!modBot) return res.status(404).json({ ok: false, error: 'Bot de moderação não encontrado' })
+
+    if (!flag.sender_user_id) return res.status(400).json({ ok: false, error: 'Esse alerta não tem um usuário identificado pra agir' })
+
+    if (action === 'ban') {
+      await banUser(modBot.token, group.chat_id, flag.sender_user_id)
+    } else if (action === 'timeout') {
+      const minutes = parseInt(req.body?.minutes) || 60
+      await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, minutes)
+    }
+
+    await db.resolveModFlag(flag.id, { status: action === 'dismiss' ? 'dismissed' : action, resolvedBy: getOperator(req) })
+    log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', `POST /api/moderation/flags/:id/${action}`, { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+}
+
+app.post('/api/moderation/flags/:id/ban',     requireAuth, (req, res) => resolveFlagWithAction(req, res, 'ban'))
+app.post('/api/moderation/flags/:id/timeout', requireAuth, (req, res) => resolveFlagWithAction(req, res, 'timeout'))
+app.post('/api/moderation/flags/:id/dismiss', requireAuth, (req, res) => resolveFlagWithAction(req, res, 'dismiss'))
+
+// Recebe updates do Telegram pro bot de moderação — NUNCA atrás de
+// requireAuth (é o próprio Telegram chamando), a segurança aqui é o
+// secret_token que só o Telegram e este servidor conhecem (ver setWebhook
+// acima). Qualquer requisição sem o header certo é descartada sem processar
+// nada — não expõe nenhuma ação, só ignora silenciosamente.
+app.post('/webhook/moderation/:modBotId', async (req, res) => {
+  res.sendStatus(200) // responde logo — Telegram não precisa esperar o processamento
+  try {
+    const modBot = await db.getModBot(req.params.modBotId)
+    if (!modBot) return
+    if (req.headers['x-telegram-bot-api-secret-token'] !== modBot.webhook_secret) return
+
+    const msg = req.body?.message
+    if (!msg || !msg.text || !msg.chat?.id) return
+
+    const group = await db.getModGroupByChatId(modBot.id, msg.chat.id)
+    if (!group || !group.banned_words?.length) return
+
+    const matched = matchBannedWord(msg.text, group.banned_words)
+    if (!matched) return
+
+    await db.createModFlag({
+      groupId:        group.id,
+      senderUserId:   msg.from?.id,
+      senderUsername: msg.from?.username || msg.from?.first_name || null,
+      messageText:    msg.text,
+      matchedWord:    matched,
+      messageId:      msg.message_id,
+    })
+    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched })
+
+    if (group.notify_chat_id) {
+      const tgBot = new TelegramBot(modBot.token, { polling: false })
+      const who = msg.from?.username ? `@${msg.from.username}` : (msg.from?.first_name || 'alguém')
+      await tgBot.sendMessage(
+        group.notify_chat_id,
+        `⚠️ Palavra "${matched}" detectada em ${group.title || group.chat_id}, enviada por ${who}:\n\n"${msg.text.slice(0, 300)}"`
+      ).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message }))
+    }
+  } catch (e) {
+    log.error('API', 'POST /webhook/moderation/:modBotId', { erro: e.message })
   }
 })
 

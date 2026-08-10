@@ -1,0 +1,258 @@
+// tests/moderation.test.js — cobre shared/moderation.js (detecção de
+// palavras + ações de banir/silenciar) e as funções novas de
+// shared/supabase.js pro recurso de moderação, isolado do resto do sistema.
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createRequire } from "node:module";
+import NodeModule from "node:module";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const require = createRequire(import.meta.url);
+
+// IMPORTANTE: TODO require de shared/moderation.js neste arquivo passa por
+// aqui, mesmo quando o teste não usa nenhum método do bot (ex:
+// matchBannedWord). Se o módulo fosse requerido "cru" em algum lugar antes
+// disso, a node-telegram-bot-api real ficaria cacheada e o redirecionamento
+// pro fake (usado nos testes de banUser/timeoutUser) deixaria de funcionar
+// — Node não re-resolve um pacote já carregado só porque a gente limpou o
+// cache do módulo que o importa.
+function loadModeration(fakeBotImpl = {}) {
+  const fakeBotModulePath = path.join(os.tmpdir(), `fake-tg-bot-mod-${Date.now()}-${Math.random().toString(36).slice(2)}.cjs`);
+  fs.writeFileSync(fakeBotModulePath, `
+    class FakeBot { constructor() {} }
+    module.exports = FakeBot;
+  `);
+  const origResolveTg = NodeModule._resolveFilename;
+  NodeModule._resolveFilename = function (request, ...args) {
+    if (request === "node-telegram-bot-api") return fakeBotModulePath;
+    return origResolveTg.call(this, request, ...args);
+  };
+  const modPath = require.resolve(fakeBotModulePath);
+  delete require.cache[modPath];
+  const FakeBot = require(fakeBotModulePath);
+  Object.assign(FakeBot.prototype, fakeBotImpl);
+
+  const modPath2 = require.resolve("../shared/moderation.js");
+  delete require.cache[modPath2];
+  const mod = require("../shared/moderation.js");
+
+  NodeModule._resolveFilename = origResolveTg;
+  fs.unlinkSync(fakeBotModulePath);
+  return mod;
+}
+
+describe("matchBannedWord", () => {
+  it("detecta palavra proibida ignorando caixa e acento", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("Você é um IDIOTA total", ["idiota"])).toBe("idiota");
+    expect(matchBannedWord("CÃO danado", ["cao"])).toBe("cao");
+  });
+
+  it("retorna null quando nada bate", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("mensagem normal aqui", ["idiota", "spam"])).toBeNull();
+  });
+
+  it("retorna null pra lista vazia ou texto vazio", () => {
+    const { matchBannedWord } = loadModeration();
+    expect(matchBannedWord("qualquer coisa", [])).toBeNull();
+    expect(matchBannedWord("", ["idiota"])).toBeNull();
+  });
+});
+
+describe("generateWebhookSecret", () => {
+  it("gera segredos não vazios e diferentes a cada chamada", () => {
+    const { generateWebhookSecret } = loadModeration();
+    const a = generateWebhookSecret();
+    const b = generateWebhookSecret();
+    expect(a.length).toBeGreaterThan(20);
+    expect(a).not.toBe(b);
+  });
+});
+
+describe("banUser / timeoutUser", () => {
+  it("banUser chama banChatMember com o chat e usuário certos", async () => {
+    const calls = [];
+    const { banUser } = loadModeration({
+      banChatMember(chatId, userId) { calls.push({ chatId, userId }); return Promise.resolve(true); },
+    });
+    await banUser("fake-token", "-100123", "555");
+    expect(calls[0]).toEqual({ chatId: "-100123", userId: "555" });
+  });
+
+  it("timeoutUser chama restrictChatMember com until_date no futuro e permissões restritivas", async () => {
+    const calls = [];
+    const { timeoutUser } = loadModeration({
+      restrictChatMember(chatId, userId, opts) { calls.push({ chatId, userId, opts }); return Promise.resolve(true); },
+    });
+    const before = Math.floor(Date.now() / 1000);
+    await timeoutUser("fake-token", "-100123", "555", 30);
+    expect(calls[0].opts.until_date).toBeGreaterThan(before);
+    expect(calls[0].opts.permissions.can_send_messages).toBe(false);
+  });
+});
+
+// ── shared/supabase.js — bloco de moderação ─────────────────────────────────────────────
+
+function makeFakeClient(tables) {
+  return {
+    from(table) {
+      const rows = tables[table] || (tables[table] = []);
+      let filters = [];
+      let orderCol = null;
+      let limitN = null;
+      let insertObj = null;
+      let updateObj = null;
+      let isDelete = false;
+      let single = false;
+
+      const b = {
+        select() { return b; },
+        eq(col, val) { filters.push((r) => String(r[col]) === String(val)); return b; },
+        neq(col, val) { filters.push((r) => String(r[col]) !== String(val)); return b; },
+        order(col) { orderCol = col; return b; },
+        limit(n) { limitN = n; return b; },
+        insert(obj) { insertObj = obj; return b; },
+        update(obj) { updateObj = obj; return b; },
+        delete() { isDelete = true; return b; },
+        single() { single = true; return b; },
+        maybeSingle() {
+          const data = rows.filter((r) => filters.every((f) => f(r)));
+          return Promise.resolve({ data: data[0] || null, error: null });
+        },
+        then(resolve, reject) { return exec().then(resolve, reject); },
+      };
+
+      function exec() {
+        if (insertObj) {
+          const row = { id: `row-${rows.length}-${Date.now()}-${Math.random()}`, created_at: new Date().toISOString(), ...insertObj };
+          rows.push(row);
+          return Promise.resolve({ data: single ? row : [row], error: null });
+        }
+        let data = rows.filter((r) => filters.every((f) => f(r)));
+        if (updateObj) {
+          for (const r of data) Object.assign(r, updateObj);
+          return Promise.resolve({ data, error: null });
+        }
+        if (isDelete) {
+          for (const r of data) {
+            const idx = rows.indexOf(r);
+            if (idx >= 0) rows.splice(idx, 1);
+          }
+          return Promise.resolve({ data, error: null });
+        }
+        if (orderCol) data = [...data].sort((a, c) => (a[orderCol] > c[orderCol] ? 1 : -1));
+        if (limitN != null) data = data.slice(0, limitN);
+        return Promise.resolve({ data, error: null });
+      }
+      return b;
+    },
+  };
+}
+
+let origResolve = null;
+let tmpFile = null;
+
+function loadDbWith(tables) {
+  global.__TEST_FAKE_CLIENT__ = makeFakeClient(tables);
+  const dbPath = require.resolve("../shared/supabase.js");
+  delete require.cache[dbPath];
+  return require("../shared/supabase.js");
+}
+
+beforeEach(() => {
+  process.env.SUPABASE_URL = "https://exemplo.supabase.co";
+  process.env.SUPABASE_SERVICE_KEY = "chave-fake-de-teste";
+  tmpFile = path.join(os.tmpdir(), `fake-supabase-js-${Date.now()}-${Math.random().toString(36).slice(2)}.cjs`);
+  fs.writeFileSync(tmpFile, "module.exports = { createClient: () => global.__TEST_FAKE_CLIENT__ };");
+  origResolve = NodeModule._resolveFilename;
+  NodeModule._resolveFilename = function (request, ...args) {
+    if (request === "@supabase/supabase-js") return tmpFile;
+    return origResolve.call(this, request, ...args);
+  };
+});
+
+afterEach(() => {
+  NodeModule._resolveFilename = origResolve;
+  if (tmpFile && fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_KEY;
+  delete global.__TEST_FAKE_CLIENT__;
+  const dbPath = require.resolve("../shared/supabase.js");
+  delete require.cache[dbPath];
+});
+
+describe("moderação — bots e grupos", () => {
+  it("cadastra bot de moderação e lista", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", username: "modbot", webhookSecret: "secret1" })
+      .then(() => db.listModBots())
+      .then((bots) => {
+        expect(bots.length).toBe(1);
+        expect(bots[0].username).toBe("modbot");
+      });
+  });
+
+  it("cadastra grupo moderado com palavras proibidas", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-100999", title: "Grupo X", bannedWords: ["spam"] }))
+      .then((group) => {
+        expect(group.chat_id).toBe("-100999");
+        expect(group.banned_words).toEqual(["spam"]);
+        return db.getModGroupByChatId(group.mod_bot_id, "-100999");
+      })
+      .then((found) => expect(found.title).toBe("Grupo X"));
+  });
+
+  it("updateModGroup atualiza a lista de palavras e o chat de notificação", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
+      .then((group) => db.updateModGroup(group.id, { bannedWords: ["a", "b"], notifyChatId: "123" }).then(() => group.id))
+      .then((id) => db.getModGroup(id))
+      .then((group) => {
+        expect(group.banned_words).toEqual(["a", "b"]);
+        expect(group.notify_chat_id).toBe("123");
+      });
+  });
+
+  it("deleteModGroup e deleteModBot removem os registros", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1" }).then((g) => ({ bot, g })))
+      .then(({ bot, g }) => db.deleteModGroup(g.id).then(() => db.deleteModBot(bot.id)).then(() => bot.id))
+      .then((botId) => Promise.all([db.listModGroups(botId), db.listModBots()]))
+      .then(([groups, bots]) => {
+        expect(groups.length).toBe(0);
+        expect(bots.length).toBe(0);
+      });
+  });
+});
+
+describe("moderação — alertas (flags)", () => {
+  it("cria um alerta pendente e lista separado dos resolvidos", () => {
+    const db = loadDbWith({});
+    return db.createModFlag({ groupId: "g1", senderUserId: 111, senderUsername: "fulano", messageText: "texto ruim", matchedWord: "spam", messageId: 5 })
+      .then(() => Promise.all([db.listModFlags("pending"), db.listModFlags("resolved")]))
+      .then(([pending, resolved]) => {
+        expect(pending.length).toBe(1);
+        expect(pending[0].sender_username).toBe("fulano");
+        expect(resolved.length).toBe(0);
+      });
+  });
+
+  it("resolveModFlag muda o status e não deixa reprocessar", () => {
+    const db = loadDbWith({});
+    return db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "x", matchedWord: "spam" })
+      .then((flag) => db.resolveModFlag(flag.id, { status: "banned", resolvedBy: "teste" }).then(() => flag.id))
+      .then((id) => db.getModFlag(id))
+      .then((flag) => {
+        expect(flag.status).toBe("banned");
+        expect(flag.resolved_by).toBe("teste");
+      })
+      .then(() => db.listModFlags("pending"))
+      .then((pending) => expect(pending.length).toBe(0));
+  });
+});
