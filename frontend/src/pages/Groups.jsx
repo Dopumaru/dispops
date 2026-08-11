@@ -5,11 +5,15 @@
 // em várias páginas (MsgEditor, ComplianceWarning, LinkUrlInput, etc).
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { api } from '../lib/api'
-import { Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot, MessageSquareWarning, UserX, Radio } from 'lucide-react'
+import {
+  Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot,
+  MessageSquareWarning, UserX, Radio, SlidersHorizontal, User, Volume2, VolumeX, BellRing,
+} from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { TableSkeleton } from '../components/TableSkeleton'
+import { SettingCard, TextInput, SectionTitle, GRID_STYLE, Toggle, requestNotificationPermission } from './Settings'
 
 const MOD_ALERTS_POLL_MS = 8000
 
@@ -25,11 +29,76 @@ function timeAgo(date) {
   return `${diffD}d atrás`
 }
 
+// Toda ação em Administração (cadastro, disparo, banimento, edição) fica
+// registrada com quem fez (ver getOperator no backend) — mas em Operações
+// esse nome sempre foi opcional. Como aqui é justamente pra auditoria,
+// trava a tela inteira até a pessoa se identificar, em vez de confiar que
+// ela vai lembrar de preencher em Configurações antes de agir.
+function OperatorNameGate({ updateSetting }) {
+  const [name, setName] = useState('')
+  function submit(e) {
+    e.preventDefault()
+    const v = name.trim()
+    if (v) updateSetting('operatorName', v)
+  }
+  return (
+    <div className="card" style={{ maxWidth: 440, margin: '48px auto', textAlign: 'center' }}>
+      <ShieldAlert size={28} style={{ color: 'var(--yellow)', marginBottom: 10 }} />
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>Identifique-se pra continuar</div>
+      <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 18, lineHeight: 1.5 }}>
+        Em Administração toda ação fica registrada com o nome de quem fez — obrigatório aqui pra auditoria.
+        Informe seu nome pra liberar a tela.
+      </div>
+      <form onSubmit={submit} style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+        <input className="input" style={{ maxWidth: 220 }} placeholder="Seu nome" value={name} onChange={e => setName(e.target.value)} autoFocus maxLength={60} />
+        <button className="btn btn-primary" type="submit" disabled={!name.trim()}>Continuar</button>
+      </form>
+    </div>
+  )
+}
+
+// Aba "Configurações" da visão Administração — só o subconjunto de
+// Configurações (ver Settings.jsx) que faz sentido nessa tela: identificação
+// (o nome usado na auditoria) e os alertas sonoros/navegador que o polling
+// de moderação dispara. O resto (DeskPet, velocidade de disparo, densidade
+// de tabela etc.) pertence só à visão Operações.
+function AdmSettingsPanel({ settings, updateSetting }) {
+  return (
+    <div className="card tab-panel">
+      <SectionTitle>Identificação</SectionTitle>
+      <div style={GRID_STYLE}>
+        <SettingCard
+          icon={User}
+          title="Seu nome"
+          description="Obrigatório em Administração — aparece como autor de cada ação, pra auditoria"
+          control={<TextInput value={settings.operatorName || ''} onChange={v => updateSetting('operatorName', v)} placeholder="Ex: Maria" />}
+        />
+      </div>
+
+      <SectionTitle>Alertas de moderação</SectionTitle>
+      <div style={GRID_STYLE}>
+        <SettingCard
+          icon={settings.soundEnabled ? Volume2 : VolumeX}
+          title="Sons do sistema"
+          description="Toca um som quando chega um alerta novo de moderação"
+          control={<Toggle checked={settings.soundEnabled} onChange={v => updateSetting('soundEnabled', v)} />}
+        />
+        <SettingCard
+          icon={BellRing}
+          title="Notificações do navegador"
+          description="Avisa de alertas novos de moderação mesmo com a aba em segundo plano"
+          control={<Toggle checked={settings.browserNotifications} onChange={v => requestNotificationPermission(v, updateSetting)} />}
+        />
+      </div>
+    </div>
+  )
+}
+
 // activeTab/hideTabs: quando a página é aberta a partir da sidebar do modo
 // DisparosAdm (ver App.jsx), a navegação entre essas quatro seções passa a
 // ser feita pela própria sidebar em vez da barra de abas interna — daí o
 // controle externo da aba e a opção de esconder essa barra.
-export function Groups({ toast, activeTab, hideTabs }) {
+export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) {
   const [tab, setTab] = useState(activeTab || 'new')
   useEffect(() => { if (activeTab && activeTab !== tab) setTab(activeTab) }, [activeTab])
   const [bots, setBots] = useState([])
@@ -136,6 +205,21 @@ export function Groups({ toast, activeTab, hideTabs }) {
     catch (e) { toast(e.message, 'err') }
   }
 
+  // Nenhuma ação em Administração fica disponível sem identificação — ver
+  // OperatorNameGate. Como esse `if` só executa depois de todos os hooks do
+  // componente já terem sido declarados acima, o early return é seguro.
+  if (!settings?.operatorName?.trim()) {
+    return (
+      <div className="page">
+        <div className="page-header">
+          <div className="page-title">Grupos</div>
+          <div className="page-sub">Disparo pra grupos e canais do Telegram — recurso à parte, isolado dos disparos individuais</div>
+        </div>
+        <OperatorNameGate updateSetting={updateSetting} />
+      </div>
+    )
+  }
+
   return (
     <div className="page">
       <div className="page-header">
@@ -156,6 +240,9 @@ export function Groups({ toast, activeTab, hideTabs }) {
           </button>
           <button className={`tab ${tab === 'moderation' ? 'active' : ''}`} onClick={() => setTab('moderation')}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><ShieldAlert size={13} /> Moderação</span>
+          </button>
+          <button className={`tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><SlidersHorizontal size={13} /> Configurações</span>
           </button>
         </div>
       )}
@@ -365,7 +452,8 @@ export function Groups({ toast, activeTab, hideTabs }) {
         </div>
       )}
 
-      {tab === 'moderation' && <ModerationPanel toast={toast} />}
+      {tab === 'moderation' && <ModerationPanel toast={toast} settings={settings} />}
+      {tab === 'settings' && <AdmSettingsPanel settings={settings} updateSetting={updateSetting} />}
     </div>
   )
 }
@@ -376,7 +464,7 @@ export function Groups({ toast, activeTab, hideTabs }) {
 // shared/moderation.js no backend, é o único ponto do sistema que RECEBE
 // updates do Telegram). Detecção de palavra só notifica — banir/silenciar
 // sempre exige confirmação manual aqui na tela.
-function ModerationPanel({ toast }) {
+function ModerationPanel({ toast, settings }) {
   const [modTab, setModTab] = useState('alerts')
   const [modBots, setModBots] = useState([])
   const [modBotsLoading, setModBotsLoading] = useState(true)
@@ -466,12 +554,13 @@ function ModerationPanel({ toast }) {
             setFreshFlagIds(new Set(newOnes.map(f => f.id)))
             setTimeout(() => setFreshFlagIds(new Set()), 6000)
             const first = newOnes[0]
-            toast(
-              newOnes.length > 1
-                ? `${newOnes.length} novos alertas de moderação`
-                : `Novo alerta: "${first.matched_word}" de ${first.sender_username || first.sender_user_id}`,
-              'warn'
-            )
+            const msg = newOnes.length > 1
+              ? `${newOnes.length} novos alertas de moderação`
+              : `Novo alerta: "${first.matched_word}" de ${first.sender_username || first.sender_user_id}`
+            toast(msg, 'warn')
+            if (settings?.browserNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              new Notification('Alerta de moderação', { body: msg, icon: '/favicon.ico' })
+            }
           }
         }
         knownFlagIdsRef.current = currentIds

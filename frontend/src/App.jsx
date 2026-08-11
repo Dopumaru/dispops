@@ -54,6 +54,7 @@ const ADM_PAGES = [
   { id: 'groups',     label: 'Grupos cadastrados', icon: Users },
   { id: 'history',    label: 'Histórico',          icon: HistoryIcon },
   { id: 'moderation', label: 'Moderação',          icon: ShieldAlert },
+  { id: 'settings',   label: 'Configurações',      icon: SlidersHorizontal },
 ]
 
 const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates', 'sequences'])
@@ -265,7 +266,7 @@ export default function App() {
               {view === 'ops' && page === 'images'    && <ImageGen toast={toast} />}
               {view === 'ops' && page === 'history'   && <History toast={toast} />}
               {view === 'ops' && page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
-              {view === 'adm' && <Groups toast={toast} activeTab={admTab} hideTabs />}
+              {view === 'adm' && <Groups toast={toast} activeTab={admTab} hideTabs settings={settings} updateSetting={updateSetting} />}
             </Suspense>
           </ErrorBoundary>
         </div>
