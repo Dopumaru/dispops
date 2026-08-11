@@ -28,7 +28,7 @@ import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import { useScheduleHealth } from './hooks/useScheduleHealth'
 import { useSettings } from './hooks/useSettings'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon, Link2, Users
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon, Link2, Users, ShieldAlert, ArrowLeftRight
 } from 'lucide-react'
 
 const PAGES = [
@@ -36,7 +36,6 @@ const PAGES = [
   { id: 'campaigns', label: 'Disparos',     icon: Send },
   { id: 'sequences', label: 'Sequências',   icon: GitBranch },
   { id: 'scheduled', label: 'Agendamentos', icon: Calendar },
-  { id: 'groups',    label: 'Grupos',       icon: Users },
   { id: 'lists',     label: 'Listas',       icon: Database },
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
@@ -46,6 +45,17 @@ const PAGES = [
   { id: 'settings',  label: 'Configurações', icon: SlidersHorizontal },
 ]
 
+// DisparosAdm — visão à parte (disparo pra grupos/canais + moderação), com
+// sidebar e topbar próprios. Cada item aqui é uma das abas internas que a
+// página Groups já tinha; a troca de visualização é feita via botão no
+// topbar (ver toggleView) e persiste em qual aba interna está aberta.
+const ADM_PAGES = [
+  { id: 'new',        label: 'Novo disparo',       icon: Send },
+  { id: 'groups',     label: 'Grupos cadastrados', icon: Users },
+  { id: 'history',    label: 'Histórico',          icon: HistoryIcon },
+  { id: 'moderation', label: 'Moderação',          icon: ShieldAlert },
+]
+
 const SHORTCUT_N_PAGES = new Set(['campaigns', 'scheduled', 'templates', 'sequences'])
 
 export default function App() {
@@ -53,6 +63,8 @@ export default function App() {
   const [page, setPage]           = useState('dashboard')
   const [pageKey, setPageKey]     = useState(0)
   const [sidebarOpen, setSidebar] = useState(false)
+  const [view, setView]           = useState('ops')
+  const [admTab, setAdmTab]       = useState('new')
   const { toasts, toast, notifications, unreadCount, markAllRead, clearNotifications } = useToast()
   const { settings, updateSetting } = useSettings()
   const activeCampaigns           = useActiveCampaigns(
@@ -74,11 +86,11 @@ export default function App() {
   const [navIndicator, setNavIndicator] = useState({ top: 0, height: 0, opacity: 0 })
 
   useEffect(() => {
-    const el = navRefs.current[page]
+    const el = navRefs.current[view === 'ops' ? page : admTab]
     if (el) {
       setNavIndicator({ top: el.offsetTop, height: el.offsetHeight, opacity: 1 })
     }
-  }, [page, sidebarOpen, auth])
+  }, [page, admTab, view, sidebarOpen, auth])
 
   useEffect(() => {
     api.checkAuth()
@@ -88,7 +100,7 @@ export default function App() {
 
   useEffect(() => {
     function onKeyDown(e) {
-      if (!SHORTCUT_N_PAGES.has(page)) return
+      if (view !== 'ops' || !SHORTCUT_N_PAGES.has(page)) return
       if (e.key !== 'n' && e.key !== 'N') return
       const tag = document.activeElement?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return
@@ -100,7 +112,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [page])
+  }, [page, view])
 
   async function logout() {
     await api.logout().catch(() => {})
@@ -108,6 +120,7 @@ export default function App() {
   }
 
   function navigate(id) {
+    setView('ops')
     if (id !== page) {
       setPage(id)
       setPageKey(k => k + 1)
@@ -116,7 +129,18 @@ export default function App() {
     setSidebar(false)
   }
 
-  const currentPage = PAGES.find(p => p.id === page)
+  function admNavigate(id) {
+    if (id !== admTab) { setAdmTab(id); setPageKey(k => k + 1) }
+    setSidebar(false)
+  }
+
+  function toggleView() {
+    setView(v => v === 'ops' ? 'adm' : 'ops')
+    setPageKey(k => k + 1)
+    setSidebar(false)
+  }
+
+  const currentPage = view === 'ops' ? PAGES.find(p => p.id === page) : ADM_PAGES.find(p => p.id === admTab)
 
   if (auth === null) {
     return (
@@ -144,11 +168,19 @@ export default function App() {
           <div className="topbar-logo-icon">
             <Zap size={14} color="#fff" strokeWidth={2.5} />
           </div>
-          <span className="topbar-logo-text">Disparos<span>Ops</span></span>
+          <span className="topbar-logo-text">Disparos<span>{view === 'adm' ? 'Adm' : 'Ops'}</span></span>
         </div>
 
         <div className="topbar-right">
-          {activeCampaigns > 0 && (
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={toggleView}
+            style={{ gap: 6 }}
+            title={view === 'ops' ? 'Ir para DisparosAdm (grupos e moderação)' : 'Voltar pra DisparosOps'}
+          >
+            <ArrowLeftRight size={13} /> {view === 'ops' ? 'Administração' : 'Operações'}
+          </button>
+          {view === 'ops' && activeCampaigns > 0 && (
             <button className="topbar-campaign-badge"
               onClick={() => { setShowActiveRequest(n => n + 1); navigate('campaigns') }}
               title="Ver campanhas em andamento">
@@ -182,26 +214,27 @@ export default function App() {
       )}
 
       <nav className={`sidebar${sidebarOpen ? ' open' : ''}`}>
-        <div className="nav-section">Navegação</div>
+        <div className="nav-section">{view === 'ops' ? 'Navegação' : 'DisparosAdm'}</div>
         <div
           className="nav-active-indicator"
           style={{ transform: `translateY(${navIndicator.top}px)`, height: navIndicator.height, opacity: navIndicator.opacity }}
         />
-        {PAGES.map(p => {
+        {(view === 'ops' ? PAGES : ADM_PAGES).map(p => {
           const Icon = p.icon
+          const active = view === 'ops' ? page === p.id : admTab === p.id
           return (
             <button
               key={p.id}
               ref={el => { navRefs.current[p.id] = el }}
-              className={`nav-item ${page === p.id ? 'active' : ''}`}
-              onClick={() => navigate(p.id)}
+              className={`nav-item ${active ? 'active' : ''}`}
+              onClick={() => view === 'ops' ? navigate(p.id) : admNavigate(p.id)}
             >
               <Icon size={15} />
               {p.label}
-              {p.id === 'campaigns' && activeCampaigns > 0 && (
+              {view === 'ops' && p.id === 'campaigns' && activeCampaigns > 0 && (
                 <span className="nav-badge">{activeCampaigns}</span>
               )}
-              {p.id === 'scheduled' && stoppedSchedules > 0 && (
+              {view === 'ops' && p.id === 'scheduled' && stoppedSchedules > 0 && (
                 <span className="nav-badge nav-badge-danger" title="Série(s) recorrente(s) parada(s) — veja Agendamentos">
                   {stoppedSchedules}
                 </span>
@@ -221,25 +254,25 @@ export default function App() {
         <div key={pageKey} className="page-transition">
           <ErrorBoundary>
             <Suspense fallback={<div className="page-loading"><div className="skeleton skeleton-title" style={{ width: 220 }} /></div>}>
-              {page === 'dashboard' && <Dashboard settings={settings} />}
-              {page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
-              {page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-              {page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-              {page === 'groups'    && <Groups toast={toast} />}
-              {page === 'lists'     && <Lists toast={toast} />}
-              {page === 'bots'      && <Bots toast={toast} />}
-              {page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
-              {page === 'links'     && <Links toast={toast} />}
-              {page === 'images'    && <ImageGen toast={toast} />}
-              {page === 'history'   && <History toast={toast} />}
-              {page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
+              {view === 'ops' && page === 'dashboard' && <Dashboard settings={settings} />}
+              {view === 'ops' && page === 'campaigns' && <Campaigns toast={toast} registerNew={fn => { newActionRef.current = fn }} settings={settings} showActiveRequest={showActiveRequest} />}
+              {view === 'ops' && page === 'sequences' && <Sequences toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {view === 'ops' && page === 'scheduled' && <Scheduled toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {view === 'ops' && page === 'lists'     && <Lists toast={toast} />}
+              {view === 'ops' && page === 'bots'      && <Bots toast={toast} />}
+              {view === 'ops' && page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
+              {view === 'ops' && page === 'links'     && <Links toast={toast} />}
+              {view === 'ops' && page === 'images'    && <ImageGen toast={toast} />}
+              {view === 'ops' && page === 'history'   && <History toast={toast} />}
+              {view === 'ops' && page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
+              {view === 'adm' && <Groups toast={toast} activeTab={admTab} hideTabs />}
             </Suspense>
           </ErrorBoundary>
         </div>
       </main>
 
       <ToastList toasts={toasts} />
-      <CommandPalette pages={PAGES} onNavigate={navigate} />
+      <CommandPalette pages={view === 'ops' ? PAGES : ADM_PAGES} onNavigate={view === 'ops' ? navigate : admNavigate} />
       {settings.deskpetEnabled && <DeskPet frequency={settings.deskpetFrequency} difficulty={settings.pingpongDifficulty} notifications={notifications} />}
     </div>
   )

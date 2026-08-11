@@ -11,8 +11,13 @@ import { ComplianceWarning, useComplianceFindings } from '../components/Complian
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { TableSkeleton } from '../components/TableSkeleton'
 
-export function Groups({ toast }) {
-  const [tab, setTab] = useState('new')
+// activeTab/hideTabs: quando a página é aberta a partir da sidebar do modo
+// DisparosAdm (ver App.jsx), a navegação entre essas quatro seções passa a
+// ser feita pela própria sidebar em vez da barra de abas interna — daí o
+// controle externo da aba e a opção de esconder essa barra.
+export function Groups({ toast, activeTab, hideTabs }) {
+  const [tab, setTab] = useState(activeTab || 'new')
+  useEffect(() => { if (activeTab && activeTab !== tab) setTab(activeTab) }, [activeTab])
   const [bots, setBots] = useState([])
 
   const [groups, setGroups] = useState([])
@@ -124,20 +129,22 @@ export function Groups({ toast }) {
         <div className="page-sub">Disparo pra grupos e canais do Telegram — recurso à parte, isolado dos disparos individuais</div>
       </div>
 
-      <div className="tabs">
-        <button className={`tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Send size={13} /> Novo disparo</span>
-        </button>
-        <button className={`tab ${tab === 'groups' ? 'active' : ''}`} onClick={() => { setTab('groups'); loadGroups() }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Users size={13} /> Grupos cadastrados</span>
-        </button>
-        <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => { setTab('history'); loadSends() }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
-        </button>
-        <button className={`tab ${tab === 'moderation' ? 'active' : ''}`} onClick={() => setTab('moderation')}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><ShieldAlert size={13} /> Moderação</span>
-        </button>
-      </div>
+      {!hideTabs && (
+        <div className="tabs">
+          <button className={`tab ${tab === 'new' ? 'active' : ''}`} onClick={() => setTab('new')}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Send size={13} /> Novo disparo</span>
+          </button>
+          <button className={`tab ${tab === 'groups' ? 'active' : ''}`} onClick={() => { setTab('groups'); loadGroups() }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Users size={13} /> Grupos cadastrados</span>
+          </button>
+          <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => { setTab('history'); loadSends() }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
+          </button>
+          <button className={`tab ${tab === 'moderation' ? 'active' : ''}`} onClick={() => setTab('moderation')}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><ShieldAlert size={13} /> Moderação</span>
+          </button>
+        </div>
+      )}
 
       {tab === 'new' && (
         <div className="card tab-panel">
