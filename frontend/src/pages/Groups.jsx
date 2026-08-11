@@ -3,13 +3,27 @@
 // backend): tabelas, rotas e estado próprios, nenhuma dependência de
 // Campaigns/Scheduled além de componentes de UI genéricos já reutilizados
 // em várias páginas (MsgEditor, ComplianceWarning, LinkUrlInput, etc).
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { api } from '../lib/api'
-import { Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot } from 'lucide-react'
+import { Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot, MessageSquareWarning, UserX, Radio } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { TableSkeleton } from '../components/TableSkeleton'
+
+const MOD_ALERTS_POLL_MS = 8000
+
+function timeAgo(date) {
+  const diffSec = Math.floor((Date.now() - new Date(date).getTime()) / 1000)
+  if (diffSec < 10) return 'agora'
+  if (diffSec < 60) return `${diffSec}s atrás`
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin} min atrás`
+  const diffH = Math.floor(diffMin / 60)
+  if (diffH < 24) return `${diffH}h atrás`
+  const diffD = Math.floor(diffH / 24)
+  return `${diffD}d atrás`
+}
 
 // activeTab/hideTabs: quando a página é aberta a partir da sidebar do modo
 // DisparosAdm (ver App.jsx), a navegação entre essas quatro seções passa a
@@ -387,6 +401,10 @@ function ModerationPanel({ toast }) {
   const [resolvedFlags, setResolvedFlags] = useState([])
   const [flagsLoading, setFlagsLoading] = useState(true)
   const [resolvingFlagId, setResolvingFlagId] = useState(null)
+  // ids de flag que apareceram na última atualização automática — usado só
+  // pra destacar visualmente o card por alguns segundos, nunca pra lógica.
+  const [freshFlagIds, setFreshFlagIds] = useState(new Set())
+  const knownFlagIdsRef = useRef(null) // null = ainda não carregou a primeira vez
 
   // Agrupa por (grupo, pessoa) — evita uma linha por mensagem quando a
   // mesma pessoa dispara vários alertas seguidos, o que em grupo grande
@@ -412,6 +430,14 @@ function ModerationPanel({ toast }) {
     loadFlags()
   }, [])
 
+  // Enquanto a tela de moderação estiver aberta, busca alertas novos sozinho
+  // — antes só atualizava com F5, o que em grupo grande e movimentado
+  // significava não ver quem foi flagado até alguém lembrar de recarregar.
+  useEffect(() => {
+    const t = setInterval(() => loadFlags({ silent: true }), MOD_ALERTS_POLL_MS)
+    return () => clearInterval(t)
+  }, [])
+
   function loadModBots() {
     setModBotsLoading(true)
     api.listModBots().then(d => setModBots(d.bots || [])).catch(() => {}).finally(() => setModBotsLoading(false))
@@ -422,12 +448,36 @@ function ModerationPanel({ toast }) {
     api.listModGroups().then(d => setModGroups(d.groups || [])).catch(() => {}).finally(() => setModGroupsLoading(false))
   }
 
-  function loadFlags() {
-    setFlagsLoading(true)
+  // silent: usado pelo polling automático — evita o "pisca" do skeleton de
+  // loading a cada 8s, e, quando descobre flags que não estavam na leitura
+  // anterior, avisa com toast/som e destaca o card por alguns segundos.
+  function loadFlags({ silent = false } = {}) {
+    if (!silent) setFlagsLoading(true)
     Promise.all([api.listModFlags('pending'), api.listModFlags('resolved')])
-      .then(([p, r]) => { setPendingFlags(p.flags || []); setResolvedFlags(r.flags || []) })
+      .then(([p, r]) => {
+        const pending = p.flags || []
+        setPendingFlags(pending)
+        setResolvedFlags(r.flags || [])
+
+        const currentIds = new Set(pending.map(f => f.id))
+        if (knownFlagIdsRef.current) {
+          const newOnes = pending.filter(f => !knownFlagIdsRef.current.has(f.id))
+          if (newOnes.length) {
+            setFreshFlagIds(new Set(newOnes.map(f => f.id)))
+            setTimeout(() => setFreshFlagIds(new Set()), 6000)
+            const first = newOnes[0]
+            toast(
+              newOnes.length > 1
+                ? `${newOnes.length} novos alertas de moderação`
+                : `Novo alerta: "${first.matched_word}" de ${first.sender_username || first.sender_user_id}`,
+              'warn'
+            )
+          }
+        }
+        knownFlagIdsRef.current = currentIds
+      })
       .catch(() => {})
-      .finally(() => setFlagsLoading(false))
+      .finally(() => { if (!silent) setFlagsLoading(false) })
   }
 
   async function addModBot(e) {
@@ -560,8 +610,30 @@ function ModerationPanel({ toast }) {
 
       {modTab === 'alerts' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {pendingFlags.length > 0 && (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg2)' }}>
+                <MessageSquareWarning size={15} color="var(--red)" />
+                <span style={{ fontSize: 13 }}><b>{pendingFlags.length}</b> mensagem{pendingFlags.length !== 1 ? 'ns' : ''}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg2)' }}>
+                <UserX size={15} color="var(--yellow)" />
+                <span style={{ fontSize: 13 }}><b>{new Set(pendingFlags.map(f => f.sender_user_id)).size}</b> pessoa(s) flagada(s)</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg2)' }}>
+                <Users size={15} color="var(--accent)" />
+                <span style={{ fontSize: 13 }}><b>{new Set(pendingFlags.map(f => f.group_id)).size}</b> grupo(s) afetado(s)</span>
+              </div>
+            </div>
+          )}
+
           <div className="card">
-            <div className="card-title">Alertas pendentes {pendingFlags.length > 0 && `(${pendingFlags.length})`}</div>
+            <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              Alertas pendentes {pendingFlags.length > 0 && `(${pendingFlags.length})`}
+              <span title={`Atualiza sozinho a cada ${MOD_ALERTS_POLL_MS / 1000}s`} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 600, color: 'var(--green)', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                <Radio size={11} className="mod-live-pulse" /> ao vivo
+              </span>
+            </div>
             {flagsLoading ? (
               <TableSkeleton rows={2} />
             ) : pendingFlags.length === 0 ? (
@@ -573,23 +645,51 @@ function ModerationPanel({ toast }) {
                   const group = modGroups.find(g => g.id === first.group_id)
                   const busy = resolvingFlagId === first.id
                   const words = [...new Set(flags.map(f => f.matched_word))]
+                  const isFresh = flags.some(f => freshFlagIds.has(f.id))
+                  const severe = flags.length > 2
+                  const who = first.sender_username || first.sender_user_id || '?'
+                  const initials = String(who).replace('@', '').slice(0, 2).toUpperCase()
                   return (
-                    <div key={key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                    <div
+                      key={key}
+                      style={{
+                        border: `1px solid ${isFresh ? 'var(--accent)' : 'var(--border)'}`,
+                        borderLeft: `3px solid ${severe ? 'var(--red)' : 'var(--yellow)'}`,
+                        borderRadius: 8,
+                        padding: 12,
+                        background: isFresh ? 'var(--blue-bg)' : 'transparent',
+                        transition: 'background 1.5s ease, border-color 1.5s ease',
+                      }}
+                    >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-                            {words.map(w => <span key={w} className="badge badge-red">{w}</span>)}
-                            <span style={{ fontSize: 12, fontWeight: 600 }}>{first.sender_username || first.sender_user_id}</span>
-                            <span style={{ fontSize: 11, color: 'var(--muted)' }}>em {group?.title || group?.chat_id || 'grupo'}</span>
-                            {flags.length > 1 && <span className="badge badge-gray">{flags.length} mensagens</span>}
+                        <div style={{ display: 'flex', gap: 10, minWidth: 0, flex: 1 }}>
+                          <div style={{
+                            flexShrink: 0, width: 32, height: 32, borderRadius: '50%',
+                            background: severe ? 'var(--red-bg)' : 'var(--yellow-bg)', color: severe ? 'var(--red)' : 'var(--yellow)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            fontSize: 11, fontWeight: 700,
+                          }}>
+                            {initials}
                           </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
-                            {flags.map(f => (
-                              <div key={f.id} style={{ fontSize: 13, color: 'var(--muted)', wordBreak: 'break-word' }}>
-                                <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{new Date(f.created_at).toLocaleString('pt-BR')} — </span>
-                                {f.message_text}
-                              </div>
-                            ))}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                              <span style={{ fontSize: 13, fontWeight: 600 }}>{who}</span>
+                              <span style={{ fontSize: 11, color: 'var(--muted)' }}>em {group?.title || group?.chat_id || 'grupo'}</span>
+                              {isFresh && <span className="badge badge-blue">novo</span>}
+                              {flags.length > 1 && <span className="badge badge-gray">{flags.length} mensagens</span>}
+                              <span style={{ fontSize: 11, color: 'var(--muted2)' }}>· {timeAgo(first.created_at)}</span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                              {words.map(w => <span key={w} className="badge badge-red">{w}</span>)}
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
+                              {flags.map(f => (
+                                <div key={f.id} style={{ fontSize: 13, color: 'var(--muted)', wordBreak: 'break-word' }}>
+                                  <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{new Date(f.created_at).toLocaleString('pt-BR')} — </span>
+                                  {f.message_text}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
