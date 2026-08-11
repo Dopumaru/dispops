@@ -2712,6 +2712,23 @@ async function resolveModFlag(id, { status, resolvedBy }) {
   if (error) console.error("❌ resolveModFlag:", error.message);
 }
 
+// Usado só depois de um banimento: a pessoa já foi removida do grupo, então
+// todo alerta pendente dela nesse mesmo grupo vira ruído — resolve tudo de
+// uma vez em vez de deixar o operador clicando um por um. Retorna quantos
+// registros foram fechados, pra dar retorno visual claro.
+async function resolvePendingFlagsForUser(groupId, senderUserId, { status, resolvedBy }) {
+  if (!enabled()) return 0;
+  const { data, error } = await db()
+    .from("dops_mod_flags")
+    .update({ status, resolved_by: resolvedBy || null, resolved_at: new Date().toISOString() })
+    .eq("group_id", groupId)
+    .eq("sender_user_id", String(senderUserId))
+    .eq("status", "pending")
+    .select("id");
+  if (error) { console.error("❌ resolvePendingFlagsForUser:", error.message); return 0; }
+  return (data || []).length;
+}
+
 module.exports = {
   enabled,
   // bots
@@ -2768,5 +2785,5 @@ module.exports = {
   // moderação de grupos (isolado do resto)
   createModBot, listModBots, getModBot, deleteModBot,
   createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,
-  createModFlag, listModFlags, getModFlag, resolveModFlag,
+  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser,
 };
