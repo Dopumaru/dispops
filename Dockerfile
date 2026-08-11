@@ -22,6 +22,14 @@ COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN cd frontend && npm install
 
 COPY . .
+
+# EasyPanel já passa esse build-arg (visto no log de deploy) — repassa pro
+# processo de build do frontend, que embute no rodapé da sidebar (ver
+# frontend/vite.config.mjs). A imagem final não leva .git (propositalmente
+# fora do contexto via .dockerignore), então sem isso o build cairia no
+# fallback 'dev' em vez de mostrar o commit de verdade.
+ARG GIT_SHA
+ENV GIT_SHA=$GIT_SHA
 RUN cd frontend && npm run build
 
 ENV NODE_ENV=production

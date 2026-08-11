@@ -8,10 +8,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 
 // Hash curto do commit atual, embutido no bundle em tempo de build — mostrado
 // no rodapé da sidebar pra confirmar qual deploy está no ar de verdade (ver
-// App.jsx). Se o .git não estiver disponível no contexto de build (algumas
-// plataformas de deploy só copiam os arquivos, sem o histórico), cai pra
-// 'dev' em vez de quebrar o build.
+// App.jsx). GIT_SHA (env var) tem prioridade — é como o Dockerfile da
+// EasyPanel repassa o commit, já que a imagem final não inclui .git
+// (propósito, pra não vazar histórico/reduzir tamanho da imagem). Sem essa
+// env var, tenta git direto (funciona em dev local); se nada disso rolar,
+// cai pra 'dev' em vez de quebrar o build.
 function getBuildSha() {
+  if (process.env.GIT_SHA) return process.env.GIT_SHA.slice(0, 7)
   try {
     return execSync('git rev-parse --short HEAD', { cwd: __dirname }).toString().trim()
   } catch {
