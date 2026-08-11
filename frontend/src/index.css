@@ -784,6 +784,16 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
   flex-shrink: 0;
 }
 
+/* Indicador "ao vivo" dos alertas de moderação (ver Groups.jsx) */
+@keyframes mod-live-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+.mod-live-pulse { animation: mod-live-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .mod-live-pulse { animation: none; }
+}
+
 /* ═══════════════════════════════════════
    PROGRESS
 ═══════════════════════════════════════ */
