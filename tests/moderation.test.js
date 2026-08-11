@@ -181,7 +181,10 @@ describe("extractTextFromImage — fila de concorrência (proteção pra rajada 
       const t0 = Date.now();
       const overflow = await extractTextFromImage(buf); // fila cheia — descarta sem esperar
       expect(overflow).toBe("");
-      expect(Date.now() - t0).toBeLessThan(50);
+      // margem folgada de propósito (não é sobre velocidade absoluta, é sobre
+      // não esperar o delay do fake de 200ms — mesmo com alguma variação de
+      // agendamento do SO, ainda fica bem abaixo disso) pra não flakar em CI.
+      expect(Date.now() - t0).toBeLessThan(150);
       await Promise.all([running, queued]); // drena o resto pra não vazar entre testes
     } finally {
       process.env.PATH = origPath;
