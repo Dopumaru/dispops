@@ -3192,15 +3192,22 @@ async function resolveFlagWithAction(req, res, action) {
     }
 
     const resolvedBy = getOperator(req)
-    let resolvedCount = 1
+    // A tela agrupa os alertas por pessoa (ver ModerationPanel) e mostra um
+    // botão só pra cada ação — então agir aqui sempre resolve TODAS as
+    // ocorrências pendentes dessa pessoa nesse grupo, não só o alerta que
+    // originou a chamada. Faz sentido pras três ações: banido = removido do
+    // grupo, timeout = a pessoa já não fala mais, dispensado = o operador
+    // olhou o conjunto e decidiu que não era o caso.
+    const statusByAction = { ban: 'banned', timeout: 'timeout', dismiss: 'dismissed' }
+    const resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: statusByAction[action], resolvedBy })
 
-    if (action === 'ban') {
-      // Banido = removido do grupo — qualquer outro alerta pendente dessa
-      // mesma pessoa nesse grupo vira ruído, resolve tudo de uma vez em vez
-      // de deixar o operador clicando um por um em cada ocorrência antiga.
-      resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: 'banned', resolvedBy })
-    } else {
-      await db.resolveModFlag(flag.id, { status: action === 'dismiss' ? 'dismissed' : action, resolvedBy })
+    if (action === 'ban' && group.notify_chat_id) {
+      const tgBot = new TelegramBot(modBot.token, { polling: false })
+      const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
+      await tgBot.sendMessage(
+        group.notify_chat_id,
+        `🚫 Usuário banido em ${group.title || group.chat_id}\nUsuário: ${who}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}`
+      ).catch(e => log.error('API', 'Erro ao notificar banimento', { erro: e.message }))
     }
 
     log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id, alertas_resolvidos: resolvedCount })
