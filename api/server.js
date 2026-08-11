@@ -3213,7 +3213,16 @@ async function resolveFlagWithAction(req, res, action) {
       const tgBot = new TelegramBot(modBot.token, { polling: false })
       const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
       const motivo = reasonWords.length ? reasonWords.map(w => `"${w}"`).join(', ') : `"${flag.matched_word}"`
-      const text = `🚫 Usuário banido\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}`
+      // Quando/quando: momento em que a(s) mensagem(ns) que motivou o banimento
+      // foi(ram) enviada(s) — não confundir com "agora" (o banimento pode
+      // acontecer bem depois de a mensagem ter chegado, ver getPendingFlagsForUser).
+      const sentTimes = pendingForUser.map(f => f.created_at).filter(Boolean).sort()
+      const quando = sentTimes.length
+        ? (sentTimes.length > 1 && sentTimes[0] !== sentTimes[sentTimes.length - 1]
+          ? `${new Date(sentTimes[0]).toLocaleString('pt-BR')} até ${new Date(sentTimes[sentTimes.length - 1]).toLocaleString('pt-BR')}`
+          : new Date(sentTimes[0]).toLocaleString('pt-BR'))
+        : null
+      const text = `🚫 Usuário banido\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar banimento', { erro: e.message, chat_id: chatId }))
       }
@@ -3304,7 +3313,11 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     if (notifyIds.length) {
       const tgBot = new TelegramBot(modBot.token, { polling: false })
       const who = msg.from?.username ? `@${msg.from.username}` : (msg.from?.first_name || 'alguém')
-      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"\nMensagem: "${messageText.slice(0, 300)}"`
+      // msg.date é o horário de envio de verdade (segundos, dado pelo próprio
+      // Telegram) — mais preciso que "agora", já que processamento/fila podem
+      // atrasar um pouco o aviso em relação ao instante real do envio.
+      const enviadaEm = msg.date ? new Date(msg.date * 1000).toLocaleString('pt-BR') : null
+      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
       }
