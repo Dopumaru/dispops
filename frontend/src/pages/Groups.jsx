@@ -368,11 +368,13 @@ function ModerationPanel({ toast }) {
   const [newGroupBotId, setNewGroupBotId] = useState('')
   const [newGroupChatId, setNewGroupChatId] = useState('')
   const [newGroupWords, setNewGroupWords] = useState('')
-  const [newGroupNotifyChatId, setNewGroupNotifyChatId] = useState('')
+  const [newGroupNotifyChatIds, setNewGroupNotifyChatIds] = useState('')
   const [addingModGroup, setAddingModGroup] = useState(false)
   const [deletingModGroupId, setDeletingModGroupId] = useState(null)
   const [editingWordsId, setEditingWordsId] = useState(null)
   const [editingWordsValue, setEditingWordsValue] = useState('')
+  const [editingNotifyId, setEditingNotifyId] = useState(null)
+  const [editingNotifyValue, setEditingNotifyValue] = useState('')
 
   const [pendingFlags, setPendingFlags] = useState([])
   const [resolvedFlags, setResolvedFlags] = useState([])
@@ -449,11 +451,12 @@ function ModerationPanel({ toast }) {
     e.preventDefault()
     if (!newGroupBotId || !newGroupChatId.trim()) { toast('Selecione o bot de moderação e informe o chat_id', 'err'); return }
     const words = newGroupWords.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
+    const notifyChatIds = newGroupNotifyChatIds.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
     setAddingModGroup(true)
     try {
-      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatId: newGroupNotifyChatId.trim() || undefined })
+      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatIds })
       toast('Grupo cadastrado pra moderação', 'ok')
-      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatId('')
+      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatIds('')
       loadModGroups()
     } catch (e) { toast(e.message, 'err') }
     finally { setAddingModGroup(false) }
@@ -482,6 +485,21 @@ function ModerationPanel({ toast }) {
       toast('Lista de palavras atualizada', 'ok')
       setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, banned_words: words } : g))
       setEditingWordsId(null)
+    } catch (e) { toast(e.message, 'err') }
+  }
+
+  function startEditNotify(group) {
+    setEditingNotifyId(group.id)
+    setEditingNotifyValue((group.notify_chat_ids?.length ? group.notify_chat_ids : (group.notify_chat_id ? [group.notify_chat_id] : [])).join(', '))
+  }
+
+  async function saveNotify(group) {
+    const notifyChatIds = editingNotifyValue.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
+    try {
+      await api.updateModGroup(group.id, { notifyChatIds })
+      toast('Lista de destinatários atualizada', 'ok')
+      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, notify_chat_ids: notifyChatIds } : g))
+      setEditingNotifyId(null)
     } catch (e) { toast(e.message, 'err') }
   }
 
@@ -622,9 +640,9 @@ function ModerationPanel({ toast }) {
                 {modBots.map(b => <option key={b.id} value={b.id}>@{b.username || b.name}</option>)}
               </select>
               <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id do grupo (-100...)" value={newGroupChatId} onChange={e => setNewGroupChatId(e.target.value)} />
-              <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id pra notificar (opcional)" value={newGroupNotifyChatId} onChange={e => setNewGroupNotifyChatId(e.target.value)} />
             </div>
             <textarea className="input" rows={2} placeholder="Palavras proibidas, separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
+            <textarea className="input" rows={2} placeholder="chat_ids pra notificar (opcional, um por linha ou separados por vírgula)" value={newGroupNotifyChatIds} onChange={e => setNewGroupNotifyChatIds(e.target.value)} />
             <button className="btn btn-primary" type="submit" disabled={addingModGroup} style={{ alignSelf: 'flex-start' }}>
               <Plus size={14} /> {addingModGroup ? 'Cadastrando...' : 'Cadastrar grupo'}
             </button>
@@ -653,6 +671,25 @@ function ModerationPanel({ toast }) {
                           Palavras: {(group.banned_words || []).length ? group.banned_words.join(', ') : <em>nenhuma cadastrada</em>}
                         </span>
                         <button className="btn btn-ghost btn-sm" onClick={() => startEditWords(group)}>Editar</button>
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    {editingNotifyId === group.id ? (
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input className="input" style={{ flex: 1 }} value={editingNotifyValue} onChange={e => setEditingNotifyValue(e.target.value)} />
+                        <button className="btn btn-primary btn-sm" onClick={() => saveNotify(group)}>Salvar</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setEditingNotifyId(null)}><X size={12} /></button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          Notifica: {(() => {
+                            const ids = group.notify_chat_ids?.length ? group.notify_chat_ids : (group.notify_chat_id ? [group.notify_chat_id] : [])
+                            return ids.length ? ids.join(', ') : <em>nenhum destinatário</em>
+                          })()}
+                        </span>
+                        <button className="btn btn-ghost btn-sm" onClick={() => startEditNotify(group)}>Editar</button>
                       </div>
                     )}
                   </div>

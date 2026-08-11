@@ -2622,18 +2622,28 @@ async function deleteModBot(id) {
   if (error) console.error("❌ deleteModBot:", error.message);
 }
 
-async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChatId, createdBy }) {
+async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChatIds, createdBy }) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_mod_groups")
     .insert({
       mod_bot_id: modBotId, chat_id: String(chatId), title: title || null,
-      banned_words: bannedWords || [], notify_chat_id: notifyChatId || null, created_by: createdBy || null,
+      banned_words: bannedWords || [], notify_chat_ids: notifyChatIds || [], created_by: createdBy || null,
     })
     .select()
     .single();
   if (error) throw error;
   return data;
+}
+
+// notify_chat_ids é a coluna atual (lista) — notify_chat_id (singular) é o
+// campo antigo, de antes de suportar múltiplos destinatários. Mantido só
+// pra não perder o que já estava configurado em grupos cadastrados antes
+// dessa mudança; todo cadastro/edição novo já escreve só na lista.
+function resolveNotifyChatIds(group) {
+  if (group.notify_chat_ids?.length) return group.notify_chat_ids;
+  if (group.notify_chat_id) return [group.notify_chat_id];
+  return [];
 }
 
 async function listModGroups(modBotId) {
@@ -2657,11 +2667,11 @@ async function getModGroupByChatId(modBotId, chatId) {
   return data;
 }
 
-async function updateModGroup(id, { bannedWords, notifyChatId }) {
+async function updateModGroup(id, { bannedWords, notifyChatIds }) {
   if (!enabled()) return;
   const updates = {};
-  if (bannedWords   !== undefined) updates.banned_words   = bannedWords;
-  if (notifyChatId  !== undefined) updates.notify_chat_id = notifyChatId || null;
+  if (bannedWords    !== undefined) updates.banned_words    = bannedWords;
+  if (notifyChatIds  !== undefined) updates.notify_chat_ids = notifyChatIds || [];
   const { error } = await db().from("dops_mod_groups").update(updates).eq("id", id);
   if (error) console.error("❌ updateModGroup:", error.message);
 }
@@ -2710,6 +2720,21 @@ async function resolveModFlag(id, { status, resolvedBy }) {
     .eq("id", id)
     .eq("status", "pending"); // idempotente — não reprocessa um flag já resolvido
   if (error) console.error("❌ resolveModFlag:", error.message);
+}
+
+// Usado antes de resolver, pra saber TODAS as palavras que motivaram os
+// alertas dessa pessoa nesse grupo — dá pra montar uma notificação de
+// banimento que explica o motivo de verdade, não só "foi banido".
+async function getPendingFlagsForUser(groupId, senderUserId) {
+  if (!enabled()) return [];
+  const { data, error } = await db()
+    .from("dops_mod_flags")
+    .select("id, matched_word")
+    .eq("group_id", groupId)
+    .eq("sender_user_id", String(senderUserId))
+    .eq("status", "pending");
+  if (error) { console.error("❌ getPendingFlagsForUser:", error.message); return []; }
+  return data || [];
 }
 
 // Usado só depois de um banimento: a pessoa já foi removida do grupo, então
@@ -2785,5 +2810,6 @@ module.exports = {
   // moderação de grupos (isolado do resto)
   createModBot, listModBots, getModBot, deleteModBot,
   createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,
-  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser,
+  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser,
+  resolveNotifyChatIds,
 };
