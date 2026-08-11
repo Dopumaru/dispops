@@ -6,6 +6,7 @@
 
 const TelegramBot = require('node-telegram-bot-api')
 const crypto = require('crypto')
+const { spawn } = require('child_process')
 
 function normalizeText(s) {
   return String(s || '')
@@ -77,6 +78,43 @@ function matchBannedWord(text, bannedWords) {
   return null
 }
 
+// Lê texto de uma imagem via OCR (binário `tesseract` do sistema, instalado
+// pelo nixpacks.toml — ver comentário lá). Usa o binário nativo em vez da
+// biblioteca tesseract.js (WASM) porque em teste real a versão WASM abortou
+// com erro de instrução SIMD num ambiente de container; o binário nativo,
+// chamado por stdin/stdout, foi rápido (~100-150ms/imagem) e não tem esse
+// problema. Nunca lança erro — se o OCR falhar (binário ausente, timeout,
+// imagem corrompida), retorna string vazia e a mensagem só não é analisada
+// por imagem, sem derrubar o resto do processamento do webhook.
+function extractTextFromImage(buffer, { timeoutMs = 8000 } = {}) {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (text) => { if (!settled) { settled = true; resolve(text) } }
+
+    let proc
+    try {
+      proc = spawn('tesseract', ['stdin', 'stdout', '-l', 'por'])
+    } catch {
+      return finish('')
+    }
+
+    const timer = setTimeout(() => { proc.kill('SIGKILL'); finish('') }, timeoutMs)
+
+    let out = ''
+    proc.stdout.on('data', d => { out += d })
+    proc.stderr.on('data', () => {}) // tesseract loga info/warning em stderr mesmo em sucesso — ignora
+    proc.on('error', () => { clearTimeout(timer); finish('') })
+    proc.on('close', code => {
+      clearTimeout(timer)
+      finish(code === 0 ? out : '')
+    })
+
+    proc.stdin.on('error', () => {}) // EPIPE se o processo já morreu (timeout) — ignora
+    proc.stdin.write(buffer)
+    proc.stdin.end()
+  })
+}
+
 function generateWebhookSecret() {
   return crypto.randomBytes(24).toString('hex')
 }
@@ -100,4 +138,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser }
+module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage }

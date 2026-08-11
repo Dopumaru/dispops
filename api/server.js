@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser } = require('../shared/moderation')
+const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3244,7 +3244,8 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     if (req.headers['x-telegram-bot-api-secret-token'] !== modBot.webhook_secret) return
 
     const msg = req.body?.message
-    if (!msg || !msg.text || !msg.chat?.id) return
+    const isPhoto = Array.isArray(msg?.photo) && msg.photo.length > 0
+    if (!msg || !msg.chat?.id || (!msg.text && !isPhoto)) return
 
     const group = await db.getModGroupByChatId(modBot.id, msg.chat.id)
     if (!group) {
@@ -3259,18 +3260,41 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     }
     if (!group.banned_words?.length) return
 
-    const matched = matchBannedWord(msg.text, group.banned_words)
+    // Foto: baixa o arquivo (maior resolução, último item do array — Telegram
+    // já manda em ordem crescente) e roda OCR nela. Erro de download/OCR aqui
+    // nunca derruba o webhook — a mensagem só deixa de ser analisada por
+    // imagem, como se não tivesse foto nenhuma.
+    let ocrText = ''
+    if (isPhoto) {
+      try {
+        const tgBot = new TelegramBot(modBot.token, { polling: false })
+        const fileUrl = await tgBot.getFileLink(msg.photo[msg.photo.length - 1].file_id)
+        const resp = await fetch(fileUrl)
+        ocrText = await extractTextFromImage(Buffer.from(await resp.arrayBuffer()))
+      } catch (e) {
+        log.error('API', 'Erro ao baixar/ler imagem de moderação', { erro: e.message })
+      }
+    }
+
+    const textForMatch = [msg.text, msg.caption, ocrText].filter(Boolean).join(' ').trim()
+    if (!textForMatch) return
+
+    const matched = matchBannedWord(textForMatch, group.banned_words)
     if (!matched) return
+
+    const messageText = isPhoto
+      ? `[imagem]${msg.caption ? ` ${msg.caption}` : ''}${ocrText.trim() ? ` — texto lido na imagem: "${ocrText.trim().slice(0, 200)}"` : ''}`
+      : msg.text
 
     await db.createModFlag({
       groupId:        group.id,
       senderUserId:   msg.from?.id,
       senderUsername: msg.from?.username || msg.from?.first_name || null,
-      messageText:    msg.text,
+      messageText,
       matchedWord:    matched,
       messageId:      msg.message_id,
     })
-    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched })
+    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched, origem: isPhoto ? 'imagem' : 'texto' })
 
     // Um mesmo bot de moderação pode cuidar de vários grupos, e um mesmo
     // destinatário pode receber aviso de mais de um grupo — por isso o
@@ -3280,7 +3304,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     if (notifyIds.length) {
       const tgBot = new TelegramBot(modBot.token, { polling: false })
       const who = msg.from?.username ? `@${msg.from.username}` : (msg.from?.first_name || 'alguém')
-      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"\nMensagem: "${msg.text.slice(0, 300)}"`
+      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"\nMensagem: "${messageText.slice(0, 300)}"`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
       }
