@@ -17,6 +17,24 @@ import { SettingCard, TextInput, SectionTitle, GRID_STYLE, Toggle, requestNotifi
 
 const MOD_ALERTS_POLL_MS = 8000
 
+// Telegram aceita de 30s até 366 dias de restrição — essas opções cobrem o
+// uso normal de moderação sem deixar escolher um valor fora desse intervalo.
+const TIMEOUT_OPTIONS = [
+  { minutes: 15,     label: '15 min' },
+  { minutes: 60,     label: '1 hora' },
+  { minutes: 360,    label: '6 horas' },
+  { minutes: 1440,   label: '1 dia' },
+  { minutes: 10080,  label: '7 dias' },
+]
+
+function formatMinutes(minutes) {
+  const opt = TIMEOUT_OPTIONS.find(o => o.minutes === minutes)
+  if (opt) return opt.label
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 1440) return `${Math.round(minutes / 60)}h`
+  return `${Math.round(minutes / 1440)}d`
+}
+
 function timeAgo(date) {
   const diffSec = Math.floor((Date.now() - new Date(date).getTime()) / 1000)
   if (diffSec < 10) return 'agora'
@@ -493,6 +511,9 @@ function ModerationPanel({ toast, settings }) {
   // pra destacar visualmente o card por alguns segundos, nunca pra lógica.
   const [freshFlagIds, setFreshFlagIds] = useState(new Set())
   const knownFlagIdsRef = useRef(null) // null = ainda não carregou a primeira vez
+  // duração do timeout escolhida por card (chave = mesma da groupedPendingFlags) —
+  // cada pessoa/grupo pode ter uma duração diferente selecionada ao mesmo tempo.
+  const [timeoutMinutesByKey, setTimeoutMinutesByKey] = useState({})
 
   // Agrupa por (grupo, pessoa) — evita uma linha por mensagem quando a
   // mesma pessoa dispara vários alertas seguidos, o que em grupo grande
@@ -652,8 +673,13 @@ function ModerationPanel({ toast, settings }) {
   // clusterSize: quantas mensagens estão agrupadas nessa pessoa/grupo na
   // tela — só pra deixar a confirmação clara antes de chamar a API (que já
   // resolve todas de qualquer forma, ver resolvePendingFlagsForUser).
-  async function resolveFlag(flag, action, clusterSize = 1) {
-    const labels = { ban: 'banir', timeout: 'dar timeout de 1h em', dismiss: 'dispensar (sem ação)' }
+  // minutes: só usado quando action === 'timeout', vem do seletor de duração do card.
+  async function resolveFlag(flag, action, clusterSize = 1, minutes = 60) {
+    const labels = {
+      ban: 'banir',
+      timeout: `dar timeout de ${formatMinutes(minutes)} em`,
+      dismiss: 'dispensar (sem ação)',
+    }
     const who = flag.sender_username || flag.sender_user_id
     const confirmMsg = clusterSize > 1
       ? `Confirma: ${labels[action]} ${who}? Isso resolve as ${clusterSize} mensagens dela mostradas aqui de uma vez.`
@@ -663,10 +689,10 @@ function ModerationPanel({ toast, settings }) {
     try {
       let resolvedCount = 1
       if (action === 'ban') resolvedCount = (await api.banModFlag(flag.id)).resolvedCount || 1
-      else if (action === 'timeout') resolvedCount = (await api.timeoutModFlag(flag.id, 60)).resolvedCount || 1
+      else if (action === 'timeout') resolvedCount = (await api.timeoutModFlag(flag.id, minutes)).resolvedCount || 1
       else resolvedCount = (await api.dismissModFlag(flag.id)).resolvedCount || 1
 
-      const verbPast = { ban: 'Banido', timeout: 'Timeout aplicado', dismiss: 'Dispensado' }[action]
+      const verbPast = { ban: 'Banido', timeout: `Timeout de ${formatMinutes(minutes)} aplicado`, dismiss: 'Dispensado' }[action]
       toast(
         resolvedCount > 1
           ? `${verbPast} — ${resolvedCount} alertas dessa pessoa resolvidos de uma vez`
@@ -781,9 +807,28 @@ function ModerationPanel({ toast, settings }) {
                             </div>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
                           <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => resolveFlag(first, 'ban', flags.length)}><Ban size={12} /> Banir</button>
-                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(first, 'timeout', flags.length)}><TimerOff size={12} /> Timeout 1h</button>
+                          <div style={{ display: 'flex', alignItems: 'center' }}>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}
+                              disabled={busy}
+                              onClick={() => resolveFlag(first, 'timeout', flags.length, timeoutMinutesByKey[key] || 60)}
+                            >
+                              <TimerOff size={12} /> Timeout
+                            </button>
+                            <select
+                              className="select"
+                              disabled={busy}
+                              value={timeoutMinutesByKey[key] || 60}
+                              onChange={e => setTimeoutMinutesByKey(prev => ({ ...prev, [key]: parseInt(e.target.value) }))}
+                              style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderLeft: 'none', fontSize: 12, padding: '6px 6px', width: 78 }}
+                              title="Duração do timeout"
+                            >
+                              {TIMEOUT_OPTIONS.map(o => <option key={o.minutes} value={o.minutes}>{o.label}</option>)}
+                            </select>
+                          </div>
                           <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(first, 'dismiss', flags.length)}><Check size={12} /> Dispensar</button>
                         </div>
                       </div>

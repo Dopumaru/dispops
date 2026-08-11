@@ -93,6 +93,39 @@ describe("generateWebhookSecret", () => {
   });
 });
 
+describe("extractTextFromImage", () => {
+  // Usa o binário `tesseract` de verdade (mesma dependência de sistema que
+  // produção precisa ter via nixpacks/apt) contra uma imagem fixa em
+  // tests/fixtures — cobre o caminho real de OCR, não uma simulação.
+  const FIXTURE = require.resolve("./fixtures/moderation-ocr-sample.png");
+
+  it("lê o texto de uma imagem real e a palavra proibida bate com matchBannedWord", async () => {
+    const { extractTextFromImage, matchBannedWord } = loadModeration();
+    const buffer = fs.readFileSync(FIXTURE);
+    const text = await extractTextFromImage(buffer);
+    expect(text.toLowerCase()).toContain("pix");
+    expect(matchBannedWord(text, ["pix", "golpe"])).toBe("pix");
+  });
+
+  it("retorna string vazia (sem lançar erro) pra um buffer que não é imagem", async () => {
+    const { extractTextFromImage } = loadModeration();
+    const text = await extractTextFromImage(Buffer.from("isso não é uma imagem, só texto qualquer"));
+    expect(text).toBe("");
+  });
+
+  it("retorna string vazia se o binário `tesseract` não existir no PATH", async () => {
+    const { extractTextFromImage } = loadModeration();
+    const origPath = process.env.PATH;
+    process.env.PATH = "/tmp/caminho-sem-tesseract-nenhum";
+    try {
+      const text = await extractTextFromImage(fs.readFileSync(FIXTURE));
+      expect(text).toBe("");
+    } finally {
+      process.env.PATH = origPath;
+    }
+  });
+});
+
 describe("banUser / timeoutUser", () => {
   it("banUser chama banChatMember com o chat e usuário certos", async () => {
     const calls = [];
