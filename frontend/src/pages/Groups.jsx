@@ -5,7 +5,7 @@
 // em várias páginas (MsgEditor, ComplianceWarning, LinkUrlInput, etc).
 import { useState, useEffect } from 'react'
 import { api } from '../lib/api'
-import { Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check } from 'lucide-react'
+import { Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
@@ -356,6 +356,7 @@ export function Groups({ toast }) {
 // updates do Telegram). Detecção de palavra só notifica — banir/silenciar
 // sempre exige confirmação manual aqui na tela.
 function ModerationPanel({ toast }) {
+  const [modTab, setModTab] = useState('alerts')
   const [modBots, setModBots] = useState([])
   const [modBotsLoading, setModBotsLoading] = useState(true)
   const [newModBotToken, setNewModBotToken] = useState('')
@@ -471,148 +472,185 @@ function ModerationPanel({ toast }) {
     if (!window.confirm(`Confirma: ${labels[action]} ${flag.sender_username || flag.sender_user_id}?`)) return
     setResolvingFlagId(flag.id)
     try {
-      if (action === 'ban') await api.banModFlag(flag.id)
+      let resolvedCount = 1
+      if (action === 'ban') { const d = await api.banModFlag(flag.id); resolvedCount = d.resolvedCount || 1 }
       else if (action === 'timeout') await api.timeoutModFlag(flag.id, 60)
       else await api.dismissModFlag(flag.id)
-      toast('Ação registrada', 'ok')
+      toast(
+        action === 'ban' && resolvedCount > 1
+          ? `Banido — ${resolvedCount} alertas dessa pessoa resolvidos de uma vez`
+          : 'Ação registrada',
+        'ok'
+      )
       loadFlags()
     } catch (e) { toast(e.message, 'err') }
     finally { setResolvingFlagId(null) }
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <div className="card">
-        <div className="card-title">Alertas pendentes {pendingFlags.length > 0 && `(${pendingFlags.length})`}</div>
-        {flagsLoading ? (
-          <TableSkeleton rows={2} />
-        ) : pendingFlags.length === 0 ? (
-          <div className="empty"><ShieldAlert size={28} /><div className="empty-title">Nenhum alerta pendente</div></div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {pendingFlags.map(flag => {
-              const group = modGroups.find(g => g.id === flag.group_id)
-              const busy = resolvingFlagId === flag.id
-              return (
-                <div key={flag.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                        {group?.title || group?.chat_id || 'grupo'} — palavra "<strong style={{ color: 'var(--red)' }}>{flag.matched_word}</strong>" —
-                        {' '}{flag.sender_username || flag.sender_user_id} — {new Date(flag.created_at).toLocaleString('pt-BR')}
+    <div>
+      {/* Sub-abas internas — separa alertas de cadastro pra não ficar tudo
+          espremido no mesmo lugar, principalmente com muitos alertas num
+          grupo grande. */}
+      <div className="tabs" style={{ marginBottom: 16 }}>
+        <button className={`tab ${modTab === 'alerts' ? 'active' : ''}`} onClick={() => setModTab('alerts')}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <ShieldAlert size={13} /> Alertas {pendingFlags.length > 0 && `(${pendingFlags.length})`}
+          </span>
+        </button>
+        <button className={`tab ${modTab === 'groups' ? 'active' : ''}`} onClick={() => setModTab('groups')}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Users size={13} /> Grupos moderados</span>
+        </button>
+        <button className={`tab ${modTab === 'bots' ? 'active' : ''}`} onClick={() => setModTab('bots')}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Bot size={13} /> Bots de moderação</span>
+        </button>
+      </div>
+
+      {modTab === 'alerts' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div className="card">
+            <div className="card-title">Alertas pendentes {pendingFlags.length > 0 && `(${pendingFlags.length})`}</div>
+            {flagsLoading ? (
+              <TableSkeleton rows={2} />
+            ) : pendingFlags.length === 0 ? (
+              <div className="empty"><ShieldAlert size={28} /><div className="empty-title">Nenhum alerta pendente</div></div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {pendingFlags.map(flag => {
+                  const group = modGroups.find(g => g.id === flag.group_id)
+                  const busy = resolvingFlagId === flag.id
+                  return (
+                    <div key={flag.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                            <span className="badge badge-red">{flag.matched_word}</span>
+                            <span style={{ fontSize: 12, fontWeight: 600 }}>{flag.sender_username || flag.sender_user_id}</span>
+                            <span style={{ fontSize: 11, color: 'var(--muted)' }}>em {group?.title || group?.chat_id || 'grupo'}</span>
+                            <span style={{ fontSize: 11, color: 'var(--muted2)' }}>· {new Date(flag.created_at).toLocaleString('pt-BR')}</span>
+                          </div>
+                          <div style={{ fontSize: 13, color: 'var(--muted)', wordBreak: 'break-word' }}>{flag.message_text}</div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'ban')}><Ban size={12} /> Banir</button>
+                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'timeout')}><TimerOff size={12} /> Timeout 1h</button>
+                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'dismiss')}><Check size={12} /> Dispensar</button>
+                        </div>
                       </div>
-                      <div style={{ fontSize: 13, marginTop: 4 }}>{flag.message_text}</div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                      <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'ban')}><Ban size={12} /> Banir</button>
-                      <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'timeout')}><TimerOff size={12} /> Timeout 1h</button>
-                      <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'dismiss')}><Check size={12} /> Dispensar</button>
-                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <div className="card-title">Histórico de ações {resolvedFlags.length > 0 && `(${resolvedFlags.length})`}</div>
+            {flagsLoading ? (
+              <TableSkeleton rows={2} />
+            ) : resolvedFlags.length === 0 ? (
+              <div className="empty"><Check size={24} /><div className="empty-title">Nenhuma ação registrada ainda</div></div>
+            ) : (
+              <div className="table-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                <table>
+                  <thead><tr><th>Ação</th><th>Palavra</th><th>Usuário</th><th>Quando</th><th>Por</th></tr></thead>
+                  <tbody>
+                    {resolvedFlags.map(f => (
+                      <tr key={f.id}>
+                        <td>
+                          <span className={`badge ${f.status === 'banned' ? 'badge-red' : f.status === 'timeout' ? 'badge-yellow' : 'badge-gray'}`}>
+                            {f.status === 'banned' ? 'Banido' : f.status === 'timeout' ? 'Timeout' : 'Dispensado'}
+                          </span>
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>{f.matched_word}</td>
+                        <td style={{ fontSize: 12 }}>{f.sender_username || f.sender_user_id}</td>
+                        <td style={{ fontSize: 12, color: 'var(--muted)' }}>{new Date(f.resolved_at).toLocaleString('pt-BR')}</td>
+                        <td style={{ fontSize: 12, color: 'var(--muted)' }}>{f.resolved_by || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {modTab === 'groups' && (
+        <div className="card">
+          <div className="card-title">Grupos moderados</div>
+          <form onSubmit={addModGroup} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <select className="select" style={{ flex: '0 0 200px' }} value={newGroupBotId} onChange={e => setNewGroupBotId(e.target.value)}>
+                <option value="">Bot de moderação...</option>
+                {modBots.map(b => <option key={b.id} value={b.id}>@{b.username || b.name}</option>)}
+              </select>
+              <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id do grupo (-100...)" value={newGroupChatId} onChange={e => setNewGroupChatId(e.target.value)} />
+              <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id pra notificar (opcional)" value={newGroupNotifyChatId} onChange={e => setNewGroupNotifyChatId(e.target.value)} />
+            </div>
+            <textarea className="input" rows={2} placeholder="Palavras proibidas, separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
+            <button className="btn btn-primary" type="submit" disabled={addingModGroup} style={{ alignSelf: 'flex-start' }}>
+              <Plus size={14} /> {addingModGroup ? 'Cadastrando...' : 'Cadastrar grupo'}
+            </button>
+          </form>
+
+          {modGroupsLoading ? <TableSkeleton rows={2} /> : modGroups.length === 0 ? (
+            <div className="empty"><ShieldAlert size={24} /><div className="empty-title">Nenhum grupo em moderação</div></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {modGroups.map(group => (
+                <div key={group.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontWeight: 600 }}>{group.title || group.chat_id}</span>
+                    <button className="btn btn-ghost btn-sm" disabled={deletingModGroupId === group.id} onClick={() => removeModGroup(group)}><Trash2 size={12} /></button>
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    {editingWordsId === group.id ? (
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input className="input" style={{ flex: 1 }} value={editingWordsValue} onChange={e => setEditingWordsValue(e.target.value)} />
+                        <button className="btn btn-primary btn-sm" onClick={() => saveWords(group)}>Salvar</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setEditingWordsId(null)}><X size={12} /></button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          Palavras: {(group.banned_words || []).length ? group.banned_words.join(', ') : <em>nenhuma cadastrada</em>}
+                        </span>
+                        <button className="btn btn-ghost btn-sm" onClick={() => startEditWords(group)}>Editar</button>
+                      </div>
+                    )}
                   </div>
                 </div>
-              )
-            })}
-          </div>
-        )}
-
-        {resolvedFlags.length > 0 && (
-          <details style={{ marginTop: 16 }}>
-            <summary style={{ fontSize: 12, color: 'var(--muted)', cursor: 'pointer' }}>Histórico de alertas resolvidos ({resolvedFlags.length})</summary>
-            <div className="table-wrap" style={{ marginTop: 10 }}>
-              <table>
-                <thead><tr><th>Ação</th><th>Palavra</th><th>Usuário</th><th>Quando</th><th>Por</th></tr></thead>
-                <tbody>
-                  {resolvedFlags.map(f => (
-                    <tr key={f.id}>
-                      <td>
-                        <span className={`badge ${f.status === 'banned' ? 'badge-red' : f.status === 'timeout' ? 'badge-yellow' : 'badge-gray'}`}>
-                          {f.status === 'banned' ? 'Banido' : f.status === 'timeout' ? 'Timeout' : 'Dispensado'}
-                        </span>
-                      </td>
-                      <td className="mono" style={{ fontSize: 12 }}>{f.matched_word}</td>
-                      <td style={{ fontSize: 12 }}>{f.sender_username || f.sender_user_id}</td>
-                      <td style={{ fontSize: 12, color: 'var(--muted)' }}>{new Date(f.resolved_at).toLocaleString('pt-BR')}</td>
-                      <td style={{ fontSize: 12, color: 'var(--muted)' }}>{f.resolved_by || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              ))}
             </div>
-          </details>
-        )}
-      </div>
-
-      <div className="card">
-        <div className="card-title">Bots de moderação</div>
-        <form onSubmit={addModBot} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-          <input className="input" style={{ flex: 1, minWidth: 220 }} placeholder="Token do bot dedicado (ex: 123456:ABC-...)" value={newModBotToken} onChange={e => setNewModBotToken(e.target.value)} />
-          <button className="btn btn-primary" type="submit" disabled={addingModBot}><Plus size={14} /> {addingModBot ? 'Cadastrando...' : 'Cadastrar'}</button>
-        </form>
-        <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 12 }}>
-          Use um bot novo, criado só pra isso — nunca um bot já usado em Disparos/Agendamentos/Grupos ou em outro sistema (ex: Digisac), senão o webhook entra em conflito.
+          )}
         </div>
-        {modBotsLoading ? <TableSkeleton rows={1} /> : modBots.length === 0 ? (
-          <div className="empty"><ShieldAlert size={24} /><div className="empty-title">Nenhum bot de moderação cadastrado</div></div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {modBots.map(bot => (
-              <div key={bot.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0' }}>
-                <span className="mono" style={{ fontSize: 13 }}>@{bot.username || bot.name}</span>
-                <button className="btn btn-ghost btn-sm" disabled={deletingModBotId === bot.id} onClick={() => removeModBot(bot)}><Trash2 size={12} /></button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      )}
 
-      <div className="card">
-        <div className="card-title">Grupos moderados</div>
-        <form onSubmit={addModGroup} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <select className="select" style={{ flex: '0 0 200px' }} value={newGroupBotId} onChange={e => setNewGroupBotId(e.target.value)}>
-              <option value="">Bot de moderação...</option>
-              {modBots.map(b => <option key={b.id} value={b.id}>@{b.username || b.name}</option>)}
-            </select>
-            <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id do grupo (-100...)" value={newGroupChatId} onChange={e => setNewGroupChatId(e.target.value)} />
-            <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id pra notificar (opcional)" value={newGroupNotifyChatId} onChange={e => setNewGroupNotifyChatId(e.target.value)} />
+      {modTab === 'bots' && (
+        <div className="card">
+          <div className="card-title">Bots de moderação</div>
+          <form onSubmit={addModBot} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+            <input className="input" style={{ flex: 1, minWidth: 220 }} placeholder="Token do bot dedicado (ex: 123456:ABC-...)" value={newModBotToken} onChange={e => setNewModBotToken(e.target.value)} />
+            <button className="btn btn-primary" type="submit" disabled={addingModBot}><Plus size={14} /> {addingModBot ? 'Cadastrando...' : 'Cadastrar'}</button>
+          </form>
+          <div style={{ fontSize: 11, color: 'var(--muted2)', marginBottom: 12 }}>
+            Use um bot novo, criado só pra isso — nunca um bot já usado em Disparos/Agendamentos/Grupos ou em outro sistema (ex: Digisac), senão o webhook entra em conflito.
           </div>
-          <textarea className="input" rows={2} placeholder="Palavras proibidas, separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
-          <button className="btn btn-primary" type="submit" disabled={addingModGroup} style={{ alignSelf: 'flex-start' }}>
-            <Plus size={14} /> {addingModGroup ? 'Cadastrando...' : 'Cadastrar grupo'}
-          </button>
-        </form>
-
-        {modGroupsLoading ? <TableSkeleton rows={2} /> : modGroups.length === 0 ? (
-          <div className="empty"><ShieldAlert size={24} /><div className="empty-title">Nenhum grupo em moderação</div></div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {modGroups.map(group => (
-              <div key={group.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 600 }}>{group.title || group.chat_id}</span>
-                  <button className="btn btn-ghost btn-sm" disabled={deletingModGroupId === group.id} onClick={() => removeModGroup(group)}><Trash2 size={12} /></button>
+          {modBotsLoading ? <TableSkeleton rows={1} /> : modBots.length === 0 ? (
+            <div className="empty"><ShieldAlert size={24} /><div className="empty-title">Nenhum bot de moderação cadastrado</div></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {modBots.map(bot => (
+                <div key={bot.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0' }}>
+                  <span className="mono" style={{ fontSize: 13 }}>@{bot.username || bot.name}</span>
+                  <button className="btn btn-ghost btn-sm" disabled={deletingModBotId === bot.id} onClick={() => removeModBot(bot)}><Trash2 size={12} /></button>
                 </div>
-                <div style={{ marginTop: 8 }}>
-                  {editingWordsId === group.id ? (
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <input className="input" style={{ flex: 1 }} value={editingWordsValue} onChange={e => setEditingWordsValue(e.target.value)} />
-                      <button className="btn btn-primary btn-sm" onClick={() => saveWords(group)}>Salvar</button>
-                      <button className="btn btn-ghost btn-sm" onClick={() => setEditingWordsId(null)}><X size={12} /></button>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                        Palavras: {(group.banned_words || []).length ? group.banned_words.join(', ') : <em>nenhuma cadastrada</em>}
-                      </span>
-                      <button className="btn btn-ghost btn-sm" onClick={() => startEditWords(group)}>Editar</button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

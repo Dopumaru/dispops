@@ -3191,9 +3191,20 @@ async function resolveFlagWithAction(req, res, action) {
       await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, minutes)
     }
 
-    await db.resolveModFlag(flag.id, { status: action === 'dismiss' ? 'dismissed' : action, resolvedBy: getOperator(req) })
-    log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id })
-    return res.json({ ok: true })
+    const resolvedBy = getOperator(req)
+    let resolvedCount = 1
+
+    if (action === 'ban') {
+      // Banido = removido do grupo — qualquer outro alerta pendente dessa
+      // mesma pessoa nesse grupo vira ruído, resolve tudo de uma vez em vez
+      // de deixar o operador clicando um por um em cada ocorrência antiga.
+      resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: 'banned', resolvedBy })
+    } else {
+      await db.resolveModFlag(flag.id, { status: action === 'dismiss' ? 'dismissed' : action, resolvedBy })
+    }
+
+    log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id, alertas_resolvidos: resolvedCount })
+    return res.json({ ok: true, resolvedCount })
   } catch (e) {
     log.error('API', `POST /api/moderation/flags/:id/${action}`, { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })

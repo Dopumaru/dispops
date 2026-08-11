@@ -277,4 +277,24 @@ describe("moderação — alertas (flags)", () => {
       .then(() => db.listModFlags("pending"))
       .then((pending) => expect(pending.length).toBe(0));
   });
+
+  it("resolvePendingFlagsForUser fecha todas as ocorrências pendentes da mesma pessoa no mesmo grupo", () => {
+    const db = loadDbWith({});
+    return Promise.all([
+      db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "a", matchedWord: "spam" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "b", matchedWord: "golpe" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 222, messageText: "c", matchedWord: "spam" }), // outra pessoa
+      db.createModFlag({ groupId: "g2", senderUserId: 111, messageText: "d", matchedWord: "spam" }), // outro grupo
+    ])
+      .then(() => db.resolvePendingFlagsForUser("g1", 111, { status: "banned", resolvedBy: "teste" }))
+      .then((count) => {
+        expect(count).toBe(2);
+        return Promise.all([db.listModFlags("pending"), db.listModFlags("resolved")]);
+      })
+      .then(([pending, resolved]) => {
+        expect(pending.length).toBe(2); // pessoa 222 e a de outro grupo continuam pendentes
+        expect(resolved.length).toBe(2);
+        expect(resolved.every((f) => f.status === "banned" && f.resolved_by === "teste")).toBe(true);
+      });
+  });
 });
