@@ -126,6 +126,72 @@ describe("extractTextFromImage", () => {
   });
 });
 
+describe("extractTextFromImage — fila de concorrência (proteção pra rajada de imagens)", () => {
+  // Fake `tesseract` controlável (demora um tempo fixo antes de responder) —
+  // troca o binário real por esse script só pra conseguir medir com precisão
+  // quantas leituras rodam ao mesmo tempo, sem depender do tempo real de OCR.
+  function makeFakeTesseractDir(delayMs) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-tesseract-"));
+    fs.writeFileSync(
+      path.join(dir, "tesseract"),
+      `#!/bin/sh\nsleep ${delayMs / 1000}\ncat > /dev/null\necho ok\nexit 0\n`,
+      { mode: 0o755 }
+    );
+    return dir;
+  }
+
+  it("limita quantas leituras rodam ao mesmo tempo (MOD_OCR_MAX_CONCURRENT)", async () => {
+    const dir = makeFakeTesseractDir(150);
+    const origPath = process.env.PATH;
+    process.env.PATH = `${dir}:${origPath}`;
+    process.env.MOD_OCR_MAX_CONCURRENT = "2";
+    process.env.MOD_OCR_MAX_QUEUE = "10";
+    try {
+      const { extractTextFromImage } = loadModeration();
+      const buf = Buffer.from("bytes quaisquer, o fake não olha o conteúdo");
+      const t0 = Date.now();
+      // 4 leituras de uma vez, cada uma "demora" 150ms, só 2 por vez — então
+      // dá pra esperar pelo menos 2 rodadas (~300ms), não uma corrida única.
+      await Promise.all([
+        extractTextFromImage(buf),
+        extractTextFromImage(buf),
+        extractTextFromImage(buf),
+        extractTextFromImage(buf),
+      ]);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(280);
+    } finally {
+      process.env.PATH = origPath;
+      delete process.env.MOD_OCR_MAX_CONCURRENT;
+      delete process.env.MOD_OCR_MAX_QUEUE;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("descarta na hora (sem esperar) quando a fila está cheia (MOD_OCR_MAX_QUEUE)", async () => {
+    const dir = makeFakeTesseractDir(200);
+    const origPath = process.env.PATH;
+    process.env.PATH = `${dir}:${origPath}`;
+    process.env.MOD_OCR_MAX_CONCURRENT = "1";
+    process.env.MOD_OCR_MAX_QUEUE = "1";
+    try {
+      const { extractTextFromImage } = loadModeration();
+      const buf = Buffer.from("bytes quaisquer, o fake não olha o conteúdo");
+      const running = extractTextFromImage(buf); // ocupa a única vaga de execução
+      const queued = extractTextFromImage(buf);  // cabe na fila (tamanho 1)
+      const t0 = Date.now();
+      const overflow = await extractTextFromImage(buf); // fila cheia — descarta sem esperar
+      expect(overflow).toBe("");
+      expect(Date.now() - t0).toBeLessThan(50);
+      await Promise.all([running, queued]); // drena o resto pra não vazar entre testes
+    } finally {
+      process.env.PATH = origPath;
+      delete process.env.MOD_OCR_MAX_CONCURRENT;
+      delete process.env.MOD_OCR_MAX_QUEUE;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("banUser / timeoutUser", () => {
   it("banUser chama banChatMember com o chat e usuário certos", async () => {
     const calls = [];
