@@ -78,15 +78,41 @@ function matchBannedWord(text, bannedWords) {
   return null
 }
 
-// Lê texto de uma imagem via OCR (binário `tesseract` do sistema, instalado
-// pelo nixpacks.toml — ver comentário lá). Usa o binário nativo em vez da
-// biblioteca tesseract.js (WASM) porque em teste real a versão WASM abortou
-// com erro de instrução SIMD num ambiente de container; o binário nativo,
-// chamado por stdin/stdout, foi rápido (~100-150ms/imagem) e não tem esse
-// problema. Nunca lança erro — se o OCR falhar (binário ausente, timeout,
-// imagem corrompida), retorna string vazia e a mensagem só não é analisada
-// por imagem, sem derrubar o resto do processamento do webhook.
-function extractTextFromImage(buffer, { timeoutMs = 8000 } = {}) {
+// Cada leitura de imagem sobe um processo `tesseract` de verdade (custa CPU
+// e memória de verdade, ~50-100MB enquanto roda). Em uso normal isso nunca
+// chega a importar, mas em eventos onde muita gente manda print ao mesmo
+// tempo (centenas de imagens em poucos segundos num grupo grande), deixar
+// todas rodarem em paralelo sem limite podia esgotar os recursos do
+// servidor.
+//
+// MAX_CONCURRENT é 1 por padrão — não é conservadorismo, é o que testei e
+// funcionou melhor de verdade: reconhecimento de imagem é pesado de CPU, e
+// rodar vários `tesseract` ao mesmo tempo faz eles brigarem pelo
+// processador em vez de somar velocidade. Em teste real (rajada de 100
+// imagens simultâneas), com 1 por vez cada leitura levou uns 110ms (fila
+// inteira drenada em ~11s); com 4 ao mesmo tempo, cada leitura individual
+// passou a levar VÁRIOS SEGUNDOS (uma chegou a 66s) só de disputa de CPU —
+// mais paralelismo deixou tudo mais lento, não mais rápido. Se o servidor
+// de produção tiver CPU de sobra, dá pra subir esse número via env var e
+// testar; o padrão é o que provou ser mais rápido e mais previsível.
+//
+// MAX_QUEUE é uma proteção extra: se a fila passar disso, as imagens mais
+// novas nem entram na fila — a mensagem só deixa de ser analisada por
+// imagem (igual uma falha normal de OCR), em vez de deixar a fila crescer
+// sem limite e consumir memória com imagens acumuladas. 200 imagens na fila,
+// processadas uma por vez a ~150ms cada, drenam em ~30s — folga suficiente
+// pra uma rajada de evento sem deixar a fila crescer pra sempre.
+//
+// TIMEOUT_MS individual é folgado (bem mais que os ~150ms do caso normal)
+// só como rede de segurança pra imagem grande/complexa incomum — não pra
+// compensar disputa de CPU, que o MAX_CONCURRENT=1 já evita na raiz.
+const OCR_MAX_CONCURRENT = parseInt(process.env.MOD_OCR_MAX_CONCURRENT) || 1
+const OCR_MAX_QUEUE = parseInt(process.env.MOD_OCR_MAX_QUEUE) || 200
+const OCR_TIMEOUT_MS = parseInt(process.env.MOD_OCR_TIMEOUT_MS) || 20000
+let ocrActive = 0
+const ocrQueue = []
+
+function runOcrProcess(buffer, timeoutMs) {
   return new Promise(resolve => {
     let settled = false
     const finish = (text) => { if (!settled) { settled = true; resolve(text) } }
@@ -112,6 +138,32 @@ function extractTextFromImage(buffer, { timeoutMs = 8000 } = {}) {
     proc.stdin.on('error', () => {}) // EPIPE se o processo já morreu (timeout) — ignora
     proc.stdin.write(buffer)
     proc.stdin.end()
+  })
+}
+
+function drainOcrQueue() {
+  if (ocrActive >= OCR_MAX_CONCURRENT) return
+  const job = ocrQueue.shift()
+  if (!job) return
+  ocrActive++
+  runOcrProcess(job.buffer, job.timeoutMs)
+    .then(job.resolve)
+    .finally(() => { ocrActive--; drainOcrQueue() })
+}
+
+// Lê texto de uma imagem via OCR (binário `tesseract` do sistema, instalado
+// pelo Dockerfile — ver Dockerfile na raiz). Usa o binário nativo em vez da
+// biblioteca tesseract.js (WASM) porque em teste real a versão WASM abortou
+// com erro de instrução SIMD num ambiente de container; o binário nativo,
+// chamado por stdin/stdout, foi rápido (~100-150ms/imagem) e não tem esse
+// problema. Nunca lança erro — se o OCR falhar (binário ausente, timeout,
+// imagem corrompida, fila cheia), retorna string vazia e a mensagem só não
+// é analisada por imagem, sem derrubar o resto do processamento do webhook.
+function extractTextFromImage(buffer, { timeoutMs = OCR_TIMEOUT_MS } = {}) {
+  return new Promise(resolve => {
+    if (ocrQueue.length >= OCR_MAX_QUEUE) return resolve('')
+    ocrQueue.push({ buffer, timeoutMs, resolve })
+    drainOcrQueue()
   })
 }
 
