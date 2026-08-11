@@ -5,7 +5,10 @@ import {
 } from 'lucide-react'
 import { DeskPetPanel } from '../components/DeskPetPanel'
 
-function Toggle({ checked, onChange }) {
+// Peças reaproveitadas pela aba Configurações da visão DisparosAdm (ver
+// Groups.jsx) — só o subconjunto que faz sentido lá é exportado daqui, pra
+// não duplicar esses componentes de UI.
+export function Toggle({ checked, onChange }) {
   return (
     <button
       type="button"
@@ -25,7 +28,7 @@ function Toggle({ checked, onChange }) {
   )
 }
 
-function Select({ value, onChange, options }) {
+export function Select({ value, onChange, options }) {
   return (
     <select
       className="input"
@@ -40,14 +43,14 @@ function Select({ value, onChange, options }) {
   )
 }
 
-function SettingCard({ icon: Icon, title, description, control }) {
+export function SettingCard({ icon: Icon, title, description, control }) {
   return (
     <div style={{
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-      padding: '16px 18px', borderRadius: 10, background: 'var(--bg2)',
+      flexWrap: 'wrap', padding: '16px 18px', borderRadius: 10, background: 'var(--bg2)',
       border: '1px solid var(--border)', minHeight: 76,
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 200, flex: '1 1 200px' }}>
         <div style={{
           width: 34, height: 34, borderRadius: 8, background: 'var(--bg3)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
@@ -66,7 +69,7 @@ function SettingCard({ icon: Icon, title, description, control }) {
   )
 }
 
-function TextInput({ value, onChange, placeholder }) {
+export function TextInput({ value, onChange, placeholder }) {
   return (
     <input
       className="input"
@@ -80,7 +83,7 @@ function TextInput({ value, onChange, placeholder }) {
   )
 }
 
-function SectionTitle({ children }) {
+export function SectionTitle({ children }) {
   return (
     <div style={{
       fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase',
@@ -91,13 +94,13 @@ function SectionTitle({ children }) {
   )
 }
 
-const GRID_STYLE = {
+export const GRID_STYLE = {
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
   gap: 12,
 }
 
-function requestNotificationPermission(enable, updateSetting) {
+export function requestNotificationPermission(enable, updateSetting) {
   if (!enable) {
     updateSetting('browserNotifications', false)
     return
