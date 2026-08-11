@@ -374,6 +374,51 @@ describe("moderação — bots e grupos", () => {
         expect(bots.length).toBe(0);
       });
   });
+
+  // getModBot/getModGroupByChatId são chamados a cada mensagem recebida no
+  // webhook — cache curto evita duas idas ao banco por mensagem à toa num
+  // grupo movimentado. O teste mexe direto na tabela fake (por fora da API)
+  // pra provar que uma segunda leitura dentro do TTL usa o cache (não vê a
+  // mudança), e que qualquer escrita pela própria API invalida na hora.
+  it("getModBot usa cache dentro do TTL, sem reconsultar o banco", () => {
+    const tables = {};
+    const db = loadDbWith(tables);
+    return db.createModBot({ token: "tok1", username: "original", webhookSecret: "s1" })
+      .then((bot) => {
+        return db.getModBot(bot.id).then((first) => {
+          expect(first.username).toBe("original");
+          // Troca a linha por um objeto NOVO (não muta o mesmo objeto em
+          // memória — se mutasse in-place, o teste passaria mesmo se o
+          // cache não existisse, já que a referência cacheada seria a
+          // mesma). Simula uma escrita concorrente por fora da API.
+          const idx = tables.dops_mod_bots.findIndex((r) => r.id === bot.id);
+          tables.dops_mod_bots[idx] = { ...tables.dops_mod_bots[idx], username: "mudou_por_fora" };
+          return db.getModBot(bot.id);
+        });
+      })
+      .then((second) => {
+        expect(second.username).toBe("original"); // veio do cache, não da tabela mudada
+      });
+  });
+
+  it("deleteModBot limpa o cache — próxima leitura não traz dado fantasma", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.getModBot(bot.id).then(() => bot)) // popula o cache
+      .then((bot) => db.deleteModBot(bot.id).then(() => bot.id))
+      .then((id) => db.getModBot(id))
+      .then((found) => expect(found).toBeNull());
+  });
+
+  it("updateModGroup limpa o cache — getModGroupByChatId reflete a mudança na hora", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
+      .then((group) => db.getModGroupByChatId(group.mod_bot_id, group.chat_id).then(() => group)) // popula o cache
+      .then((group) => db.updateModGroup(group.id, { bannedWords: ["a", "b"] }).then(() => group))
+      .then((group) => db.getModGroupByChatId(group.mod_bot_id, group.chat_id))
+      .then((found) => expect(found.banned_words).toEqual(["a", "b"]));
+  });
 });
 
 describe("moderação — alertas (flags)", () => {
