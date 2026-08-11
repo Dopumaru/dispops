@@ -2729,7 +2729,7 @@ async function getPendingFlagsForUser(groupId, senderUserId) {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_mod_flags")
-    .select("id, matched_word")
+    .select("id, matched_word, created_at")
     .eq("group_id", groupId)
     .eq("sender_user_id", String(senderUserId))
     .eq("status", "pending");

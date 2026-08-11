@@ -357,6 +357,9 @@ describe("moderação — bots e grupos", () => {
       db.createModFlag({ groupId: "g1", senderUserId: 222, messageText: "c", matchedWord: "pix" }),
     ]).then(() => db.getPendingFlagsForUser("g1", 111)).then((flags) => {
       expect(flags.map((f) => f.matched_word).sort()).toEqual(["golpe", "spam"]);
+      // created_at precisa vir junto — é o que o aviso de banimento usa pra
+      // informar quando a mensagem que motivou a ação foi enviada.
+      expect(flags.every((f) => !!f.created_at)).toBe(true);
     });
   });
 
