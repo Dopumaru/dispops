@@ -3,7 +3,7 @@
 // backend): tabelas, rotas e estado próprios, nenhuma dependência de
 // Campaigns/Scheduled além de componentes de UI genéricos já reutilizados
 // em várias páginas (MsgEditor, ComplianceWarning, LinkUrlInput, etc).
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { api } from '../lib/api'
 import { Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
@@ -368,16 +368,36 @@ function ModerationPanel({ toast }) {
   const [newGroupBotId, setNewGroupBotId] = useState('')
   const [newGroupChatId, setNewGroupChatId] = useState('')
   const [newGroupWords, setNewGroupWords] = useState('')
-  const [newGroupNotifyChatId, setNewGroupNotifyChatId] = useState('')
+  const [newGroupNotifyChatIds, setNewGroupNotifyChatIds] = useState('')
   const [addingModGroup, setAddingModGroup] = useState(false)
   const [deletingModGroupId, setDeletingModGroupId] = useState(null)
   const [editingWordsId, setEditingWordsId] = useState(null)
   const [editingWordsValue, setEditingWordsValue] = useState('')
+  const [editingNotifyId, setEditingNotifyId] = useState(null)
+  const [editingNotifyValue, setEditingNotifyValue] = useState('')
 
   const [pendingFlags, setPendingFlags] = useState([])
   const [resolvedFlags, setResolvedFlags] = useState([])
   const [flagsLoading, setFlagsLoading] = useState(true)
   const [resolvingFlagId, setResolvingFlagId] = useState(null)
+
+  // Agrupa por (grupo, pessoa) — evita uma linha por mensagem quando a
+  // mesma pessoa dispara vários alertas seguidos, o que em grupo grande
+  // ficava confuso. As ações (banir/timeout/dispensar) agem sobre o
+  // conjunto inteiro dessa pessoa nesse grupo (o backend já resolve todas
+  // as ocorrências pendentes dela de uma vez, ver resolvePendingFlagsForUser).
+  const groupedPendingFlags = useMemo(() => {
+    const clusters = new Map()
+    for (const flag of pendingFlags) {
+      const key = `${flag.group_id}:${flag.sender_user_id}`
+      if (!clusters.has(key)) clusters.set(key, [])
+      clusters.get(key).push(flag)
+    }
+    return Array.from(clusters.values()).map(flags => ({
+      key: `${flags[0].group_id}:${flags[0].sender_user_id}`,
+      flags: flags.sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
+    }))
+  }, [pendingFlags])
 
   useEffect(() => {
     loadModBots()
@@ -431,11 +451,12 @@ function ModerationPanel({ toast }) {
     e.preventDefault()
     if (!newGroupBotId || !newGroupChatId.trim()) { toast('Selecione o bot de moderação e informe o chat_id', 'err'); return }
     const words = newGroupWords.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
+    const notifyChatIds = newGroupNotifyChatIds.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
     setAddingModGroup(true)
     try {
-      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatId: newGroupNotifyChatId.trim() || undefined })
+      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatIds })
       toast('Grupo cadastrado pra moderação', 'ok')
-      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatId('')
+      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatIds('')
       loadModGroups()
     } catch (e) { toast(e.message, 'err') }
     finally { setAddingModGroup(false) }
@@ -467,19 +488,43 @@ function ModerationPanel({ toast }) {
     } catch (e) { toast(e.message, 'err') }
   }
 
-  async function resolveFlag(flag, action) {
+  function startEditNotify(group) {
+    setEditingNotifyId(group.id)
+    setEditingNotifyValue((group.notify_chat_ids?.length ? group.notify_chat_ids : (group.notify_chat_id ? [group.notify_chat_id] : [])).join(', '))
+  }
+
+  async function saveNotify(group) {
+    const notifyChatIds = editingNotifyValue.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
+    try {
+      await api.updateModGroup(group.id, { notifyChatIds })
+      toast('Lista de destinatários atualizada', 'ok')
+      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, notify_chat_ids: notifyChatIds } : g))
+      setEditingNotifyId(null)
+    } catch (e) { toast(e.message, 'err') }
+  }
+
+  // clusterSize: quantas mensagens estão agrupadas nessa pessoa/grupo na
+  // tela — só pra deixar a confirmação clara antes de chamar a API (que já
+  // resolve todas de qualquer forma, ver resolvePendingFlagsForUser).
+  async function resolveFlag(flag, action, clusterSize = 1) {
     const labels = { ban: 'banir', timeout: 'dar timeout de 1h em', dismiss: 'dispensar (sem ação)' }
-    if (!window.confirm(`Confirma: ${labels[action]} ${flag.sender_username || flag.sender_user_id}?`)) return
+    const who = flag.sender_username || flag.sender_user_id
+    const confirmMsg = clusterSize > 1
+      ? `Confirma: ${labels[action]} ${who}? Isso resolve as ${clusterSize} mensagens dela mostradas aqui de uma vez.`
+      : `Confirma: ${labels[action]} ${who}?`
+    if (!window.confirm(confirmMsg)) return
     setResolvingFlagId(flag.id)
     try {
       let resolvedCount = 1
-      if (action === 'ban') { const d = await api.banModFlag(flag.id); resolvedCount = d.resolvedCount || 1 }
-      else if (action === 'timeout') await api.timeoutModFlag(flag.id, 60)
-      else await api.dismissModFlag(flag.id)
+      if (action === 'ban') resolvedCount = (await api.banModFlag(flag.id)).resolvedCount || 1
+      else if (action === 'timeout') resolvedCount = (await api.timeoutModFlag(flag.id, 60)).resolvedCount || 1
+      else resolvedCount = (await api.dismissModFlag(flag.id)).resolvedCount || 1
+
+      const verbPast = { ban: 'Banido', timeout: 'Timeout aplicado', dismiss: 'Dispensado' }[action]
       toast(
-        action === 'ban' && resolvedCount > 1
-          ? `Banido — ${resolvedCount} alertas dessa pessoa resolvidos de uma vez`
-          : 'Ação registrada',
+        resolvedCount > 1
+          ? `${verbPast} — ${resolvedCount} alertas dessa pessoa resolvidos de uma vez`
+          : `${verbPast}`,
         'ok'
       )
       loadFlags()
@@ -516,25 +561,34 @@ function ModerationPanel({ toast }) {
               <div className="empty"><ShieldAlert size={28} /><div className="empty-title">Nenhum alerta pendente</div></div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {pendingFlags.map(flag => {
-                  const group = modGroups.find(g => g.id === flag.group_id)
-                  const busy = resolvingFlagId === flag.id
+                {groupedPendingFlags.map(({ key, flags }) => {
+                  const first = flags[0]
+                  const group = modGroups.find(g => g.id === first.group_id)
+                  const busy = resolvingFlagId === first.id
+                  const words = [...new Set(flags.map(f => f.matched_word))]
                   return (
-                    <div key={flag.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+                    <div key={key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-                            <span className="badge badge-red">{flag.matched_word}</span>
-                            <span style={{ fontSize: 12, fontWeight: 600 }}>{flag.sender_username || flag.sender_user_id}</span>
+                            {words.map(w => <span key={w} className="badge badge-red">{w}</span>)}
+                            <span style={{ fontSize: 12, fontWeight: 600 }}>{first.sender_username || first.sender_user_id}</span>
                             <span style={{ fontSize: 11, color: 'var(--muted)' }}>em {group?.title || group?.chat_id || 'grupo'}</span>
-                            <span style={{ fontSize: 11, color: 'var(--muted2)' }}>· {new Date(flag.created_at).toLocaleString('pt-BR')}</span>
+                            {flags.length > 1 && <span className="badge badge-gray">{flags.length} mensagens</span>}
                           </div>
-                          <div style={{ fontSize: 13, color: 'var(--muted)', wordBreak: 'break-word' }}>{flag.message_text}</div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
+                            {flags.map(f => (
+                              <div key={f.id} style={{ fontSize: 13, color: 'var(--muted)', wordBreak: 'break-word' }}>
+                                <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{new Date(f.created_at).toLocaleString('pt-BR')} — </span>
+                                {f.message_text}
+                              </div>
+                            ))}
+                          </div>
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                          <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'ban')}><Ban size={12} /> Banir</button>
-                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'timeout')}><TimerOff size={12} /> Timeout 1h</button>
-                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(flag, 'dismiss')}><Check size={12} /> Dispensar</button>
+                          <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => resolveFlag(first, 'ban', flags.length)}><Ban size={12} /> Banir</button>
+                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(first, 'timeout', flags.length)}><TimerOff size={12} /> Timeout 1h</button>
+                          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => resolveFlag(first, 'dismiss', flags.length)}><Check size={12} /> Dispensar</button>
                         </div>
                       </div>
                     </div>
@@ -586,9 +640,9 @@ function ModerationPanel({ toast }) {
                 {modBots.map(b => <option key={b.id} value={b.id}>@{b.username || b.name}</option>)}
               </select>
               <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id do grupo (-100...)" value={newGroupChatId} onChange={e => setNewGroupChatId(e.target.value)} />
-              <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id pra notificar (opcional)" value={newGroupNotifyChatId} onChange={e => setNewGroupNotifyChatId(e.target.value)} />
             </div>
             <textarea className="input" rows={2} placeholder="Palavras proibidas, separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
+            <textarea className="input" rows={2} placeholder="chat_ids pra notificar (opcional, um por linha ou separados por vírgula)" value={newGroupNotifyChatIds} onChange={e => setNewGroupNotifyChatIds(e.target.value)} />
             <button className="btn btn-primary" type="submit" disabled={addingModGroup} style={{ alignSelf: 'flex-start' }}>
               <Plus size={14} /> {addingModGroup ? 'Cadastrando...' : 'Cadastrar grupo'}
             </button>
@@ -617,6 +671,25 @@ function ModerationPanel({ toast }) {
                           Palavras: {(group.banned_words || []).length ? group.banned_words.join(', ') : <em>nenhuma cadastrada</em>}
                         </span>
                         <button className="btn btn-ghost btn-sm" onClick={() => startEditWords(group)}>Editar</button>
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    {editingNotifyId === group.id ? (
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input className="input" style={{ flex: 1 }} value={editingNotifyValue} onChange={e => setEditingNotifyValue(e.target.value)} />
+                        <button className="btn btn-primary btn-sm" onClick={() => saveNotify(group)}>Salvar</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setEditingNotifyId(null)}><X size={12} /></button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          Notifica: {(() => {
+                            const ids = group.notify_chat_ids?.length ? group.notify_chat_ids : (group.notify_chat_id ? [group.notify_chat_id] : [])
+                            return ids.length ? ids.join(', ') : <em>nenhum destinatário</em>
+                          })()}
+                        </span>
+                        <button className="btn btn-ghost btn-sm" onClick={() => startEditNotify(group)}>Editar</button>
                       </div>
                     )}
                   </div>

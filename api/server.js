@@ -3116,7 +3116,7 @@ app.get('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.post('/api/moderation/groups', requireAuth, async (req, res) => {
   try {
-    const { modBotId, chatId, bannedWords, notifyChatId } = req.body
+    const { modBotId, chatId, bannedWords, notifyChatIds } = req.body
     if (!modBotId || !chatId) return res.status(400).json({ ok: false, error: 'modBotId e chatId obrigatórios' })
 
     const modBot = await db.getModBot(modBotId)
@@ -3129,7 +3129,9 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
 
     const group = await db.createModGroup({
       modBotId, chatId: String(chatId), title: chat.title || null,
-      bannedWords: Array.isArray(bannedWords) ? bannedWords : [], notifyChatId, createdBy: getOperator(req),
+      bannedWords: Array.isArray(bannedWords) ? bannedWords : [],
+      notifyChatIds: Array.isArray(notifyChatIds) ? notifyChatIds : [],
+      createdBy: getOperator(req),
     })
     log.ok('API', 'Grupo cadastrado pra moderação', { titulo: chat.title })
     return res.json({ ok: true, group })
@@ -3142,8 +3144,8 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   try {
-    const { bannedWords, notifyChatId } = req.body
-    await db.updateModGroup(req.params.id, { bannedWords, notifyChatId })
+    const { bannedWords, notifyChatIds } = req.body
+    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/moderation/groups/:id', { erro: e.message })
@@ -3184,6 +3186,11 @@ async function resolveFlagWithAction(req, res, action) {
 
     if (!flag.sender_user_id) return res.status(400).json({ ok: false, error: 'Esse alerta não tem um usuário identificado pra agir' })
 
+    // Coleta ANTES de resolver — depois de resolvido não dá mais pra buscar
+    // como "pending", e é isso que vira o motivo explicado na notificação.
+    const pendingForUser = await db.getPendingFlagsForUser(flag.group_id, flag.sender_user_id)
+    const reasonWords = [...new Set(pendingForUser.map(f => f.matched_word).filter(Boolean))]
+
     if (action === 'ban') {
       await banUser(modBot.token, group.chat_id, flag.sender_user_id)
     } else if (action === 'timeout') {
@@ -3192,15 +3199,24 @@ async function resolveFlagWithAction(req, res, action) {
     }
 
     const resolvedBy = getOperator(req)
-    let resolvedCount = 1
+    // A tela agrupa os alertas por pessoa (ver ModerationPanel) e mostra um
+    // botão só pra cada ação — então agir aqui sempre resolve TODAS as
+    // ocorrências pendentes dessa pessoa nesse grupo, não só o alerta que
+    // originou a chamada. Faz sentido pras três ações: banido = removido do
+    // grupo, timeout = a pessoa já não fala mais, dispensado = o operador
+    // olhou o conjunto e decidiu que não era o caso.
+    const statusByAction = { ban: 'banned', timeout: 'timeout', dismiss: 'dismissed' }
+    const resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: statusByAction[action], resolvedBy })
 
-    if (action === 'ban') {
-      // Banido = removido do grupo — qualquer outro alerta pendente dessa
-      // mesma pessoa nesse grupo vira ruído, resolve tudo de uma vez em vez
-      // de deixar o operador clicando um por um em cada ocorrência antiga.
-      resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: 'banned', resolvedBy })
-    } else {
-      await db.resolveModFlag(flag.id, { status: action === 'dismiss' ? 'dismissed' : action, resolvedBy })
+    const notifyIds = db.resolveNotifyChatIds(group)
+    if (action === 'ban' && notifyIds.length) {
+      const tgBot = new TelegramBot(modBot.token, { polling: false })
+      const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
+      const motivo = reasonWords.length ? reasonWords.map(w => `"${w}"`).join(', ') : `"${flag.matched_word}"`
+      const text = `🚫 Usuário banido\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}`
+      for (const chatId of notifyIds) {
+        await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar banimento', { erro: e.message, chat_id: chatId }))
+      }
     }
 
     log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id, alertas_resolvidos: resolvedCount })
@@ -3256,13 +3272,18 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     })
     log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched })
 
-    if (group.notify_chat_id) {
+    // Um mesmo bot de moderação pode cuidar de vários grupos, e um mesmo
+    // destinatário pode receber aviso de mais de um grupo — por isso o
+    // grupo e o motivo (palavra) vêm sempre explícitos na mensagem, nunca
+    // "adivinháveis" pelo contexto de quem está lendo.
+    const notifyIds = db.resolveNotifyChatIds(group)
+    if (notifyIds.length) {
       const tgBot = new TelegramBot(modBot.token, { polling: false })
       const who = msg.from?.username ? `@${msg.from.username}` : (msg.from?.first_name || 'alguém')
-      await tgBot.sendMessage(
-        group.notify_chat_id,
-        `⚠️ Palavra "${matched}" detectada em ${group.title || group.chat_id}, enviada por ${who}:\n\n"${msg.text.slice(0, 300)}"`
-      ).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message }))
+      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"\nMensagem: "${msg.text.slice(0, 300)}"`
+      for (const chatId of notifyIds) {
+        await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
+      }
     }
   } catch (e) {
     log.error('API', 'POST /webhook/moderation/:modBotId', { erro: e.message })

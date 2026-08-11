@@ -228,16 +228,34 @@ describe("moderação — bots e grupos", () => {
       .then((found) => expect(found.title).toBe("Grupo X"));
   });
 
-  it("updateModGroup atualiza a lista de palavras e o chat de notificação", () => {
+  it("updateModGroup atualiza a lista de palavras e a lista de chats pra notificar", () => {
     const db = loadDbWith({});
     return db.createModBot({ token: "tok1", webhookSecret: "s1" })
       .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
-      .then((group) => db.updateModGroup(group.id, { bannedWords: ["a", "b"], notifyChatId: "123" }).then(() => group.id))
+      .then((group) => db.updateModGroup(group.id, { bannedWords: ["a", "b"], notifyChatIds: ["123", "456"] }).then(() => group.id))
       .then((id) => db.getModGroup(id))
       .then((group) => {
         expect(group.banned_words).toEqual(["a", "b"]);
-        expect(group.notify_chat_id).toBe("123");
+        expect(group.notify_chat_ids).toEqual(["123", "456"]);
       });
+  });
+
+  it("resolveNotifyChatIds prioriza a lista nova, com fallback pro campo antigo", () => {
+    const db = loadDbWith({});
+    expect(db.resolveNotifyChatIds({ notify_chat_ids: ["1", "2"], notify_chat_id: "3" })).toEqual(["1", "2"]);
+    expect(db.resolveNotifyChatIds({ notify_chat_ids: [], notify_chat_id: "3" })).toEqual(["3"]);
+    expect(db.resolveNotifyChatIds({})).toEqual([]);
+  });
+
+  it("getPendingFlagsForUser traz só as palavras pendentes dessa pessoa nesse grupo", () => {
+    const db = loadDbWith({});
+    return Promise.all([
+      db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "a", matchedWord: "spam" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "b", matchedWord: "golpe" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 222, messageText: "c", matchedWord: "pix" }),
+    ]).then(() => db.getPendingFlagsForUser("g1", 111)).then((flags) => {
+      expect(flags.map((f) => f.matched_word).sort()).toEqual(["golpe", "spam"]);
+    });
   });
 
   it("deleteModGroup e deleteModBot removem os registros", () => {
