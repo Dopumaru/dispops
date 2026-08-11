@@ -788,19 +788,19 @@ function ModerationPanel({ toast, settings }) {
                           </div>
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-                              <span style={{ fontSize: 13, fontWeight: 600 }}>{who}</span>
-                              <span style={{ fontSize: 11, color: 'var(--muted)' }}>em {group?.title || group?.chat_id || 'grupo'}</span>
+                              <span style={{ fontSize: 14, fontWeight: 600 }}>{who}</span>
+                              <span style={{ fontSize: 12.5, color: 'var(--text2)' }}>em {group?.title || group?.chat_id || 'grupo'}</span>
                               {isFresh && <span className="badge badge-blue">novo</span>}
                               {flags.length > 1 && <span className="badge badge-gray">{flags.length} mensagens</span>}
-                              <span style={{ fontSize: 11, color: 'var(--muted2)' }}>· {timeAgo(first.created_at)}</span>
+                              <span style={{ fontSize: 12.5, color: 'var(--text2)' }}>· {timeAgo(first.created_at)}</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
                               {words.map(w => <span key={w} className="badge badge-red">{w}</span>)}
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 120, overflowY: 'auto' }}>
                               {flags.map(f => (
-                                <div key={f.id} style={{ fontSize: 13, color: 'var(--muted)', wordBreak: 'break-word' }}>
-                                  <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{new Date(f.created_at).toLocaleString('pt-BR')} — </span>
+                                <div key={f.id} style={{ fontSize: 14, color: 'var(--text)', wordBreak: 'break-word' }}>
+                                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{new Date(f.created_at).toLocaleString('pt-BR')} — </span>
                                   {f.message_text}
                                 </div>
                               ))}
