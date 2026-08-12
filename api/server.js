@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3322,6 +3322,26 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     // que decide se a exclusão automática entra em jogo ou não.
     const flagWords = [...(group.banned_words || []), ...(group.auto_delete_words || [])]
     if (!flagWords.length) return
+
+    // Admin e dono do grupo NUNCA são alvo de moderação — nem alerta, nem
+    // exclusão automática, nem ban/timeout (que nem chegam a ser possíveis,
+    // já que sem alerta não tem o que resolver). Checado antes do OCR de
+    // propósito, pra não gastar CPU lendo imagem de quem nunca vai ser
+    // moderado de qualquer jeito. Post anônimo "como o grupo" (recurso só
+    // disponível pra admin) é reconhecido na hora, sem precisar confirmar
+    // via API — sender_chat igual ao próprio chat só acontece nesse caso.
+    // Se a confirmação via API falhar (erro de rede, por exemplo), cai pro
+    // comportamento de sempre — modera normalmente, não é um risco NOVO,
+    // só deixa de dar a isenção extra dessa vez específica.
+    const isAnonymousAdminPost = msg.sender_chat?.id === msg.chat.id
+    if (isAnonymousAdminPost) return
+    if (msg.from?.id) {
+      try {
+        if (await isGroupAdminOrOwner(modBot.token, msg.chat.id, msg.from.id)) return
+      } catch (e) {
+        log.error('API', 'Erro ao checar se remetente é admin/dono do grupo — moderando normalmente', { erro: e.message })
+      }
+    }
 
     // Foto: baixa o arquivo (maior resolução, último item do array — Telegram
     // já manda em ordem crescente) e roda OCR nela. Erro de download/OCR aqui
