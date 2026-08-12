@@ -2502,7 +2502,16 @@ async function deleteGroup(id) {
   if (error) console.error("❌ deleteGroup:", error.message);
 }
 
-async function createGroupSend({ botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode, scheduledAt, createdBy }) {
+// isRecurring/recurrence*: mesmo modelo do disparo individual (dops_scheduled)
+// — uma ocorrência "pending" por vez, a próxima só é criada quando essa roda
+// (ver createNextGroupSendOccurrence, chamada pelo CRON em runGroupSends).
+// recurringParentId aponta pra ocorrência raiz da série, pra dar pra
+// cancelar a série inteira mesmo chamando com o id de uma ocorrência
+// gerada automaticamente (ver cancelGroupSendSeries).
+async function createGroupSend({
+  botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode, scheduledAt, createdBy,
+  isRecurring, recurrenceType, recurrenceTime, recurrenceDays, recurrenceEndDate, recurringParentId,
+}) {
   if (!enabled()) return null;
   const { data, error } = await db()
     .from("dops_group_sends")
@@ -2518,10 +2527,46 @@ async function createGroupSend({ botId, groupIds, message, fileUrl, fileType, ca
       status:       scheduledAt ? "pending" : "running",
       scheduled_at: scheduledAt || null,
       created_by:   createdBy || null,
+      is_recurring:        !!isRecurring,
+      recurrence_type:     recurrenceType || null,
+      recurrence_time:     recurrenceTime || null,
+      recurrence_days:     recurrenceDays?.length ? recurrenceDays : null,
+      recurrence_end_date: recurrenceEndDate || null,
+      recurring_parent_id: recurringParentId || null,
     })
     .select()
     .single();
   if (error) throw error;
+  return data;
+}
+
+// Chamada pelo CRON depois que uma ocorrência recorrente RODA (sucesso ou
+// falha — igual ao disparo individual, a série continua mesmo se uma
+// ocorrência falhar, ver runGroupSends). Usa a mesma matemática de data já
+// usada pros disparos individuais (nextRecurrenceDate), pra não duplicar
+// esse cálculo (fuso BRT, dia da semana, etc.) numa segunda versão.
+async function createNextGroupSendOccurrence(gs) {
+  if (!enabled() || !gs?.is_recurring) return null;
+  const nextAt = nextRecurrenceDate(gs.scheduled_at, gs.recurrence_type, gs.recurrence_time, gs.recurrence_days);
+  if (!nextAt) return null;
+  if (gs.recurrence_end_date && nextAt >= new Date(gs.recurrence_end_date)) return null;
+
+  const { data, error } = await db()
+    .from("dops_group_sends")
+    .insert({
+      bot_id: gs.bot_id, group_ids: gs.group_ids, message: gs.message,
+      file_url: gs.file_url, file_type: gs.file_type, caption: gs.caption,
+      buttons: gs.buttons, parse_mode: gs.parse_mode,
+      status: "pending", scheduled_at: nextAt.toISOString(),
+      is_recurring: true, recurrence_type: gs.recurrence_type,
+      recurrence_time: gs.recurrence_time, recurrence_days: gs.recurrence_days,
+      recurrence_end_date: gs.recurrence_end_date,
+      recurring_parent_id: gs.recurring_parent_id || gs.id,
+      created_by: gs.created_by,
+    })
+    .select()
+    .single();
+  if (error) { console.error("❌ createNextGroupSendOccurrence:", error.message); return null; }
   return data;
 }
 
@@ -2582,6 +2627,21 @@ async function cancelGroupSend(id, canceledBy) {
     .eq("id", id)
     .eq("status", "pending"); // só cancela o que ainda não começou a rodar
   if (error) console.error("❌ cancelGroupSend:", error.message);
+}
+
+// Cancela a série inteira, não só a ocorrência atual — rootId pode ser tanto
+// o id da ocorrência original quanto o de uma já gerada automaticamente
+// (ambas têm o mesmo "significado" de série pro operador). Como só existe
+// uma ocorrência "pending" por vez nesse modelo (a próxima só nasce quando a
+// atual roda), duas idas ao banco (por id, por recurring_parent_id) cobrem
+// os dois jeitos de chegar nela sem precisar de OR entre colunas.
+async function cancelGroupSendSeries(rootId, canceledBy) {
+  if (!enabled()) return;
+  const patch = { status: "canceled", canceled_by: canceledBy || null, updated_at: new Date().toISOString() };
+  const { error: e1 } = await db().from("dops_group_sends").update(patch).eq("id", rootId).eq("status", "pending");
+  if (e1) console.error("❌ cancelGroupSendSeries (id):", e1.message);
+  const { error: e2 } = await db().from("dops_group_sends").update(patch).eq("recurring_parent_id", rootId).eq("status", "pending");
+  if (e2) console.error("❌ cancelGroupSendSeries (parent):", e2.message);
 }
 
 // ── Moderação de grupos ────────────────────────────────────────────────────────────────────
@@ -2834,7 +2894,7 @@ module.exports = {
   // grupos do Telegram (isolado do resto)
   listGroups, createGroup, getGroup, getGroupsByIds, deleteGroup,
   createGroupSend, getGroupSend, getPendingGroupSends, getActiveGroupSends, getGroupSendHistory,
-  updateGroupSendResult, cancelGroupSend,
+  updateGroupSendResult, cancelGroupSend, createNextGroupSendOccurrence, cancelGroupSendSeries,
   // moderação de grupos (isolado do resto)
   createModBot, listModBots, getModBot, deleteModBot,
   createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,

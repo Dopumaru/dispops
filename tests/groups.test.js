@@ -204,6 +204,62 @@ describe("grupos — disparos", () => {
         expect(history[0].message).toBe("concluido");
       });
   });
+
+  it("createGroupSend recorrente grava os campos de recorrência", () => {
+    const db = loadDbWith({});
+    const first = new Date(Date.now() + 3600000).toISOString();
+    return db.createGroupSend({
+      botId: "bot-1", groupIds: ["g1"], message: "aviso diário", scheduledAt: first,
+      isRecurring: true, recurrenceType: "daily", recurrenceTime: "09:00",
+    }).then((gs) => {
+      expect(gs.is_recurring).toBe(true);
+      expect(gs.recurrence_type).toBe("daily");
+      expect(gs.recurrence_time).toBe("09:00");
+    });
+  });
+
+  it("createNextGroupSendOccurrence cria a próxima ocorrência ligada à série", () => {
+    const db = loadDbWith({});
+    const first = new Date("2026-01-05T12:00:00.000Z").toISOString(); // segunda-feira
+    return db.createGroupSend({
+      botId: "bot-1", groupIds: ["g1", "g2"], message: "aviso semanal", scheduledAt: first,
+      isRecurring: true, recurrenceType: "weekly", recurrenceTime: "09:00", recurrenceDays: ["1"], // segundas
+    })
+      .then((gs) => db.createNextGroupSendOccurrence(gs))
+      .then((next) => {
+        expect(next).not.toBeNull();
+        expect(next.status).toBe("pending");
+        expect(next.group_ids).toEqual(["g1", "g2"]);
+        expect(next.recurring_parent_id).toBeTruthy();
+        // próxima segunda-feira depois da base
+        expect(new Date(next.scheduled_at).getTime()).toBeGreaterThan(new Date(first).getTime());
+      });
+  });
+
+  it("createNextGroupSendOccurrence respeita a data final da recorrência", () => {
+    const db = loadDbWith({});
+    const first = new Date("2026-01-05T12:00:00.000Z").toISOString();
+    return db.createGroupSend({
+      botId: "bot-1", groupIds: ["g1"], message: "aviso", scheduledAt: first,
+      isRecurring: true, recurrenceType: "daily", recurrenceTime: "09:00",
+      recurrenceEndDate: new Date("2026-01-06T00:00:00.000Z").toISOString(), // acaba antes da próxima ocorrência
+    })
+      .then((gs) => db.createNextGroupSendOccurrence(gs))
+      .then((next) => expect(next).toBeNull());
+  });
+
+  it("cancelGroupSendSeries cancela tanto pela raiz quanto por uma ocorrência gerada", () => {
+    const db = loadDbWith({});
+    const first = new Date("2026-01-05T12:00:00.000Z").toISOString();
+    return db.createGroupSend({
+      botId: "bot-1", groupIds: ["g1"], message: "aviso", scheduledAt: first,
+      isRecurring: true, recurrenceType: "daily", recurrenceTime: "09:00",
+    })
+      .then((root) => db.createNextGroupSendOccurrence(root).then((next) => ({ root, next })))
+      .then(({ root, next }) => db.cancelGroupSendSeries(root.id, "teste").then(() => next.id))
+      .then((nextId) => db.getGroupSend(nextId))
+      .then((next) => expect(next.status).toBe("canceled"));
+  });
 });
 
 describe("sendToGroups", () => {

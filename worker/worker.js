@@ -1409,11 +1409,13 @@ async function runGroupSends() {
         const bot = await db.getBot(gs.bot_id)
         if (!bot) {
           await db.updateGroupSendResult(gs.id, { status: 'failed', sentCount: 0, failedCount: 0 })
+          if (gs.is_recurring) await db.createNextGroupSendOccurrence(gs)
           continue
         }
         const groups = await db.getGroupsByIds(gs.group_ids || [])
         if (!groups.length) {
           await db.updateGroupSendResult(gs.id, { status: 'failed', sentCount: 0, failedCount: 0 })
+          if (gs.is_recurring) await db.createNextGroupSendOccurrence(gs)
           continue
         }
         const { sentCount, failedCount } = await sendToGroups(bot.token, groups, {
@@ -1427,6 +1429,12 @@ async function runGroupSends() {
         log.ok('CRON', 'Disparo agendado pra grupos concluído', {
           id: gs.id.slice(0, 8) + '…', enviados: sentCount, falhas: failedCount,
         })
+        // Série recorrente continua mesmo se essa ocorrência falhou — mesmo
+        // comportamento do disparo individual (ver runScheduledCampaigns).
+        if (gs.is_recurring) {
+          const next = await db.createNextGroupSendOccurrence(gs)
+          if (next) log.ok('CRON', 'Próxima ocorrência de disparo recorrente pra grupos criada', { id: next.id.slice(0, 8) + '…', quando: next.scheduled_at })
+        }
       } catch (e) {
         log.error('CRON', 'Erro ao processar disparo agendado pra grupos', { id: gs.id.slice(0, 8) + '…', erro: e.message })
       }

@@ -8,6 +8,7 @@ import { api } from '../lib/api'
 import {
   Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot,
   MessageSquareWarning, UserX, Radio, SlidersHorizontal, User, Volume2, VolumeX, BellRing,
+  Calendar as CalendarIcon,
 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
@@ -33,6 +34,49 @@ function formatMinutes(minutes) {
   if (minutes < 60) return `${minutes} min`
   if (minutes < 1440) return `${Math.round(minutes / 60)}h`
   return `${Math.round(minutes / 1440)}d`
+}
+
+const RECURRENCE_WEEKDAYS = [
+  { v: '0', l: 'Dom' }, { v: '1', l: 'Seg' }, { v: '2', l: 'Ter' }, { v: '3', l: 'Qua' },
+  { v: '4', l: 'Qui' }, { v: '5', l: 'Sex' }, { v: '6', l: 'Sáb' },
+]
+const BRT_OFFSET_MS = 3 * 60 * 60 * 1000 // BRT = UTC-3
+
+// Mesma matemática (BRT-safe) usada pro disparo individual — refeita aqui
+// isolada porque essa página não importa nada de Scheduled.jsx de propósito
+// (ver comentário no topo do arquivo). Só pra mostrar uma prévia das
+// próximas datas no formulário, antes de salvar — o cálculo "de verdade"
+// que decide quando disparar é feito no backend (nextRecurrenceDate).
+function previewNextGroupOccurrences({ scheduledAt, recurrenceType, recurrenceTime, recurrenceDays, recurrenceEndDate }, count = 3) {
+  if (!scheduledAt || !recurrenceTime) return []
+  const base = new Date(scheduledAt)
+  if (isNaN(base.getTime())) return []
+  const endDate = recurrenceEndDate ? new Date(recurrenceEndDate) : null
+  const [h, m] = recurrenceTime.split(':').map(Number)
+  const days = (recurrenceDays || []).map(d => parseInt(String(d), 10)).filter(d => !isNaN(d))
+  if (recurrenceType === 'weekly' && !days.length) return []
+
+  const results = []
+  let cursorBRT = new Date(base.getTime() - BRT_OFFSET_MS)
+  let safety = 0
+  while (results.length < count && safety < 400) {
+    safety++
+    let nextBRT = null
+    if (recurrenceType === 'daily') {
+      nextBRT = new Date(cursorBRT); nextBRT.setUTCDate(nextBRT.getUTCDate() + 1); nextBRT.setUTCHours(h, m, 0, 0)
+    } else {
+      for (let i = 1; i <= 7; i++) {
+        const c = new Date(cursorBRT); c.setUTCDate(cursorBRT.getUTCDate() + i); c.setUTCHours(h, m, 0, 0)
+        if (days.includes(c.getUTCDay())) { nextBRT = c; break }
+      }
+    }
+    if (!nextBRT) break
+    const next = new Date(nextBRT.getTime() + BRT_OFFSET_MS)
+    if (endDate && next >= endDate) break
+    results.push(next)
+    cursorBRT = nextBRT
+  }
+  return results
 }
 
 function timeAgo(date) {
@@ -112,6 +156,208 @@ function AdmSettingsPanel({ settings, updateSetting }) {
   )
 }
 
+// Paleta de cores por grupo — mesmo esquema de hash usado no calendário de
+// disparos individuais (lá é por bot; aqui, como um envio pode ter vários
+// grupos ao mesmo tempo, a cor é do CONJUNTO de grupos daquele envio, não de
+// um grupo isolado — dois envios pro mesmo conjunto de grupos sempre saem
+// com a mesma cor, o que já é o suficiente pra reconhecer padrões visuais
+// olhando a semana toda).
+const GROUP_CAL_PALETTE = [
+  { bg: 'rgba(59,130,246,0.15)',  color: '#60a5fa' },
+  { bg: 'rgba(139,92,246,0.15)',  color: '#a78bfa' },
+  { bg: 'rgba(16,185,129,0.15)',  color: '#34d399' },
+  { bg: 'rgba(245,158,11,0.15)',  color: '#fbbf24' },
+  { bg: 'rgba(239,68,68,0.15)',   color: '#f87171' },
+  { bg: 'rgba(20,184,166,0.15)',  color: '#2dd4bf' },
+  { bg: 'rgba(249,115,22,0.15)',  color: '#fb923c' },
+  { bg: 'rgba(236,72,153,0.15)',  color: '#f472b6' },
+]
+function groupSetColorIndex(groupIds) {
+  const key = [...(groupIds || [])].sort().join(',')
+  let hash = 5381
+  for (let i = 0; i < key.length; i++) hash = ((hash << 5) + hash) + key.charCodeAt(i)
+  return Math.abs(hash) % GROUP_CAL_PALETTE.length
+}
+
+function calSameDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+// Mesma varredura BRT-safe do preview do formulário, só que dentro de uma
+// janela de datas (a semana visível) em vez de "as próximas N" — usada pra
+// desenhar as ocorrências futuras previstas de cada série recorrente ainda
+// não materializadas como linha própria no banco (a próxima só é criada de
+// verdade quando a atual rodar, ver worker.js).
+function projectGroupOccurrences(list, windowStart, windowEnd) {
+  const projected = []
+  const MAX_MS = 90 * 86400 * 1000
+  const recurringItems = list.filter(s => s.is_recurring && s.status === 'pending')
+  for (const s of recurringItems) {
+    const endDate  = s.recurrence_end_date ? new Date(s.recurrence_end_date) : null
+    const hardStop = new Date(Math.min(windowEnd.getTime(), Date.now() + MAX_MS))
+    const timeStr  = s.recurrence_time || '00:00'
+    const [h, m] = timeStr.split(':').map(Number)
+    let cursorBRT = new Date(new Date(s.scheduled_at).getTime() - BRT_OFFSET_MS)
+    let safety = 0
+    while (safety < 400) {
+      safety++
+      let nextBRT = null
+      if (s.recurrence_type === 'daily') {
+        nextBRT = new Date(cursorBRT); nextBRT.setUTCDate(nextBRT.getUTCDate() + 1); nextBRT.setUTCHours(h, m, 0, 0)
+      } else {
+        const days = (s.recurrence_days || []).map(d => parseInt(String(d), 10)).filter(d => !isNaN(d))
+        if (!days.length) break
+        for (let i = 1; i <= 7; i++) {
+          const c = new Date(cursorBRT); c.setUTCDate(cursorBRT.getUTCDate() + i); c.setUTCHours(h, m, 0, 0)
+          if (days.includes(c.getUTCDay())) { nextBRT = c; break }
+        }
+      }
+      if (!nextBRT) break
+      const next = new Date(nextBRT.getTime() + BRT_OFFSET_MS)
+      if (endDate && next >= endDate) break
+      if (next > hardStop) break
+      if (next >= windowStart && next <= windowEnd) {
+        projected.push({ ...s, id: `proj_${s.id}_${next.getTime()}`, scheduled_at: next.toISOString(), _projected: true, _parentId: s.recurring_parent_id || s.id })
+      }
+      cursorBRT = nextBRT
+    }
+  }
+  return projected
+}
+
+// Calendário semanal filtrável por grupo — mostra os disparos pra grupos
+// agendados/recorrentes (dados de dops_group_sends, já carregados pela tela
+// principal em `active`), com a opção de focar num grupo só (satisfaz "um
+// calendário por grupo": em vez de misturar tudo, dá pra ver só o que está
+// programado pra um grupo específico).
+function GroupCalendarPanel({ active, groups, toast, onReload }) {
+  const [calDate, setCalDate] = useState(new Date())
+  const [filterGroupId, setFilterGroupId] = useState('')
+  const [selected, setSelected] = useState(null)
+
+  const filtered = filterGroupId ? active.filter(s => (s.group_ids || []).includes(filterGroupId)) : active
+
+  const today = new Date()
+  const weekStart = new Date(calDate)
+  weekStart.setDate(calDate.getDate() - calDate.getDay())
+  weekStart.setHours(0, 0, 0, 0)
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(weekStart); d.setDate(weekStart.getDate() + i); return d })
+  const windowEnd = new Date(weekStart); windowEnd.setDate(weekStart.getDate() + 6); windowEnd.setHours(23, 59, 59, 999)
+
+  const projections = projectGroupOccurrences(filtered, weekStart, windowEnd)
+  const realKeys = new Set(filtered.map(s => `${s.recurring_parent_id || s.id}_${new Date(s.scheduled_at).toDateString()}`))
+  const filteredProj = projections.filter(p => !realKeys.has(`${p._parentId}_${new Date(p.scheduled_at).toDateString()}`))
+  const allEvents = [...filtered, ...filteredProj]
+
+  function groupNames(ids) {
+    return (ids || []).map(id => groups.find(g => g.id === id)?.title || groups.find(g => g.id === id)?.chat_id || '?').join(', ')
+  }
+
+  function navPrev() { const d = new Date(calDate); d.setDate(d.getDate() - 7); setCalDate(d) }
+  function navNext() { const d = new Date(calDate); d.setDate(d.getDate() + 7); setCalDate(d) }
+  const weekLabel = (() => {
+    const fmt = d => `${d.getDate()} ${['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][d.getMonth()]}`
+    return `${fmt(days[0])} – ${fmt(days[6])} ${days[6].getFullYear()}`
+  })()
+
+  async function doCancel(id) {
+    if (!window.confirm('Cancelar essa ocorrência?')) return
+    try { await api.cancelGroupSend(id); toast('Cancelado', 'ok'); setSelected(null); onReload() }
+    catch (e) { toast(e.message, 'err') }
+  }
+  async function doCancelSeries(rootId) {
+    if (!window.confirm('Cancelar a série recorrente inteira? Nenhuma ocorrência futura dela vai mais disparar.')) return
+    try { await api.cancelGroupSendSeries(rootId); toast('Série cancelada', 'ok'); setSelected(null); onReload() }
+    catch (e) { toast(e.message, 'err') }
+  }
+
+  return (
+    <div className="tab-panel">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+        <select className="select" style={{ minWidth: 200 }} value={filterGroupId} onChange={e => { setFilterGroupId(e.target.value); setSelected(null) }}>
+          <option value="">Todos os grupos</option>
+          {groups.map(g => <option key={g.id} value={g.id}>{g.title || g.chat_id}</option>)}
+        </select>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button className="btn btn-ghost btn-sm" onClick={navPrev}>‹</button>
+          <span style={{ fontSize: 14, fontWeight: 600, minWidth: 170, textAlign: 'center' }}>{weekLabel}</span>
+          <button className="btn btn-ghost btn-sm" onClick={navNext}>›</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setCalDate(new Date())} style={{ fontSize: 12 }}>Hoje</button>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(110px, 1fr))', gap: 10, overflowX: 'auto' }}>
+        {days.map((day, di) => {
+          const isToday = calSameDay(day, today)
+          const isPast  = day < today && !isToday
+          const dayEvs  = allEvents.filter(s => calSameDay(new Date(s.scheduled_at), day)).sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
+          return (
+            <div key={di} style={{
+              background: isToday ? 'rgba(59,130,246,0.08)' : 'var(--bg1)',
+              border: isToday ? '1px solid rgba(59,130,246,0.35)' : '1px solid var(--border)',
+              borderRadius: 12, padding: 10, minHeight: 110, opacity: isPast ? 0.55 : 1,
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                <div style={{
+                  width: 24, height: 24, borderRadius: '50%', background: isToday ? 'var(--accent)' : 'transparent',
+                  color: isToday ? '#fff' : 'var(--text)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 12, fontWeight: 700,
+                }}>{day.getDate()}</div>
+                <span style={{ fontSize: 10.5, color: 'var(--muted)', textTransform: 'uppercase', fontWeight: 600 }}>
+                  {['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][day.getDay()]}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {dayEvs.map(s => {
+                  const palette = GROUP_CAL_PALETTE[groupSetColorIndex(s.group_ids)]
+                  const isSel = selected?.id === s.id
+                  return (
+                    <button
+                      key={s.id}
+                      onClick={() => setSelected(s)}
+                      style={{
+                        textAlign: 'left', border: s._projected ? `1.5px dashed ${palette.color}` : `1px solid ${isSel ? palette.color : 'transparent'}`,
+                        background: s._projected ? 'transparent' : palette.bg, color: palette.color,
+                        borderRadius: 6, padding: '4px 6px', fontSize: 11, cursor: 'pointer', opacity: s._projected ? 0.85 : 1,
+                      }}
+                    >
+                      {s.is_recurring && '↺ '}{new Date(s.scheduled_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                    </button>
+                  )
+                })}
+                {dayEvs.length === 0 && <span style={{ fontSize: 11, color: 'var(--muted2)' }}>—</span>}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {selected && (
+        <div style={{ marginTop: 16, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, padding: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14 }}>{groupNames(selected.group_ids)}</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
+                {new Date(selected.scheduled_at).toLocaleString('pt-BR')}
+                {selected.is_recurring && <span className="badge badge-blue" style={{ marginLeft: 8 }}>↺ {selected.recurrence_type === 'weekly' ? 'Semanal' : 'Diário'}</span>}
+                {selected._projected && <span className="badge badge-gray" style={{ marginLeft: 8 }}>Prevista</span>}
+              </div>
+            </div>
+            <button className="btn btn-ghost btn-sm" onClick={() => setSelected(null)}><X size={13} /></button>
+          </div>
+          <div style={{ fontSize: 13, color: 'var(--text2)', marginBottom: 14, wordBreak: 'break-word' }}>{selected.message || <em>(mídia sem legenda)</em>}</div>
+          {!selected._projected && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {selected.is_recurring && <button className="btn btn-ghost btn-sm" onClick={() => doCancelSeries(selected.recurring_parent_id || selected.id)}><Trash2 size={12} /> Cancelar série</button>}
+              <button className="btn btn-danger btn-sm" onClick={() => doCancel(selected.id)}><X size={12} /> Cancelar essa ocorrência</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // activeTab/hideTabs: quando a página é aberta a partir da sidebar do modo
 // DisparosAdm (ver App.jsx), a navegação entre essas quatro seções passa a
 // ser feita pela própria sidebar em vez da barra de abas interna — daí o
@@ -128,7 +374,10 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
   const [addingGroup, setAddingGroup] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
 
-  const [form, setForm] = useState({ botId: '', message: '', fileType: 'text', fileUrl: '', scheduledAt: '' })
+  const [form, setForm] = useState({
+    botId: '', message: '', fileType: 'text', fileUrl: '', scheduledAt: '',
+    isRecurring: false, recurrenceType: 'daily', recurrenceTime: '', recurrenceDays: [], recurrenceEndDate: '',
+  })
   const [selectedGroupIds, setSelectedGroupIds] = useState([])
   const [buttons, setButtons] = useState([])
   const [sending, setSending] = useState(false)
@@ -188,6 +437,13 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
   const setBtn    = (i, k, v) => setButtons(b => b.map((x, j) => j === i ? { ...x, [k]: v } : x))
 
   const complianceFindings = useComplianceFindings(form.message, buttons)
+  const toggleRecurrenceDay = d => setForm(f => ({
+    ...f, recurrenceDays: f.recurrenceDays.includes(d) ? f.recurrenceDays.filter(x => x !== d) : [...f.recurrenceDays, d],
+  }))
+  const nextOccurrencesPreview = useMemo(
+    () => form.isRecurring ? previewNextGroupOccurrences(form) : [],
+    [form.isRecurring, form.scheduledAt, form.recurrenceType, form.recurrenceTime, form.recurrenceDays, form.recurrenceEndDate]
+  )
 
   async function submitSend(e) {
     e.preventDefault()
@@ -195,6 +451,9 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
     if (!selectedGroupIds.length) { toast('Selecione ao menos um grupo', 'err'); return }
     if (form.fileType === 'text' && !form.message.trim()) { toast('Mensagem obrigatória', 'err'); return }
     if (form.fileType !== 'text' && !form.fileUrl.trim()) { toast('Informe a URL/file_id da mídia', 'err'); return }
+    if (form.isRecurring && !form.scheduledAt) { toast('Repetição automática precisa de uma data/hora inicial', 'err'); return }
+    if (form.isRecurring && !form.recurrenceTime) { toast('Informe o horário da repetição', 'err'); return }
+    if (form.isRecurring && form.recurrenceType === 'weekly' && !form.recurrenceDays.length) { toast('Selecione ao menos um dia da semana', 'err'); return }
 
     setSending(true)
     try {
@@ -206,10 +465,18 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
         fileType:    form.fileType,
         buttons:     buttons.filter(b => b.text && b.value),
         scheduledAt: form.scheduledAt || null,
+        isRecurring: form.isRecurring,
+        recurrenceType:    form.isRecurring ? form.recurrenceType : undefined,
+        recurrenceTime:    form.isRecurring ? form.recurrenceTime : undefined,
+        recurrenceDays:    form.isRecurring ? form.recurrenceDays : undefined,
+        recurrenceEndDate: form.isRecurring && form.recurrenceEndDate ? form.recurrenceEndDate : undefined,
       })
-      if (d.scheduled) toast('Disparo pra grupos agendado', 'ok')
+      if (d.scheduled) toast(form.isRecurring ? 'Disparo recorrente pra grupos criado' : 'Disparo pra grupos agendado', 'ok')
       else toast(`Enviado — ${d.groupSend.sent_count} grupo(s), ${d.groupSend.failed_count} falha(s)`, d.groupSend.failed_count ? 'warn' : 'ok')
-      setForm(f => ({ botId: f.botId, message: '', fileType: 'text', fileUrl: '', scheduledAt: '' }))
+      setForm(f => ({
+        botId: f.botId, message: '', fileType: 'text', fileUrl: '', scheduledAt: '',
+        isRecurring: false, recurrenceType: 'daily', recurrenceTime: '', recurrenceDays: [], recurrenceEndDate: '',
+      }))
       setButtons([])
       setSelectedGroupIds([])
       loadSends()
@@ -255,6 +522,9 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
           </button>
           <button className={`tab ${tab === 'history' ? 'active' : ''}`} onClick={() => { setTab('history'); loadSends() }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
+          </button>
+          <button className={`tab ${tab === 'calendar' ? 'active' : ''}`} onClick={() => { setTab('calendar'); loadGroups(); loadSends() }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><CalendarIcon size={13} /> Calendário</span>
           </button>
           <button className={`tab ${tab === 'moderation' ? 'active' : ''}`} onClick={() => setTab('moderation')}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><ShieldAlert size={13} /> Moderação</span>
@@ -342,8 +612,71 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
               <input className="input" type="datetime-local" value={form.scheduledAt} onChange={e => setForm(f => ({ ...f, scheduledAt: e.target.value }))} />
             </div>
 
-            <button className="btn btn-primary" disabled={sending} type="submit" style={{ marginTop: 8 }}>
-              {sending ? 'Enviando...' : form.scheduledAt ? <><Clock size={14} /> Agendar disparo</> : <><Send size={14} /> Enviar agora</>}
+            <div className="divider" />
+
+            <div className="form-group">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}>
+                <input type="checkbox" checked={form.isRecurring} onChange={e => setForm(f => ({ ...f, isRecurring: e.target.checked }))} />
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Repetir automaticamente</span>
+              </label>
+            </div>
+
+            {form.isRecurring && (
+              <>
+                <div className="form-group">
+                  <label className="label">Tipo</label>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {[['daily', 'Diário'], ['weekly', 'Semanal']].map(([v, l]) => (
+                      <button key={v} type="button" className={`btn ${form.recurrenceType === v ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+                        onClick={() => setForm(f => ({ ...f, recurrenceType: v }))}>{l}</button>
+                    ))}
+                  </div>
+                </div>
+                {form.recurrenceType === 'weekly' && (
+                  <div className="form-group">
+                    <label className="label">Dias da semana</label>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {RECURRENCE_WEEKDAYS.map(d => (
+                        <button key={d.v} type="button"
+                          className={`btn ${form.recurrenceDays.includes(d.v) ? 'btn-primary' : 'btn-ghost'} btn-sm`}
+                          onClick={() => toggleRecurrenceDay(d.v)}>{d.l}</button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  <div className="form-group" style={{ flex: '1 1 160px' }}>
+                    <label className="label">Horário <span style={{ color: 'var(--muted2)', fontWeight: 400 }}>(Brasília)</span></label>
+                    <input className="input" type="time" value={form.recurrenceTime} onChange={e => setForm(f => ({ ...f, recurrenceTime: e.target.value }))} />
+                  </div>
+                  <div className="form-group" style={{ flex: '1 1 160px' }}>
+                    <label className="label">Repetir até (opcional)</label>
+                    <input className="input" type="date" value={form.recurrenceEndDate} onChange={e => setForm(f => ({ ...f, recurrenceEndDate: e.target.value }))} />
+                  </div>
+                </div>
+
+                {nextOccurrencesPreview.length > 0 ? (
+                  <div className="form-group">
+                    <label className="label">Próximas ocorrências</label>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {nextOccurrencesPreview.map((d, i) => (
+                        <div key={i} style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ opacity: 0.6 }}>{i + 1}.</span>
+                          {d.toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : form.scheduledAt && form.recurrenceTime && form.recurrenceType === 'weekly' && form.recurrenceDays.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--yellow, #f59e0b)' }}>
+                    Selecione ao menos um dia da semana pra ver as próximas ocorrências.
+                  </div>
+                ) : null}
+              </>
+            )}
+
+            <button className="btn btn-primary" disabled={sending} type="submit" style={{ marginTop: 16 }}>
+              {sending ? 'Enviando...' : form.isRecurring ? <><Clock size={14} /> Criar disparo recorrente</> : form.scheduledAt ? <><Clock size={14} /> Agendar disparo</> : <><Send size={14} /> Enviar agora</>}
             </button>
           </form>
         </div>
@@ -471,6 +804,7 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
       )}
 
       {tab === 'moderation' && <ModerationPanel toast={toast} settings={settings} />}
+      {tab === 'calendar' && <GroupCalendarPanel active={active} groups={groups} toast={toast} onReload={loadSends} />}
       {tab === 'settings' && <AdmSettingsPanel settings={settings} updateSetting={updateSetting} />}
     </div>
   )
