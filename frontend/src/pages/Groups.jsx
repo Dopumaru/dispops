@@ -950,12 +950,28 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
 // Usado duas vezes por grupo moderado (palavras de alerta e de exclusão
 // automática, ver ModerationPanel), sempre salvando a lista inteira na hora
 // (nada de rascunho de texto acumulado esperando um "Salvar" separado).
-function WordListEditor({ words, saving, onAdd, onRemove, placeholder, badgeClass }) {
+// Abaixo desse tamanho, uma palavra cadastrada pra exclusão automática tem
+// bem mais chance de aparecer embutida sem querer dentro de outra palavra
+// maior (ex: "cao" dentro de "aplicação") — mesmo com a correspondência de
+// palavra inteira já ativa no backend (ver isWholeWordMatch em
+// shared/moderation.js), palavras muito curtas e genéricas continuam sendo
+// as mais fáceis de coincidir com algo inocente. Só um aviso, não um bloqueio
+// — quem cadastra pode ter certeza que quer aquela palavra específica mesmo.
+const SHORT_WORD_WARN_LEN = 4
+
+function WordListEditor({ words, saving, onAdd, onRemove, placeholder, badgeClass, warnShortWords, hint }) {
   const [draft, setDraft] = useState('')
   function submit(e) {
     e.preventDefault()
-    if (!draft.trim()) return
-    onAdd(draft)
+    const w = draft.trim()
+    if (!w) return
+    if (warnShortWords && w.length < SHORT_WORD_WARN_LEN) {
+      const ok = window.confirm(
+        `"${w}" é uma palavra bem curta. Mesmo apagando só em correspondência de palavra inteira, palavras curtas/genéricas têm mais chance de coincidir com algo inocente. Adicionar mesmo assim?`
+      )
+      if (!ok) return
+    }
+    onAdd(w)
     setDraft('')
   }
   return (
@@ -988,6 +1004,7 @@ function WordListEditor({ words, saving, onAdd, onRemove, placeholder, badgeClas
         />
         <button className="btn btn-ghost btn-sm" type="submit" disabled={saving || !draft.trim()}><Plus size={12} /></button>
       </form>
+      {hint && <div style={{ fontSize: 10.5, color: 'var(--muted2)', marginTop: 4 }}>{hint}</div>}
     </div>
   )
 }
@@ -1451,7 +1468,7 @@ function ModerationPanel({ toast, settings }) {
 
                   <div style={{ marginBottom: 10 }}>
                     <div style={{ fontSize: 11.5, color: 'var(--muted)', fontWeight: 600, marginBottom: 4 }}>
-                      Exclusão automática <span style={{ fontWeight: 400 }}>(apaga a mensagem + alerta, só em correspondência exata)</span>
+                      Exclusão automática <span style={{ fontWeight: 400 }}>(apaga a mensagem + alerta, só em correspondência de palavra inteira)</span>
                     </div>
                     <WordListEditor
                       words={group.auto_delete_words || []}
@@ -1460,6 +1477,8 @@ function ModerationPanel({ toast, settings }) {
                       onRemove={w => removeWordFromList(group, 'auto_delete_words', w)}
                       placeholder="Adicionar palavra..."
                       badgeClass="badge-yellow"
+                      warnShortWords
+                      hint="Prefira palavras específicas (4+ caracteres) — evita coincidir sem querer com pedaços de outras palavras."
                     />
                   </div>
 

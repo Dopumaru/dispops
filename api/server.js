@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3326,16 +3326,19 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     const tgBot = new TelegramBot(modBot.token, { polling: false })
 
     // A palavra que bateu precisa estar na lista de exclusão automática
-    // desse grupo (não só na de alerta) — e, além disso, matchBannedWord
-    // tolera erro de digitação (distância de edição), o que é ótimo pro
-    // alerta manual (é só um card pra revisar) mas arriscado demais pra
-    // apagar mensagem sozinho. Por isso só entra na exclusão automática
-    // quando a palavra também apareceu EXATA no texto — qualquer um dos
-    // dois motivos (palavra só de alerta, ou correspondência aproximada)
-    // vira só o alerta normal, nunca a exclusão.
+    // desse grupo (não só na de alerta) — e, além disso, duas barreiras
+    // contra falso positivo: matchBannedWord tolera erro de digitação
+    // (distância de edição), ótimo pro alerta manual (é só um card pra
+    // revisar) mas arriscado demais pra apagar mensagem sozinho; e mesmo
+    // uma correspondência EXATA pode estar embutida dentro de outra palavra
+    // maior (ex: "cao" dentro de "aplicação") — por isso a exclusão exige
+    // correspondência de PALAVRA INTEIRA, não só substring. Qualquer um
+    // desses motivos (palavra só de alerta, aproximada, ou embutida) vira
+    // só o alerta normal, nunca a exclusão.
     const isAutoDeleteWord = (group.auto_delete_words || []).some(w => normalizeText(w) === normalizeText(matched))
     const exactMatch = isExactBannedWordMatch(textForMatch, matched)
-    const deleteEligible = isAutoDeleteWord && exactMatch
+    const wholeWordMatch = isWholeWordMatch(textForMatch, matched)
+    const deleteEligible = isAutoDeleteWord && wholeWordMatch
 
     // Quando elegível, a exclusão acontece ANTES de qualquer outra coisa —
     // o objetivo é sumir com a mensagem do grupo o mais rápido possível,
@@ -3391,11 +3394,14 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       // e é bom saber quem". Continua indo o texto da mensagem (capturado
       // antes de apagar) pra dar contexto de verdade sobre o que era.
       // Se a palavra que bateu É de exclusão automática nesse grupo mas essa
-      // detecção específica não foi exata (só aproximada), avisa por que a
-      // mensagem NÃO foi apagada — sem isso o operador podia esperar que
-      // sumiu sozinho só porque essa palavra está na lista de auto-exclusão.
-      const skippedAutoDeleteNote = isAutoDeleteWord && !exactMatch
-        ? `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`
+      // detecção específica não atende os dois critérios de segurança
+      // (exata, não aproximada; e palavra inteira, não embutida), avisa por
+      // que a mensagem NÃO foi apagada — sem isso o operador podia esperar
+      // que sumiu sozinho só porque essa palavra está na lista.
+      const skippedAutoDeleteNote = isAutoDeleteWord && !wholeWordMatch
+        ? (exactMatch
+          ? `\nℹ️ Não apagada automaticamente — a palavra aparece embutida dentro de outra palavra (não é uma correspondência de palavra inteira). Revise antes de agir.`
+          : `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`)
         : ''
       const text = deleted
         ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`

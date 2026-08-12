@@ -90,6 +90,23 @@ function isExactBannedWordMatch(text, word) {
   return !!w && normalized.includes(w)
 }
 
+// Igual a isExactBannedWordMatch, mas exige fronteira de PALAVRA INTEIRA —
+// substring exato não basta. Sem isso, uma palavra curta cadastrada pra
+// exclusão automática (ex: "cao") apagaria mensagens totalmente inocentes
+// só por aparecer embutida em outra palavra maior (ex: "aplicação", que
+// normalizada vira "aplicacao" e CONTÉM a sequência "cao"). Fronteira aqui
+// é "não é letra nem número" — cobre acento, pontuação, espaço, início/fim
+// de string, sem depender de \b do regex (que erra fronteira Unicode com
+// acento já removido por normalizeText).
+function isWholeWordMatch(text, word) {
+  const normalized = normalizeText(text)
+  const w = normalizeText(word)
+  if (!w) return false
+  const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u')
+  return re.test(normalized)
+}
+
 // Cada leitura de imagem sobe um processo `tesseract` de verdade (custa CPU
 // e memória de verdade, ~50-100MB enquanto roda). Em uso normal isso nunca
 // chega a importar, mas em eventos onde muita gente manda print ao mesmo
@@ -228,4 +245,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage }
+module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage }
