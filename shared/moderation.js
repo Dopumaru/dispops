@@ -231,6 +231,24 @@ async function deleteMessage(botToken, chatId, messageId) {
   await bot.deleteMessage(chatId, messageId)
 }
 
+// Admin e dono do grupo nunca podem ser alvo de moderação — nem alerta, nem
+// exclusão automática, nem (é claro) ban/timeout. Cache curto porque isso
+// significaria 1 chamada à API do Telegram por MENSAGEM sem ele (em grupo
+// movimentado, é gasto à toa — admin não muda de status a cada minuto).
+const ADMIN_CACHE_TTL_MS = 5 * 60 * 1000
+const adminStatusCache = new Map() // `${chatId}:${userId}` -> { isAdmin, expiresAt }
+
+async function isGroupAdminOrOwner(botToken, chatId, userId) {
+  const cacheKey = `${chatId}:${userId}`
+  const cached = adminStatusCache.get(cacheKey)
+  if (cached && cached.expiresAt > Date.now()) return cached.isAdmin
+  const bot = new TelegramBot(botToken, { polling: false })
+  const member = await bot.getChatMember(chatId, userId)
+  const isAdmin = member.status === 'creator' || member.status === 'administrator'
+  adminStatusCache.set(cacheKey, { isAdmin, expiresAt: Date.now() + ADMIN_CACHE_TTL_MS })
+  return isAdmin
+}
+
 async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   const bot = new TelegramBot(botToken, { polling: false })
   const untilDate = Math.floor(Date.now() / 1000) + minutes * 60
@@ -245,4 +263,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage }
+module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner }

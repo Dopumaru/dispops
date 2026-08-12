@@ -306,6 +306,49 @@ describe("banUser / timeoutUser", () => {
   });
 });
 
+describe("isGroupAdminOrOwner", () => {
+  it("true pra status 'creator' (dono do grupo)", async () => {
+    const { isGroupAdminOrOwner } = loadModeration({
+      getChatMember() { return Promise.resolve({ status: "creator" }); },
+    });
+    expect(await isGroupAdminOrOwner("fake-token", "-100123", 111)).toBe(true);
+  });
+
+  it("true pra status 'administrator'", async () => {
+    const { isGroupAdminOrOwner } = loadModeration({
+      getChatMember() { return Promise.resolve({ status: "administrator" }); },
+    });
+    expect(await isGroupAdminOrOwner("fake-token", "-100123", 111)).toBe(true);
+  });
+
+  it("false pra membro comum", async () => {
+    const { isGroupAdminOrOwner } = loadModeration({
+      getChatMember() { return Promise.resolve({ status: "member" }); },
+    });
+    expect(await isGroupAdminOrOwner("fake-token", "-100123", 111)).toBe(false);
+  });
+
+  it("usa cache dentro do TTL — não chama getChatMember de novo pro mesmo (chat, usuário)", async () => {
+    let calls = 0;
+    const { isGroupAdminOrOwner } = loadModeration({
+      getChatMember() { calls++; return Promise.resolve({ status: "administrator" }); },
+    });
+    await isGroupAdminOrOwner("fake-token", "-100123", 111);
+    await isGroupAdminOrOwner("fake-token", "-100123", 111);
+    expect(calls).toBe(1);
+  });
+
+  it("cache é por (chat, usuário) — usuário diferente sempre confere de novo", async () => {
+    let calls = 0;
+    const { isGroupAdminOrOwner } = loadModeration({
+      getChatMember(chatId, userId) { calls++; return Promise.resolve({ status: userId === 111 ? "administrator" : "member" }); },
+    });
+    expect(await isGroupAdminOrOwner("fake-token", "-100123", 111)).toBe(true);
+    expect(await isGroupAdminOrOwner("fake-token", "-100123", 222)).toBe(false);
+    expect(calls).toBe(2);
+  });
+});
+
 // ── shared/supabase.js — bloco de moderação ─────────────────────────────────────────────
 
 function makeFakeClient(tables) {
