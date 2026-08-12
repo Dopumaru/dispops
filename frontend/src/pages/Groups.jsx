@@ -1009,6 +1009,117 @@ function WordListEditor({ words, saving, onAdd, onRemove, placeholder, badgeClas
   )
 }
 
+const MOD_HISTORY_TABS = [
+  { id: 'flagged', label: 'Todas as detecções', icon: ShieldAlert },
+  { id: 'deleted', label: 'Mensagens apagadas', icon: Trash2 },
+  { id: 'banned',  label: 'Banidos', icon: Ban },
+  { id: 'timeout', label: 'Timeouts', icon: TimerOff },
+]
+
+// Histórico de monitoramento — junta detecção (pending + resolvida) numa
+// visão só, dividida em categorias claras em vez de uma tabela única
+// misturando tudo. "Todas as detecções" é o log bruto (toda flag que já
+// existiu, incluindo as ainda pendentes de revisão); as outras três são
+// recortes específicos do mesmo dado, sem duplicar nada no backend — tudo
+// já vem de pendingFlags/resolvedFlags que o ModerationPanel já carrega.
+function ModerationHistoryPanel({ pendingFlags, resolvedFlags, modGroups, flagsLoading }) {
+  const [histTab, setHistTab] = useState('flagged')
+  const [groupFilterId, setGroupFilterId] = useState('')
+
+  const allFlags = useMemo(
+    () => [...pendingFlags, ...resolvedFlags].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
+    [pendingFlags, resolvedFlags]
+  )
+  const byCategory = {
+    flagged: allFlags,
+    deleted: allFlags.filter(f => f.auto_deleted),
+    banned:  resolvedFlags.filter(f => f.status === 'banned'),
+    timeout: resolvedFlags.filter(f => f.status === 'timeout'),
+  }
+  const filtered = (byCategory[histTab] || []).filter(f => {
+    if (!groupFilterId) return true
+    return f.group_id === groupFilterId
+  })
+
+  function groupLabel(groupId) {
+    const g = modGroups.find(x => x.id === groupId)
+    return g ? (g.title || g.chat_id) : '—'
+  }
+
+  const STATUS_BADGE = {
+    pending:   { cls: 'badge-blue',   label: 'Pendente' },
+    banned:    { cls: 'badge-red',    label: 'Banido' },
+    timeout:   { cls: 'badge-yellow', label: 'Timeout' },
+    dismissed: { cls: 'badge-gray',   label: 'Dispensado' },
+  }
+
+  return (
+    <div className="card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {MOD_HISTORY_TABS.map(t => {
+            const Icon = t.icon
+            const count = byCategory[t.id]?.length || 0
+            return (
+              <button
+                key={t.id}
+                className={`btn btn-sm ${histTab === t.id ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => setHistTab(t.id)}
+              >
+                <Icon size={12} /> {t.label} {count > 0 && `(${count})`}
+              </button>
+            )
+          })}
+        </div>
+        <select className="select" style={{ minWidth: 180 }} value={groupFilterId} onChange={e => setGroupFilterId(e.target.value)}>
+          <option value="">Todos os grupos</option>
+          {modGroups.map(g => <option key={g.id} value={g.id}>{g.title || g.chat_id}</option>)}
+        </select>
+      </div>
+
+      {flagsLoading ? (
+        <TableSkeleton rows={3} />
+      ) : filtered.length === 0 ? (
+        <div className="empty"><Check size={24} /><div className="empty-title">Nada por aqui ainda</div></div>
+      ) : (
+        <div className="table-wrap" style={{ maxHeight: 460, overflowY: 'auto' }}>
+          <table>
+            <thead>
+              <tr>
+                {histTab === 'flagged' && <th>Status</th>}
+                <th>Grupo</th><th>Palavra</th><th>Usuário</th><th>Mensagem</th><th>Quando</th>
+                {(histTab === 'banned' || histTab === 'timeout') && <th>Por</th>}
+                {histTab === 'deleted' && <th>Apagada</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(f => {
+                const st = STATUS_BADGE[f.status] || STATUS_BADGE.pending
+                return (
+                  <tr key={f.id}>
+                    {histTab === 'flagged' && <td><span className={`badge ${st.cls}`}>{st.label}</span></td>}
+                    <td style={{ fontSize: 12 }}>{groupLabel(f.group_id)}</td>
+                    <td className="mono" style={{ fontSize: 12 }}>{f.matched_word}</td>
+                    <td style={{ fontSize: 12 }}>{f.sender_username || f.sender_user_id || '—'}</td>
+                    <td style={{ fontSize: 12, color: 'var(--text2)', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.message_text || ''}>
+                      {f.message_text || <em>—</em>}
+                    </td>
+                    <td style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      {new Date((histTab === 'banned' || histTab === 'timeout') ? f.resolved_at : f.created_at).toLocaleString('pt-BR')}
+                    </td>
+                    {(histTab === 'banned' || histTab === 'timeout') && <td style={{ fontSize: 12, color: 'var(--muted)' }}>{f.resolved_by || '—'}</td>}
+                    {histTab === 'deleted' && <td><span className="badge badge-gray">🗑️ automático</span></td>}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── ModerationPanel ────────────────────────────────────────────────────────────────────
 // Sub-recurso à parte dentro de Grupos: bot de moderação é sempre um
 // cadastro separado (nunca reaproveita um bot de disparo — ver
@@ -1034,6 +1145,7 @@ function ModerationPanel({ toast, settings }) {
   const [editingNotifyId, setEditingNotifyId] = useState(null)
   const [editingNotifyValue, setEditingNotifyValue] = useState('')
   const [savingWordListId, setSavingWordListId] = useState(null) // `${group.id}:${listKey}` em voo
+  const [savingMonitoringId, setSavingMonitoringId] = useState(null)
 
   const [pendingFlags, setPendingFlags] = useState([])
   const [resolvedFlags, setResolvedFlags] = useState([])
@@ -1172,6 +1284,20 @@ function ModerationPanel({ toast, settings }) {
     finally { setDeletingModGroupId(null) }
   }
 
+  // Pausar é um switch só — sem mexer em nenhuma palavra/lista cadastrada
+  // (diferente de remover o grupo ou zerar as listas manualmente). Retomar
+  // depois volta exatamente com a mesma configuração de antes.
+  async function toggleMonitoring(group) {
+    const monitoringEnabled = group.monitoring_enabled === false // estava desligado, liga
+    setSavingMonitoringId(group.id)
+    try {
+      await api.updateModGroup(group.id, { monitoringEnabled })
+      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, monitoring_enabled: monitoringEnabled } : g))
+      toast(monitoringEnabled ? 'Monitoramento retomado' : 'Monitoramento pausado', 'ok')
+    } catch (e) { toast(e.message, 'err') }
+    finally { setSavingMonitoringId(null) }
+  }
+
   // listKey: 'banned_words' (só alerta) ou 'auto_delete_words' (alerta +
   // elegível pra exclusão automática, ver webhook em api/server.js). Cada
   // clique salva na hora — nada de rascunho de texto pra editar por
@@ -1256,6 +1382,9 @@ function ModerationPanel({ toast, settings }) {
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <ShieldAlert size={13} /> Alertas {pendingFlags.length > 0 && `(${pendingFlags.length})`}
           </span>
+        </button>
+        <button className={`tab ${modTab === 'history' ? 'active' : ''}`} onClick={() => setModTab('history')}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><History size={13} /> Histórico</span>
         </button>
         <button className={`tab ${modTab === 'groups' ? 'active' : ''}`} onClick={() => setModTab('groups')}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Users size={13} /> Grupos moderados</span>
@@ -1388,36 +1517,11 @@ function ModerationPanel({ toast, settings }) {
             )}
           </div>
 
-          <div className="card">
-            <div className="card-title">Histórico de ações {resolvedFlags.length > 0 && `(${resolvedFlags.length})`}</div>
-            {flagsLoading ? (
-              <TableSkeleton rows={2} />
-            ) : resolvedFlags.length === 0 ? (
-              <div className="empty"><Check size={24} /><div className="empty-title">Nenhuma ação registrada ainda</div></div>
-            ) : (
-              <div className="table-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
-                <table>
-                  <thead><tr><th>Ação</th><th>Palavra</th><th>Usuário</th><th>Quando</th><th>Por</th></tr></thead>
-                  <tbody>
-                    {resolvedFlags.map(f => (
-                      <tr key={f.id}>
-                        <td>
-                          <span className={`badge ${f.status === 'banned' ? 'badge-red' : f.status === 'timeout' ? 'badge-yellow' : 'badge-gray'}`}>
-                            {f.status === 'banned' ? 'Banido' : f.status === 'timeout' ? 'Timeout' : 'Dispensado'}
-                          </span>
-                        </td>
-                        <td className="mono" style={{ fontSize: 12 }}>{f.matched_word}</td>
-                        <td style={{ fontSize: 12 }}>{f.sender_username || f.sender_user_id}</td>
-                        <td style={{ fontSize: 12, color: 'var(--muted)' }}>{new Date(f.resolved_at).toLocaleString('pt-BR')}</td>
-                        <td style={{ fontSize: 12, color: 'var(--muted)' }}>{f.resolved_by || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
         </div>
+      )}
+
+      {modTab === 'history' && (
+        <ModerationHistoryPanel pendingFlags={pendingFlags} resolvedFlags={resolvedFlags} modGroups={modGroups} flagsLoading={flagsLoading} />
       )}
 
       {modTab === 'groups' && (
@@ -1445,11 +1549,25 @@ function ModerationPanel({ toast, settings }) {
             <div className="empty"><ShieldAlert size={24} /><div className="empty-title">Nenhum grupo em moderação</div></div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {modGroups.map(group => (
-                <div key={group.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                    <span style={{ fontWeight: 600 }}>{group.title || group.chat_id}</span>
-                    <button className="btn btn-ghost btn-sm" disabled={deletingModGroupId === group.id} onClick={() => removeModGroup(group)}><Trash2 size={12} /></button>
+              {modGroups.map(group => {
+                const monitoringOn = group.monitoring_enabled !== false
+                return (
+                <div key={group.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, opacity: monitoringOn ? 1 : 0.6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontWeight: 600 }}>{group.title || group.chat_id}</span>
+                      {!monitoringOn && <span className="badge badge-gray">Pausado</span>}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <label style={{
+                        display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--muted)', cursor: 'pointer',
+                        opacity: savingMonitoringId === group.id ? 0.6 : 1, pointerEvents: savingMonitoringId === group.id ? 'none' : 'auto',
+                      }}>
+                        {monitoringOn ? 'Monitorando' : 'Pausado'}
+                        <Toggle checked={monitoringOn} onChange={() => toggleMonitoring(group)} />
+                      </label>
+                      <button className="btn btn-ghost btn-sm" disabled={deletingModGroupId === group.id} onClick={() => removeModGroup(group)}><Trash2 size={12} /></button>
+                    </div>
                   </div>
 
                   <div style={{ marginBottom: 10 }}>
@@ -1502,7 +1620,8 @@ function ModerationPanel({ toast, settings }) {
                     )}
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

@@ -2710,6 +2710,9 @@ async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChat
     mod_bot_id: modBotId, chat_id: String(chatId), title: title || null,
     banned_words: bannedWords || [], notify_chat_ids: notifyChatIds || [], created_by: createdBy || null,
   };
+  // monitoring_enabled não entra no insert de propósito — o default da
+  // coluna (true) já cobre grupo novo; só updateModGroup precisa escrever
+  // nela de verdade, quando alguém pausa/retoma um grupo já cadastrado.
   let { data, error } = await db().from("dops_mod_groups").insert({ ...base, auto_delete_words: autoDeleteWords || [] }).select().single();
   // Coluna auto_delete_words ainda não existe (migração não rodou) — o
   // cadastro do grupo em si não pode falhar por causa de um campo novo
@@ -2756,18 +2759,19 @@ async function getModGroupByChatId(modBotId, chatId) {
   return data;
 }
 
-async function updateModGroup(id, { bannedWords, notifyChatIds, autoDeleteWords }) {
+async function updateModGroup(id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled }) {
   if (!enabled()) return;
   const updates = {};
-  if (bannedWords     !== undefined) updates.banned_words     = bannedWords;
-  if (notifyChatIds   !== undefined) updates.notify_chat_ids  = notifyChatIds || [];
-  if (autoDeleteWords !== undefined) updates.auto_delete_words = autoDeleteWords || [];
+  if (bannedWords      !== undefined) updates.banned_words       = bannedWords;
+  if (notifyChatIds    !== undefined) updates.notify_chat_ids    = notifyChatIds || [];
+  if (autoDeleteWords  !== undefined) updates.auto_delete_words  = autoDeleteWords || [];
+  if (monitoringEnabled !== undefined) updates.monitoring_enabled = !!monitoringEnabled;
   let { error } = await db().from("dops_mod_groups").update(updates).eq("id", id);
-  // Mesma degradação graciosa do create: se a coluna nova ainda não existir,
-  // tenta de novo sem ela em vez de deixar a edição inteira falhar (ex:
-  // trocar as palavras proibidas não pode quebrar por causa disso).
-  if (error && isMissingSchemaError(error) && autoDeleteWords !== undefined) {
-    const { auto_delete_words, ...rest } = updates;
+  // Mesma degradação graciosa do create: se alguma coluna nova ainda não
+  // existir, tenta de novo sem ela em vez de deixar a edição inteira falhar
+  // (ex: trocar as palavras proibidas não pode quebrar por causa disso).
+  if (error && isMissingSchemaError(error)) {
+    const { auto_delete_words, monitoring_enabled, ...rest } = updates;
     ({ error } = await db().from("dops_mod_groups").update(rest).eq("id", id));
   }
   if (error) console.error("❌ updateModGroup:", error.message);
@@ -2781,17 +2785,19 @@ async function deleteModGroup(id) {
   clearModCache();
 }
 
-async function createModFlag({ groupId, senderUserId, senderUsername, messageText, matchedWord, messageId, messageLink }) {
+async function createModFlag({ groupId, senderUserId, senderUsername, messageText, matchedWord, messageId, messageLink, autoDeleted }) {
   if (!enabled()) return null;
   const base = {
     group_id: groupId, sender_user_id: senderUserId ? String(senderUserId) : null,
     sender_username: senderUsername || null, message_text: messageText || null,
     matched_word: matchedWord || null, message_id: messageId || null, status: "pending",
   };
-  let { data, error } = await db().from("dops_mod_flags").insert({ ...base, message_link: messageLink || null }).select().single();
-  // Coluna message_link ainda não existe (migração não rodou) — a flag em si
-  // não pode deixar de ser gravada por causa de um campo novo/opcional, então
-  // tenta de novo sem ele em vez de perder a detecção inteira.
+  const extra = { message_link: messageLink || null, auto_deleted: !!autoDeleted };
+  let { data, error } = await db().from("dops_mod_flags").insert({ ...base, ...extra }).select().single();
+  // message_link e auto_deleted podem não existir ainda (migração não
+  // rodou) — a flag em si não pode deixar de ser gravada por causa de um
+  // campo novo/opcional, então tenta de novo sem eles em vez de perder a
+  // detecção inteira.
   if (error && isMissingSchemaError(error)) {
     ({ data, error } = await db().from("dops_mod_flags").insert(base).select().single());
   }

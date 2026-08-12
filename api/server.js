@@ -3163,8 +3163,8 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   try {
-    const { bannedWords, notifyChatIds, autoDeleteWords } = req.body
-    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDeleteWords })
+    const { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled } = req.body
+    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/moderation/groups/:id', { erro: e.message })
@@ -3289,6 +3289,12 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       })
       return
     }
+    // monitoring_enabled é undefined em quem ainda não rodou a migração —
+    // trata como ligado (=== false é o único jeito de estar desligado de
+    // propósito, nunca ausência de coluna). Checado antes de qualquer outra
+    // coisa: pausar o monitoramento de um grupo precisa ser instantâneo e
+    // completo, sem OCR nem match nenhum rodando à toa por trás.
+    if (group.monitoring_enabled === false) return
     // Duas listas separadas por grupo (ver ModerationPanel): "banned_words"
     // só gera alerta pra revisão manual, "auto_delete_words" gera alerta E é
     // elegível pra exclusão automática — uma mesma mensagem pode disparar
@@ -3374,6 +3380,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       matchedWord:    matched,
       messageId:      msg.message_id,
       messageLink,
+      autoDeleted:    deleted,
     })
     log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched, origem: isPhoto ? 'imagem' : 'texto', apagada: deleted })
 
