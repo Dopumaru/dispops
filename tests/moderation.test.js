@@ -103,6 +103,36 @@ describe("isExactBannedWordMatch", () => {
   });
 });
 
+describe("isWholeWordMatch", () => {
+  it("false quando a palavra está embutida dentro de outra maior, mesmo sendo substring exato", () => {
+    const { isExactBannedWordMatch, isWholeWordMatch } = loadModeration();
+    // "aplicação" normalizado ("aplicacao") contém a sequência exata "cao" —
+    // substring bate, mas não é a palavra "cão" sozinha.
+    expect(isExactBannedWordMatch("fiz uma aplicação", "cao")).toBe(true);
+    expect(isWholeWordMatch("fiz uma aplicação", "cao")).toBe(false);
+  });
+
+  it("true quando a palavra aparece sozinha, cercada de espaço/pontuação/início-fim de frase", () => {
+    const { isWholeWordMatch } = loadModeration();
+    expect(isWholeWordMatch("esse cao e danado", "cao")).toBe(true);
+    expect(isWholeWordMatch("cao danado", "cao")).toBe(true);
+    expect(isWholeWordMatch("e um cao, sim.", "cao")).toBe(true);
+    expect(isWholeWordMatch("CÃO danado", "cao")).toBe(true); // ignora caixa/acento
+  });
+
+  it("true pra frase proibida (múltiplas palavras) inteira dentro do texto", () => {
+    const { isWholeWordMatch } = loadModeration();
+    expect(isWholeWordMatch("caiu no golpe do pix ontem", "golpe do pix")).toBe(true);
+    expect(isWholeWordMatch("um golpedopix qualquer", "golpe do pix")).toBe(false); // sem espaço, não é a frase
+  });
+
+  it("false sem a palavra no texto, e sem quebrar com caracteres especiais de regex na palavra", () => {
+    const { isWholeWordMatch } = loadModeration();
+    expect(isWholeWordMatch("mensagem normal", "spam")).toBe(false);
+    expect(() => isWholeWordMatch("preço R$ 10.00", "r$")).not.toThrow();
+  });
+});
+
 describe("generateWebhookSecret", () => {
   it("gera segredos não vazios e diferentes a cada chamada", () => {
     const { generateWebhookSecret } = loadModeration();
