@@ -945,6 +945,53 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
   )
 }
 
+// Lista de palavras editável como "chips" clicáveis — cada uma some com um
+// clique no X, adicionar é só digitar e apertar Enter (ou clicar em +).
+// Usado duas vezes por grupo moderado (palavras de alerta e de exclusão
+// automática, ver ModerationPanel), sempre salvando a lista inteira na hora
+// (nada de rascunho de texto acumulado esperando um "Salvar" separado).
+function WordListEditor({ words, saving, onAdd, onRemove, placeholder, badgeClass }) {
+  const [draft, setDraft] = useState('')
+  function submit(e) {
+    e.preventDefault()
+    if (!draft.trim()) return
+    onAdd(draft)
+    setDraft('')
+  }
+  return (
+    <div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+        {words.length === 0 && <span style={{ fontSize: 12, color: 'var(--muted2)' }}><em>nenhuma cadastrada</em></span>}
+        {words.map(w => (
+          <span key={w} className={`badge ${badgeClass}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            {w}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => onRemove(w)}
+              title={`Remover "${w}"`}
+              style={{ background: 'none', border: 'none', padding: 0, marginLeft: 2, cursor: 'pointer', color: 'inherit', display: 'flex', opacity: 0.75 }}
+            >
+              <X size={10} />
+            </button>
+          </span>
+        ))}
+      </div>
+      <form onSubmit={submit} style={{ display: 'flex', gap: 6 }}>
+        <input
+          className="input"
+          style={{ flex: 1, maxWidth: 240, fontSize: 12, padding: '4px 8px' }}
+          placeholder={placeholder}
+          value={draft}
+          disabled={saving}
+          onChange={e => setDraft(e.target.value)}
+        />
+        <button className="btn btn-ghost btn-sm" type="submit" disabled={saving || !draft.trim()}><Plus size={12} /></button>
+      </form>
+    </div>
+  )
+}
+
 // ── ModerationPanel ────────────────────────────────────────────────────────────────────
 // Sub-recurso à parte dentro de Grupos: bot de moderação é sempre um
 // cadastro separado (nunca reaproveita um bot de disparo — ver
@@ -965,14 +1012,11 @@ function ModerationPanel({ toast, settings }) {
   const [newGroupChatId, setNewGroupChatId] = useState('')
   const [newGroupWords, setNewGroupWords] = useState('')
   const [newGroupNotifyChatIds, setNewGroupNotifyChatIds] = useState('')
-  const [newGroupAutoDelete, setNewGroupAutoDelete] = useState(false)
   const [addingModGroup, setAddingModGroup] = useState(false)
   const [deletingModGroupId, setDeletingModGroupId] = useState(null)
-  const [editingWordsId, setEditingWordsId] = useState(null)
-  const [editingWordsValue, setEditingWordsValue] = useState('')
   const [editingNotifyId, setEditingNotifyId] = useState(null)
   const [editingNotifyValue, setEditingNotifyValue] = useState('')
-  const [savingAutoDeleteId, setSavingAutoDeleteId] = useState(null)
+  const [savingWordListId, setSavingWordListId] = useState(null) // `${group.id}:${listKey}` em voo
 
   const [pendingFlags, setPendingFlags] = useState([])
   const [resolvedFlags, setResolvedFlags] = useState([])
@@ -1092,23 +1136,12 @@ function ModerationPanel({ toast, settings }) {
     const notifyChatIds = newGroupNotifyChatIds.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
     setAddingModGroup(true)
     try {
-      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatIds, autoDelete: newGroupAutoDelete })
+      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatIds })
       toast('Grupo cadastrado pra moderação', 'ok')
-      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatIds(''); setNewGroupAutoDelete(false)
+      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatIds('')
       loadModGroups()
     } catch (e) { toast(e.message, 'err') }
     finally { setAddingModGroup(false) }
-  }
-
-  async function toggleAutoDelete(group) {
-    setSavingAutoDeleteId(group.id)
-    try {
-      const autoDelete = !group.auto_delete_messages
-      await api.updateModGroup(group.id, { autoDelete })
-      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, auto_delete_messages: autoDelete } : g))
-      toast(autoDelete ? 'Exclusão automática ativada' : 'Exclusão automática desativada', 'ok')
-    } catch (e) { toast(e.message, 'err') }
-    finally { setSavingAutoDeleteId(null) }
   }
 
   async function removeModGroup(group) {
@@ -1122,19 +1155,29 @@ function ModerationPanel({ toast, settings }) {
     finally { setDeletingModGroupId(null) }
   }
 
-  function startEditWords(group) {
-    setEditingWordsId(group.id)
-    setEditingWordsValue((group.banned_words || []).join(', '))
-  }
-
-  async function saveWords(group) {
-    const words = editingWordsValue.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
+  // listKey: 'banned_words' (só alerta) ou 'auto_delete_words' (alerta +
+  // elegível pra exclusão automática, ver webhook em api/server.js). Cada
+  // clique salva na hora — nada de rascunho de texto pra editar por
+  // último, é sempre a lista completa e atual do grupo.
+  const LIST_API_KEY = { banned_words: 'bannedWords', auto_delete_words: 'autoDeleteWords' }
+  async function saveWordList(group, listKey, updated) {
+    const saveId = `${group.id}:${listKey}`
+    setSavingWordListId(saveId)
     try {
-      await api.updateModGroup(group.id, { bannedWords: words })
-      toast('Lista de palavras atualizada', 'ok')
-      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, banned_words: words } : g))
-      setEditingWordsId(null)
+      await api.updateModGroup(group.id, { [LIST_API_KEY[listKey]]: updated })
+      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, [listKey]: updated } : g))
     } catch (e) { toast(e.message, 'err') }
+    finally { setSavingWordListId(null) }
+  }
+  function addWordToList(group, listKey, word) {
+    const w = word.trim()
+    if (!w) return
+    const current = group[listKey] || []
+    if (current.some(x => x.toLowerCase() === w.toLowerCase())) return // já cadastrada
+    saveWordList(group, listKey, [...current, w])
+  }
+  function removeWordFromList(group, listKey, word) {
+    saveWordList(group, listKey, (group[listKey] || []).filter(w => w !== word))
   }
 
   function startEditNotify(group) {
@@ -1371,12 +1414,11 @@ function ModerationPanel({ toast, settings }) {
               </select>
               <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="chat_id do grupo (-100...)" value={newGroupChatId} onChange={e => setNewGroupChatId(e.target.value)} />
             </div>
-            <textarea className="input" rows={2} placeholder="Palavras proibidas, separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
+            <textarea className="input" rows={2} placeholder="Palavras proibidas (alerta), separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
             <textarea className="input" rows={2} placeholder="chat_ids pra notificar (opcional, um por linha ou separados por vírgula)" value={newGroupNotifyChatIds} onChange={e => setNewGroupNotifyChatIds(e.target.value)} />
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none', fontSize: 13 }}>
-              <input type="checkbox" checked={newGroupAutoDelete} onChange={e => setNewGroupAutoDelete(e.target.checked)} />
-              Apagar mensagens com palavra proibida automaticamente (antes de alguém ver)
-            </label>
+            <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+              A exclusão automática de mensagens é configurada por palavra, depois de cadastrar o grupo — ver abaixo.
+            </div>
             <button className="btn btn-primary" type="submit" disabled={addingModGroup} style={{ alignSelf: 'flex-start' }}>
               <Plus size={14} /> {addingModGroup ? 'Cadastrando...' : 'Cadastrar grupo'}
             </button>
@@ -1388,27 +1430,40 @@ function ModerationPanel({ toast, settings }) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {modGroups.map(group => (
                 <div key={group.id} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                     <span style={{ fontWeight: 600 }}>{group.title || group.chat_id}</span>
                     <button className="btn btn-ghost btn-sm" disabled={deletingModGroupId === group.id} onClick={() => removeModGroup(group)}><Trash2 size={12} /></button>
                   </div>
-                  <div style={{ marginTop: 8 }}>
-                    {editingWordsId === group.id ? (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <input className="input" style={{ flex: 1 }} value={editingWordsValue} onChange={e => setEditingWordsValue(e.target.value)} />
-                        <button className="btn btn-primary btn-sm" onClick={() => saveWords(group)}>Salvar</button>
-                        <button className="btn btn-ghost btn-sm" onClick={() => setEditingWordsId(null)}><X size={12} /></button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                          Palavras: {(group.banned_words || []).length ? group.banned_words.join(', ') : <em>nenhuma cadastrada</em>}
-                        </span>
-                        <button className="btn btn-ghost btn-sm" onClick={() => startEditWords(group)}>Editar</button>
-                      </div>
-                    )}
+
+                  <div style={{ marginBottom: 10 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', fontWeight: 600, marginBottom: 4 }}>
+                      Palavras proibidas <span style={{ fontWeight: 400 }}>(gera alerta pra revisão)</span>
+                    </div>
+                    <WordListEditor
+                      words={group.banned_words || []}
+                      saving={savingWordListId === `${group.id}:banned_words`}
+                      onAdd={w => addWordToList(group, 'banned_words', w)}
+                      onRemove={w => removeWordFromList(group, 'banned_words', w)}
+                      placeholder="Adicionar palavra..."
+                      badgeClass="badge-red"
+                    />
                   </div>
-                  <div style={{ marginTop: 8 }}>
+
+                  <div style={{ marginBottom: 10 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', fontWeight: 600, marginBottom: 4 }}>
+                      Exclusão automática <span style={{ fontWeight: 400 }}>(apaga a mensagem + alerta, só em correspondência exata)</span>
+                    </div>
+                    <WordListEditor
+                      words={group.auto_delete_words || []}
+                      saving={savingWordListId === `${group.id}:auto_delete_words`}
+                      onAdd={w => addWordToList(group, 'auto_delete_words', w)}
+                      onRemove={w => removeWordFromList(group, 'auto_delete_words', w)}
+                      placeholder="Adicionar palavra..."
+                      badgeClass="badge-yellow"
+                    />
+                  </div>
+
+                  <div>
                     {editingNotifyId === group.id ? (
                       <div style={{ display: 'flex', gap: 6 }}>
                         <input className="input" style={{ flex: 1 }} value={editingNotifyValue} onChange={e => setEditingNotifyValue(e.target.value)} />
@@ -1426,17 +1481,6 @@ function ModerationPanel({ toast, settings }) {
                         <button className="btn btn-ghost btn-sm" onClick={() => startEditNotify(group)}>Editar</button>
                       </div>
                     )}
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none', fontSize: 12, color: 'var(--muted)' }}>
-                      <input
-                        type="checkbox"
-                        checked={!!group.auto_delete_messages}
-                        disabled={savingAutoDeleteId === group.id}
-                        onChange={() => toggleAutoDelete(group)}
-                      />
-                      Apagar mensagens com palavra proibida automaticamente
-                    </label>
                   </div>
                 </div>
               ))}
