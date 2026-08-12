@@ -3192,6 +3192,20 @@ app.get('/api/moderation/flags', requireAuth, async (req, res) => {
   }
 })
 
+// Só pra deixar a duração legível na notificação de timeout (ex: "1 hora",
+// "6 horas", "7 dias") — mesmo critério usado nas opções fixas do painel
+// (ver TIMEOUT_OPTIONS em Groups.jsx), sem precisar importar nada do
+// frontend pro backend.
+function formatMinutesForNotify(minutes) {
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 1440) {
+    const hours = Math.round(minutes / 60)
+    return `${hours} hora${hours === 1 ? '' : 's'}`
+  }
+  const days = Math.round(minutes / 1440)
+  return `${days} dia${days === 1 ? '' : 's'}`
+}
+
 async function resolveFlagWithAction(req, res, action) {
   try {
     const flag = await db.getModFlag(req.params.id)
@@ -3210,11 +3224,11 @@ async function resolveFlagWithAction(req, res, action) {
     const pendingForUser = await db.getPendingFlagsForUser(flag.group_id, flag.sender_user_id)
     const reasonWords = [...new Set(pendingForUser.map(f => f.matched_word).filter(Boolean))]
 
+    const timeoutMinutes = parseInt(req.body?.minutes) || 60
     if (action === 'ban') {
       await banUser(modBot.token, group.chat_id, flag.sender_user_id)
     } else if (action === 'timeout') {
-      const minutes = parseInt(req.body?.minutes) || 60
-      await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, minutes)
+      await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, timeoutMinutes)
     }
 
     const resolvedBy = getOperator(req)
@@ -3227,13 +3241,17 @@ async function resolveFlagWithAction(req, res, action) {
     const statusByAction = { ban: 'banned', timeout: 'timeout', dismiss: 'dismissed' }
     const resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: statusByAction[action], resolvedBy })
 
+    // Ban e timeout notificam do mesmo jeito — os dois são ação de moderação
+    // de verdade sobre uma pessoa, a equipe toda que acompanha o chat de
+    // notificação precisa saber dos dois, não só de banimento. Dispensar não
+    // notifica (não é uma ação SOBRE a pessoa, é só "não era o caso").
     const notifyIds = db.resolveNotifyChatIds(group)
-    if (action === 'ban' && notifyIds.length) {
+    if ((action === 'ban' || action === 'timeout') && notifyIds.length) {
       const tgBot = new TelegramBot(modBot.token, { polling: false })
       const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
       const motivo = reasonWords.length ? reasonWords.map(w => `"${w}"`).join(', ') : `"${flag.matched_word}"`
-      // Quando/quando: momento em que a(s) mensagem(ns) que motivou o banimento
-      // foi(ram) enviada(s) — não confundir com "agora" (o banimento pode
+      // Quando/quando: momento em que a(s) mensagem(ns) que motivou a ação
+      // foi(ram) enviada(s) — não confundir com "agora" (a ação pode
       // acontecer bem depois de a mensagem ter chegado, ver getPendingFlagsForUser).
       const sentTimes = pendingForUser.map(f => f.created_at).filter(Boolean).sort()
       const quando = sentTimes.length
@@ -3241,12 +3259,14 @@ async function resolveFlagWithAction(req, res, action) {
           ? `${new Date(sentTimes[0]).toLocaleString('pt-BR')} até ${new Date(sentTimes[sentTimes.length - 1]).toLocaleString('pt-BR')}`
           : new Date(sentTimes[0]).toLocaleString('pt-BR'))
         : null
+      const titulo = action === 'ban' ? '🚫 Usuário banido' : '🔇 Usuário silenciado (timeout)'
+      const duracao = action === 'timeout' ? `\nDuração: ${formatMinutesForNotify(timeoutMinutes)}` : ''
       // Link da mensagem que originou a ação — se houver mais de uma
       // ocorrência resolvida junto, é só a da que motivou essa chamada
       // específica (não dá pra listar todas sem poluir a notificação).
-      const text = `🚫 Usuário banido\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${flag.message_link ? `\nVer mensagem: ${flag.message_link}` : ''}`
+      const text = `${titulo}\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}${duracao}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${flag.message_link ? `\nVer mensagem: ${flag.message_link}` : ''}`
       for (const chatId of notifyIds) {
-        await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar banimento', { erro: e.message, chat_id: chatId }))
+        await tgBot.sendMessage(chatId, text).catch(e => log.error('API', `Erro ao notificar ${action === 'ban' ? 'banimento' : 'timeout'}`, { erro: e.message, chat_id: chatId }))
       }
     }
 
