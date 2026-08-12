@@ -192,6 +192,16 @@ async function banUser(botToken, chatId, userId) {
   await bot.banChatMember(chatId, userId)
 }
 
+// Apaga a mensagem do grupo (usado pelo auto-delete de moderação — ver
+// api/server.js). Exige que o bot seja admin do grupo com permissão de
+// apagar mensagens; sem isso o Telegram recusa e quem chamar precisa tratar
+// o erro (aqui não é engolido, porque quem chama decide o que fazer —
+// avisar que a exclusão falhou, por exemplo).
+async function deleteMessage(botToken, chatId, messageId) {
+  const bot = new TelegramBot(botToken, { polling: false })
+  await bot.deleteMessage(chatId, messageId)
+}
+
 async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   const bot = new TelegramBot(botToken, { polling: false })
   const untilDate = Math.floor(Date.now() / 1000) + minutes * 60
@@ -206,4 +216,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink }
+module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage }

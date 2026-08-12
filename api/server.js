@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink } = require('../shared/moderation')
+const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3134,7 +3134,7 @@ app.get('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.post('/api/moderation/groups', requireAuth, async (req, res) => {
   try {
-    const { modBotId, chatId, bannedWords, notifyChatIds } = req.body
+    const { modBotId, chatId, bannedWords, notifyChatIds, autoDelete } = req.body
     if (!modBotId || !chatId) return res.status(400).json({ ok: false, error: 'modBotId e chatId obrigatórios' })
 
     const modBot = await db.getModBot(modBotId)
@@ -3149,6 +3149,7 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
       modBotId, chatId: String(chatId), title: chat.title || null,
       bannedWords: Array.isArray(bannedWords) ? bannedWords : [],
       notifyChatIds: Array.isArray(notifyChatIds) ? notifyChatIds : [],
+      autoDelete: !!autoDelete,
       createdBy: getOperator(req),
     })
     log.ok('API', 'Grupo cadastrado pra moderação', { titulo: chat.title })
@@ -3162,8 +3163,8 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   try {
-    const { bannedWords, notifyChatIds } = req.body
-    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds })
+    const { bannedWords, notifyChatIds, autoDelete } = req.body
+    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDelete })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/moderation/groups/:id', { erro: e.message })
@@ -3316,11 +3317,33 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       ? `[imagem]${msg.caption ? ` ${msg.caption}` : ''}${ocrText.trim() ? ` — texto lido na imagem: "${ocrText.trim().slice(0, 200)}"` : ''}`
       : msg.text
 
+    const tgBot = new TelegramBot(modBot.token, { polling: false })
+
+    // Apagar automaticamente é opcional por grupo (ver ModerationPanel) e
+    // acontece ANTES de qualquer outra coisa — o objetivo é sumir com a
+    // mensagem do grupo o mais rápido possível, antes que alguém tenha
+    // chance de clicar/cair no golpe. Precisa do bot ser admin do grupo com
+    // permissão de apagar mensagens; se faltar permissão ou a mensagem já
+    // não existir mais, não derruba o resto do processamento — só vira uma
+    // tentativa que falhou (registrada no log e avisada na notificação).
+    let deleted = false
+    let deleteError = null
+    if (group.auto_delete_messages) {
+      try {
+        await deleteMessage(modBot.token, msg.chat.id, msg.message_id)
+        deleted = true
+      } catch (e) {
+        deleteError = e.message
+        log.error('API', 'Erro ao apagar mensagem automaticamente', { erro: e.message, grupo: group.title || group.chat_id })
+      }
+    }
+
     // Link direto pra mensagem original no Telegram (igual ao "Copiar link
     // da mensagem" nativo) — calculado aqui porque é o único momento em que
     // temos msg.chat.username de verdade (grupo público); depois disso só
-    // temos o chat_id salvo no cadastro do grupo.
-    const messageLink = buildMessageLink({ chatId: msg.chat.id, username: msg.chat.username, messageId: msg.message_id })
+    // temos o chat_id salvo no cadastro do grupo. Sem sentido incluir o link
+    // se a mensagem já foi apagada (o link não abre mais nada).
+    const messageLink = deleted ? null : buildMessageLink({ chatId: msg.chat.id, username: msg.chat.username, messageId: msg.message_id })
 
     await db.createModFlag({
       groupId:        group.id,
@@ -3331,7 +3354,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       messageId:      msg.message_id,
       messageLink,
     })
-    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched, origem: isPhoto ? 'imagem' : 'texto' })
+    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched, origem: isPhoto ? 'imagem' : 'texto', apagada: deleted })
 
     // Um mesmo bot de moderação pode cuidar de vários grupos, e um mesmo
     // destinatário pode receber aviso de mais de um grupo — por isso o
@@ -3339,13 +3362,19 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     // "adivinháveis" pelo contexto de quem está lendo.
     const notifyIds = db.resolveNotifyChatIds(group)
     if (notifyIds.length) {
-      const tgBot = new TelegramBot(modBot.token, { polling: false })
       const who = msg.from?.username ? `@${msg.from.username}` : (msg.from?.first_name || 'alguém')
       // msg.date é o horário de envio de verdade (segundos, dado pelo próprio
       // Telegram) — mais preciso que "agora", já que processamento/fila podem
       // atrasar um pouco o aviso em relação ao instante real do envio.
       const enviadaEm = msg.date ? new Date(msg.date * 1000).toLocaleString('pt-BR') : null
-      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}`
+      // Apagada com sucesso: notificação PRÓPRIA (separada da de "detectada"
+      // normal) — o fato relevante aqui já não é mais "tem um alerta
+      // pendente pra revisar", é "isso já sumiu do grupo, mas alguém mandou
+      // e é bom saber quem". Continua indo o texto da mensagem (capturado
+      // antes de apagar) pra dar contexto de verdade sobre o que era.
+      const text = deleted
+        ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
+        : `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
       }
