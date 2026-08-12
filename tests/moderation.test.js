@@ -456,6 +456,25 @@ describe("moderação — bots e grupos", () => {
       });
   });
 
+  it("createModGroup deixa monitoring_enabled indefinido (o default true da coluna cobre grupo novo)", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1" }))
+      .then((group) => { expect(group.monitoring_enabled).toBeUndefined(); });
+  });
+
+  it("updateModGroup liga/desliga monitoring_enabled sem mexer nas outras colunas", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
+      .then((group) => db.updateModGroup(group.id, { monitoringEnabled: false }).then(() => group.id))
+      .then((id) => db.getModGroup(id))
+      .then((group) => {
+        expect(group.monitoring_enabled).toBe(false);
+        expect(group.banned_words).toEqual(["a"]);
+      });
+  });
+
   it("resolveNotifyChatIds prioriza a lista nova, com fallback pro campo antigo", () => {
     const db = loadDbWith({});
     expect(db.resolveNotifyChatIds({ notify_chat_ids: ["1", "2"], notify_chat_id: "3" })).toEqual(["1", "2"]);
@@ -591,6 +610,17 @@ describe("moderação — alertas (flags)", () => {
         return db.getModFlag(flag.id);
       })
       .then((found) => expect(found.message_link).toBe("https://t.me/c/123/7"));
+  });
+
+  it("createModFlag grava auto_deleted como false por padrão e true quando a mensagem foi apagada", () => {
+    const db = loadDbWith({});
+    return Promise.all([
+      db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "a", matchedWord: "spam" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "b", matchedWord: "golpe", autoDeleted: true }),
+    ]).then(([f1, f2]) => {
+      expect(f1.auto_deleted).toBe(false);
+      expect(f2.auto_deleted).toBe(true);
+    });
   });
 
   it("createModFlag não perde a detecção se a coluna message_link ainda não existir (migração não rodou)", () => {
