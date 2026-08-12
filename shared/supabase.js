@@ -2610,9 +2610,30 @@ async function listModBots() {
   return data || [];
 }
 
+// Cache curto (em memória) de bot/grupo de moderação — toda mensagem que
+// chega num grupo moderado consulta esses dois antes mesmo de olhar o
+// conteúdo, e essa config quase nunca muda entre uma mensagem e outra. Sem
+// cache, um grupo bem movimentado gera duas idas ao banco por mensagem à
+// toa. TTL curto o bastante pra uma edição feita na tela (palavra
+// proibida, destinatário) valer rápido; e qualquer escrita (criar bot,
+// editar/remover grupo, remover bot) já limpa tudo na hora, então na
+// prática a única "espera" real é o TTL cobrindo o caso raro de checar
+// direto no banco fora dessas rotas (ex: acesso concorrente).
+const MOD_CACHE_TTL_MS = 20_000;
+const modBotCache = new Map();
+const modGroupCache = new Map();
+
+function clearModCache() {
+  modBotCache.clear();
+  modGroupCache.clear();
+}
+
 async function getModBot(id) {
   if (!enabled()) return null;
+  const cached = modBotCache.get(id);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
   const { data } = await db().from("dops_mod_bots").select("*").eq("id", id).maybeSingle();
+  if (data) modBotCache.set(id, { data, expiresAt: Date.now() + MOD_CACHE_TTL_MS });
   return data;
 }
 
@@ -2620,6 +2641,7 @@ async function deleteModBot(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_mod_bots").delete().eq("id", id);
   if (error) console.error("❌ deleteModBot:", error.message);
+  clearModCache();
 }
 
 async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChatIds, createdBy }) {
@@ -2663,7 +2685,11 @@ async function getModGroup(id) {
 
 async function getModGroupByChatId(modBotId, chatId) {
   if (!enabled()) return null;
+  const cacheKey = `${modBotId}:${chatId}`;
+  const cached = modGroupCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.data;
   const { data } = await db().from("dops_mod_groups").select("*").eq("mod_bot_id", modBotId).eq("chat_id", String(chatId)).maybeSingle();
+  if (data) modGroupCache.set(cacheKey, { data, expiresAt: Date.now() + MOD_CACHE_TTL_MS });
   return data;
 }
 
@@ -2674,12 +2700,14 @@ async function updateModGroup(id, { bannedWords, notifyChatIds }) {
   if (notifyChatIds  !== undefined) updates.notify_chat_ids = notifyChatIds || [];
   const { error } = await db().from("dops_mod_groups").update(updates).eq("id", id);
   if (error) console.error("❌ updateModGroup:", error.message);
+  clearModCache();
 }
 
 async function deleteModGroup(id) {
   if (!enabled()) return;
   const { error } = await db().from("dops_mod_groups").delete().eq("id", id);
   if (error) console.error("❌ deleteModGroup:", error.message);
+  clearModCache();
 }
 
 async function createModFlag({ groupId, senderUserId, senderUsername, messageText, matchedWord, messageId }) {
