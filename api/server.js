@@ -2991,10 +2991,16 @@ app.get('/api/group-sends', requireAuth, async (req, res) => {
 
 app.post('/api/group-sends', requireAuth, campaignLimiter, requestTimeout(120_000), async (req, res) => {
   try {
-    const { botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode, scheduledAt } = req.body
+    const {
+      botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode, scheduledAt,
+      isRecurring, recurrenceType, recurrenceTime, recurrenceDays, recurrenceEndDate,
+    } = req.body
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     if (!Array.isArray(groupIds) || !groupIds.length) return res.status(400).json({ ok: false, error: 'Selecione ao menos um grupo' })
     if (!message && !fileUrl) return res.status(400).json({ ok: false, error: 'Mensagem ou mídia obrigatória' })
+    if (isRecurring && (!scheduledAt || !recurrenceTime)) {
+      return res.status(400).json({ ok: false, error: 'Disparo recorrente precisa de data/hora inicial e do horário de repetição' })
+    }
 
     const bot = await db.getBot(botId)
     if (!bot) return res.status(404).json({ ok: false, error: 'Bot não encontrado' })
@@ -3007,12 +3013,14 @@ app.post('/api/group-sends', requireAuth, campaignLimiter, requestTimeout(120_00
 
     const record = await db.createGroupSend({
       botId, groupIds, message, fileUrl, fileType, caption, buttons, parseMode,
-      scheduledAt: isFuture ? scheduledAtIso : null,
+      scheduledAt: (isFuture || isRecurring) ? scheduledAtIso : null,
       createdBy: getOperator(req),
+      isRecurring: !!isRecurring, recurrenceType, recurrenceTime,
+      recurrenceDays: Array.isArray(recurrenceDays) ? recurrenceDays : [], recurrenceEndDate,
     })
 
-    if (isFuture) {
-      log.info('API', 'Disparo pra grupos agendado', { id: record.id.slice(0, 8) + '…', grupos: groups.length, quando: scheduledAtIso })
+    if (isFuture || isRecurring) {
+      log.info('API', 'Disparo pra grupos agendado', { id: record.id.slice(0, 8) + '…', grupos: groups.length, quando: scheduledAtIso, recorrente: isRecurring ? (recurrenceType || 'sim') : 'não' })
       return res.json({ ok: true, groupSend: record, scheduled: true })
     }
 
@@ -3037,6 +3045,16 @@ app.post('/api/group-sends/:id/cancel', requireAuth, async (req, res) => {
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'POST /api/group-sends/:id/cancel', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+app.post('/api/group-sends/:id/cancel-series', requireAuth, async (req, res) => {
+  try {
+    await db.cancelGroupSendSeries(req.params.id, getOperator(req))
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'POST /api/group-sends/:id/cancel-series', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })

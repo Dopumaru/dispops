@@ -53,6 +53,7 @@ const ADM_PAGES = [
   { id: 'new',        label: 'Novo disparo',       icon: Send },
   { id: 'groups',     label: 'Grupos cadastrados', icon: Users },
   { id: 'history',    label: 'Histórico',          icon: HistoryIcon },
+  { id: 'calendar',   label: 'Calendário',         icon: Calendar },
   { id: 'moderation', label: 'Moderação',          icon: ShieldAlert },
   { id: 'settings',   label: 'Configurações',      icon: SlidersHorizontal },
 ]

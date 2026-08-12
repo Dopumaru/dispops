@@ -95,6 +95,7 @@ export const api = {
   getGroupSends:   ()       => req('GET',    '/api/group-sends'),
   createGroupSend: (data)   => req('POST',   '/api/group-sends', data),
   cancelGroupSend: (id)     => req('POST',   `/api/group-sends/${id}/cancel`),
+  cancelGroupSendSeries: (id) => req('POST', `/api/group-sends/${id}/cancel-series`),
 
   // Moderação de grupos (isolado do resto)
   listModBots:    ()             => req('GET',    '/api/moderation/bots'),
