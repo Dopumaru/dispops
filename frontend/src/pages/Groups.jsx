@@ -965,12 +965,14 @@ function ModerationPanel({ toast, settings }) {
   const [newGroupChatId, setNewGroupChatId] = useState('')
   const [newGroupWords, setNewGroupWords] = useState('')
   const [newGroupNotifyChatIds, setNewGroupNotifyChatIds] = useState('')
+  const [newGroupAutoDelete, setNewGroupAutoDelete] = useState(false)
   const [addingModGroup, setAddingModGroup] = useState(false)
   const [deletingModGroupId, setDeletingModGroupId] = useState(null)
   const [editingWordsId, setEditingWordsId] = useState(null)
   const [editingWordsValue, setEditingWordsValue] = useState('')
   const [editingNotifyId, setEditingNotifyId] = useState(null)
   const [editingNotifyValue, setEditingNotifyValue] = useState('')
+  const [savingAutoDeleteId, setSavingAutoDeleteId] = useState(null)
 
   const [pendingFlags, setPendingFlags] = useState([])
   const [resolvedFlags, setResolvedFlags] = useState([])
@@ -1090,12 +1092,23 @@ function ModerationPanel({ toast, settings }) {
     const notifyChatIds = newGroupNotifyChatIds.split(/[\n,]/).map(w => w.trim()).filter(Boolean)
     setAddingModGroup(true)
     try {
-      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatIds })
+      await api.createModGroup({ modBotId: newGroupBotId, chatId: newGroupChatId.trim(), bannedWords: words, notifyChatIds, autoDelete: newGroupAutoDelete })
       toast('Grupo cadastrado pra moderação', 'ok')
-      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatIds('')
+      setNewGroupChatId(''); setNewGroupWords(''); setNewGroupNotifyChatIds(''); setNewGroupAutoDelete(false)
       loadModGroups()
     } catch (e) { toast(e.message, 'err') }
     finally { setAddingModGroup(false) }
+  }
+
+  async function toggleAutoDelete(group) {
+    setSavingAutoDeleteId(group.id)
+    try {
+      const autoDelete = !group.auto_delete_messages
+      await api.updateModGroup(group.id, { autoDelete })
+      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, auto_delete_messages: autoDelete } : g))
+      toast(autoDelete ? 'Exclusão automática ativada' : 'Exclusão automática desativada', 'ok')
+    } catch (e) { toast(e.message, 'err') }
+    finally { setSavingAutoDeleteId(null) }
   }
 
   async function removeModGroup(group) {
@@ -1360,6 +1373,10 @@ function ModerationPanel({ toast, settings }) {
             </div>
             <textarea className="input" rows={2} placeholder="Palavras proibidas, separadas por vírgula ou uma por linha" value={newGroupWords} onChange={e => setNewGroupWords(e.target.value)} />
             <textarea className="input" rows={2} placeholder="chat_ids pra notificar (opcional, um por linha ou separados por vírgula)" value={newGroupNotifyChatIds} onChange={e => setNewGroupNotifyChatIds(e.target.value)} />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none', fontSize: 13 }}>
+              <input type="checkbox" checked={newGroupAutoDelete} onChange={e => setNewGroupAutoDelete(e.target.checked)} />
+              Apagar mensagens com palavra proibida automaticamente (antes de alguém ver)
+            </label>
             <button className="btn btn-primary" type="submit" disabled={addingModGroup} style={{ alignSelf: 'flex-start' }}>
               <Plus size={14} /> {addingModGroup ? 'Cadastrando...' : 'Cadastrar grupo'}
             </button>
@@ -1409,6 +1426,17 @@ function ModerationPanel({ toast, settings }) {
                         <button className="btn btn-ghost btn-sm" onClick={() => startEditNotify(group)}>Editar</button>
                       </div>
                     )}
+                  </div>
+                  <div style={{ marginTop: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none', fontSize: 12, color: 'var(--muted)' }}>
+                      <input
+                        type="checkbox"
+                        checked={!!group.auto_delete_messages}
+                        disabled={savingAutoDeleteId === group.id}
+                        onChange={() => toggleAutoDelete(group)}
+                      />
+                      Apagar mensagens com palavra proibida automaticamente
+                    </label>
                   </div>
                 </div>
               ))}

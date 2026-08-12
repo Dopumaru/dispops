@@ -238,6 +238,22 @@ describe("banUser / timeoutUser", () => {
     expect(calls[0].opts.until_date).toBeGreaterThan(before);
     expect(calls[0].opts.permissions.can_send_messages).toBe(false);
   });
+
+  it("deleteMessage chama deleteMessage com o chat e a mensagem certos", async () => {
+    const calls = [];
+    const { deleteMessage } = loadModeration({
+      deleteMessage(chatId, messageId) { calls.push({ chatId, messageId }); return Promise.resolve(true); },
+    });
+    await deleteMessage("fake-token", "-100123", 999);
+    expect(calls[0]).toEqual({ chatId: "-100123", messageId: 999 });
+  });
+
+  it("deleteMessage propaga o erro quando o Telegram recusa (ex: bot sem permissão)", async () => {
+    const { deleteMessage } = loadModeration({
+      deleteMessage() { return Promise.reject(new Error("message can't be deleted")); },
+    });
+    await expect(deleteMessage("fake-token", "-100123", 999)).rejects.toThrow("message can't be deleted");
+  });
 });
 
 // ── shared/supabase.js — bloco de moderação ─────────────────────────────────────────────
@@ -362,6 +378,31 @@ describe("moderação — bots e grupos", () => {
       .then((group) => {
         expect(group.banned_words).toEqual(["a", "b"]);
         expect(group.notify_chat_ids).toEqual(["123", "456"]);
+      });
+  });
+
+  it("createModGroup grava auto_delete_messages como false por padrão e true quando pedido", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => Promise.all([
+        db.createModGroup({ modBotId: bot.id, chatId: "-1" }),
+        db.createModGroup({ modBotId: bot.id, chatId: "-2", autoDelete: true }),
+      ]))
+      .then(([g1, g2]) => {
+        expect(g1.auto_delete_messages).toBe(false);
+        expect(g2.auto_delete_messages).toBe(true);
+      });
+  });
+
+  it("updateModGroup liga/desliga auto_delete_messages sem mexer nas outras colunas", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
+      .then((group) => db.updateModGroup(group.id, { autoDelete: true }).then(() => group.id))
+      .then((id) => db.getModGroup(id))
+      .then((group) => {
+        expect(group.auto_delete_messages).toBe(true);
+        expect(group.banned_words).toEqual(["a"]); // não mexeu no que não foi passado
       });
   });
 
