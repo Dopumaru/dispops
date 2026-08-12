@@ -2770,17 +2770,20 @@ async function deleteModGroup(id) {
   clearModCache();
 }
 
-async function createModFlag({ groupId, senderUserId, senderUsername, messageText, matchedWord, messageId }) {
+async function createModFlag({ groupId, senderUserId, senderUsername, messageText, matchedWord, messageId, messageLink }) {
   if (!enabled()) return null;
-  const { data, error } = await db()
-    .from("dops_mod_flags")
-    .insert({
-      group_id: groupId, sender_user_id: senderUserId ? String(senderUserId) : null,
-      sender_username: senderUsername || null, message_text: messageText || null,
-      matched_word: matchedWord || null, message_id: messageId || null, status: "pending",
-    })
-    .select()
-    .single();
+  const base = {
+    group_id: groupId, sender_user_id: senderUserId ? String(senderUserId) : null,
+    sender_username: senderUsername || null, message_text: messageText || null,
+    matched_word: matchedWord || null, message_id: messageId || null, status: "pending",
+  };
+  let { data, error } = await db().from("dops_mod_flags").insert({ ...base, message_link: messageLink || null }).select().single();
+  // Coluna message_link ainda não existe (migração não rodou) — a flag em si
+  // não pode deixar de ser gravada por causa de um campo novo/opcional, então
+  // tenta de novo sem ele em vez de perder a detecção inteira.
+  if (error && isMissingSchemaError(error)) {
+    ({ data, error } = await db().from("dops_mod_flags").insert(base).select().single());
+  }
   if (error) { console.error("❌ createModFlag:", error.message); return null; }
   return data;
 }
