@@ -83,6 +83,26 @@ describe("matchBannedWord", () => {
   });
 });
 
+describe("isExactBannedWordMatch", () => {
+  it("true quando a palavra aparece exata (ignorando caixa/acento)", () => {
+    const { isExactBannedWordMatch } = loadModeration();
+    expect(isExactBannedWordMatch("Você é um IDIOTA total", "idiota")).toBe(true);
+    expect(isExactBannedWordMatch("CÃO danado", "cao")).toBe(true);
+  });
+
+  it("false pra correspondência só por erro de digitação (fuzzy), mesmo sendo o que matchBannedWord retornou", () => {
+    const { matchBannedWord, isExactBannedWordMatch } = loadModeration();
+    const matched = matchBannedWord("isso é prvado", ["privado"]); // "privado" via fuzzy, não está exato no texto
+    expect(matched).toBe("privado");
+    expect(isExactBannedWordMatch("isso é prvado", matched)).toBe(false);
+  });
+
+  it("false sem a palavra no texto", () => {
+    const { isExactBannedWordMatch } = loadModeration();
+    expect(isExactBannedWordMatch("mensagem normal", "spam")).toBe(false);
+  });
+});
+
 describe("generateWebhookSecret", () => {
   it("gera segredos não vazios e diferentes a cada chamada", () => {
     const { generateWebhookSecret } = loadModeration();

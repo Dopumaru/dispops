@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3319,16 +3319,26 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
 
     const tgBot = new TelegramBot(modBot.token, { polling: false })
 
-    // Apagar automaticamente é opcional por grupo (ver ModerationPanel) e
-    // acontece ANTES de qualquer outra coisa — o objetivo é sumir com a
-    // mensagem do grupo o mais rápido possível, antes que alguém tenha
-    // chance de clicar/cair no golpe. Precisa do bot ser admin do grupo com
-    // permissão de apagar mensagens; se faltar permissão ou a mensagem já
-    // não existir mais, não derruba o resto do processamento — só vira uma
-    // tentativa que falhou (registrada no log e avisada na notificação).
+    // matchBannedWord tolera erro de digitação (distância de edição) pra
+    // pegar gente escrevendo a palavra proibida de propósito errado — ótimo
+    // pro alerta manual (é só um card pra revisar), mas exclusão automática
+    // não pode arriscar apagar mensagem legítima por coincidência de poucos
+    // caracteres. Por isso só entra na exclusão automática quando a palavra
+    // apareceu EXATA no texto — correspondência aproximada sempre vira só o
+    // alerta normal (com um aviso na notificação explicando o motivo).
+    const exactMatch = isExactBannedWordMatch(textForMatch, matched)
+
+    // Apagar automaticamente é opcional por grupo (ver ModerationPanel) e,
+    // quando elegível (ver exactMatch acima), acontece ANTES de qualquer
+    // outra coisa — o objetivo é sumir com a mensagem do grupo o mais rápido
+    // possível, antes que alguém tenha chance de clicar/cair no golpe.
+    // Precisa do bot ser admin do grupo com permissão de apagar mensagens;
+    // se faltar permissão ou a mensagem já não existir mais, não derruba o
+    // resto do processamento — só vira uma tentativa que falhou (registrada
+    // no log e avisada na notificação).
     let deleted = false
     let deleteError = null
-    if (group.auto_delete_messages) {
+    if (group.auto_delete_messages && exactMatch) {
       try {
         await deleteMessage(modBot.token, msg.chat.id, msg.message_id)
         deleted = true
@@ -3372,9 +3382,16 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       // pendente pra revisar", é "isso já sumiu do grupo, mas alguém mandou
       // e é bom saber quem". Continua indo o texto da mensagem (capturado
       // antes de apagar) pra dar contexto de verdade sobre o que era.
+      // Se a exclusão automática está ligada nesse grupo mas essa detecção
+      // específica não foi exata (só aproximada), avisa por que a mensagem
+      // NÃO foi apagada — sem isso o operador podia esperar que sumiu
+      // sozinho só porque o grupo tem a opção ligada.
+      const skippedAutoDeleteNote = group.auto_delete_messages && !exactMatch
+        ? `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`
+        : ''
       const text = deleted
         ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
-        : `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}`
+        : `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}${skippedAutoDeleteNote}`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
       }

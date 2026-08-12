@@ -78,6 +78,18 @@ function matchBannedWord(text, bannedWords) {
   return null
 }
 
+// Diz se `word` (o retorno de matchBannedWord) apareceu na mensagem por
+// substring EXATO, sem depender de tolerância a erro de digitação — usado
+// só pra decidir exclusão automática (ver api/server.js): alerta manual
+// pode confiar no fuzzy (é só um card pra revisar), mas apagar a mensagem
+// sozinho não pode arriscar num falso positivo por coincidência de poucos
+// caracteres de diferença.
+function isExactBannedWordMatch(text, word) {
+  const normalized = normalizeText(text)
+  const w = normalizeText(word)
+  return !!w && normalized.includes(w)
+}
+
 // Cada leitura de imagem sobe um processo `tesseract` de verdade (custa CPU
 // e memória de verdade, ~50-100MB enquanto roda). Em uso normal isso nunca
 // chega a importar, mas em eventos onde muita gente manda print ao mesmo
@@ -216,4 +228,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage }
+module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage }
