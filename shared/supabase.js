@@ -2704,14 +2704,14 @@ async function deleteModBot(id) {
   clearModCache();
 }
 
-async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChatIds, autoDelete, createdBy }) {
+async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChatIds, autoDeleteWords, createdBy }) {
   if (!enabled()) return null;
   const base = {
     mod_bot_id: modBotId, chat_id: String(chatId), title: title || null,
     banned_words: bannedWords || [], notify_chat_ids: notifyChatIds || [], created_by: createdBy || null,
   };
-  let { data, error } = await db().from("dops_mod_groups").insert({ ...base, auto_delete_messages: !!autoDelete }).select().single();
-  // Coluna auto_delete_messages ainda não existe (migração não rodou) — o
+  let { data, error } = await db().from("dops_mod_groups").insert({ ...base, auto_delete_words: autoDeleteWords || [] }).select().single();
+  // Coluna auto_delete_words ainda não existe (migração não rodou) — o
   // cadastro do grupo em si não pode falhar por causa de um campo novo
   // opcional, então tenta de novo sem ele.
   if (error && isMissingSchemaError(error)) {
@@ -2756,18 +2756,18 @@ async function getModGroupByChatId(modBotId, chatId) {
   return data;
 }
 
-async function updateModGroup(id, { bannedWords, notifyChatIds, autoDelete }) {
+async function updateModGroup(id, { bannedWords, notifyChatIds, autoDeleteWords }) {
   if (!enabled()) return;
   const updates = {};
-  if (bannedWords    !== undefined) updates.banned_words    = bannedWords;
-  if (notifyChatIds  !== undefined) updates.notify_chat_ids = notifyChatIds || [];
-  if (autoDelete     !== undefined) updates.auto_delete_messages = !!autoDelete;
+  if (bannedWords     !== undefined) updates.banned_words     = bannedWords;
+  if (notifyChatIds   !== undefined) updates.notify_chat_ids  = notifyChatIds || [];
+  if (autoDeleteWords !== undefined) updates.auto_delete_words = autoDeleteWords || [];
   let { error } = await db().from("dops_mod_groups").update(updates).eq("id", id);
   // Mesma degradação graciosa do create: se a coluna nova ainda não existir,
   // tenta de novo sem ela em vez de deixar a edição inteira falhar (ex:
   // trocar as palavras proibidas não pode quebrar por causa disso).
-  if (error && isMissingSchemaError(error) && autoDelete !== undefined) {
-    const { auto_delete_messages, ...rest } = updates;
+  if (error && isMissingSchemaError(error) && autoDeleteWords !== undefined) {
+    const { auto_delete_words, ...rest } = updates;
     ({ error } = await db().from("dops_mod_groups").update(rest).eq("id", id));
   }
   if (error) console.error("❌ updateModGroup:", error.message);

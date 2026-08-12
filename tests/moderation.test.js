@@ -401,27 +401,27 @@ describe("moderação — bots e grupos", () => {
       });
   });
 
-  it("createModGroup grava auto_delete_messages como false por padrão e true quando pedido", () => {
+  it("createModGroup grava auto_delete_words vazio por padrão e com as palavras pedidas", () => {
     const db = loadDbWith({});
     return db.createModBot({ token: "tok1", webhookSecret: "s1" })
       .then((bot) => Promise.all([
         db.createModGroup({ modBotId: bot.id, chatId: "-1" }),
-        db.createModGroup({ modBotId: bot.id, chatId: "-2", autoDelete: true }),
+        db.createModGroup({ modBotId: bot.id, chatId: "-2", autoDeleteWords: ["golpe"] }),
       ]))
       .then(([g1, g2]) => {
-        expect(g1.auto_delete_messages).toBe(false);
-        expect(g2.auto_delete_messages).toBe(true);
+        expect(g1.auto_delete_words).toEqual([]);
+        expect(g2.auto_delete_words).toEqual(["golpe"]);
       });
   });
 
-  it("updateModGroup liga/desliga auto_delete_messages sem mexer nas outras colunas", () => {
+  it("updateModGroup atualiza auto_delete_words sem mexer nas outras colunas", () => {
     const db = loadDbWith({});
     return db.createModBot({ token: "tok1", webhookSecret: "s1" })
       .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
-      .then((group) => db.updateModGroup(group.id, { autoDelete: true }).then(() => group.id))
+      .then((group) => db.updateModGroup(group.id, { autoDeleteWords: ["golpe"] }).then(() => group.id))
       .then((id) => db.getModGroup(id))
       .then((group) => {
-        expect(group.auto_delete_messages).toBe(true);
+        expect(group.auto_delete_words).toEqual(["golpe"]);
         expect(group.banned_words).toEqual(["a"]); // não mexeu no que não foi passado
       });
   });
@@ -602,6 +602,44 @@ describe("moderação — alertas (flags)", () => {
         expect(flag).not.toBeNull();
         expect(flag.message_text).toBe("x");
         expect(flag.message_link).toBeUndefined(); // nunca foi gravado
+      });
+  });
+
+  it("createModGroup não perde o cadastro se a coluna auto_delete_words ainda não existir (migração não rodou)", () => {
+    const rows = [];
+    let attempts = 0;
+    global.__TEST_FAKE_CLIENT__ = {
+      from() {
+        let insertObj = null;
+        const b = {
+          select() { return b; },
+          single() { return b; },
+          then(resolve) {
+            attempts++;
+            if (insertObj && "auto_delete_words" in insertObj) {
+              return resolve({ data: null, error: { code: "42703", message: "column dops_mod_groups.auto_delete_words does not exist" } });
+            }
+            const row = { id: `row-${rows.length}`, created_at: new Date().toISOString(), ...insertObj };
+            rows.push(row);
+            return resolve({ data: row, error: null });
+          },
+          insert(obj) { insertObj = obj; return b; },
+        };
+        return b;
+      },
+    };
+    process.env.SUPABASE_URL = "https://exemplo.supabase.co";
+    process.env.SUPABASE_SERVICE_KEY = "chave-fake-de-teste";
+    const dbPath = require.resolve("../shared/supabase.js");
+    delete require.cache[dbPath];
+    const db = require("../shared/supabase.js");
+
+    return db.createModGroup({ modBotId: "b1", chatId: "-1", bannedWords: ["spam"], autoDeleteWords: ["golpe"] })
+      .then((group) => {
+        expect(attempts).toBe(2); // 1a tentativa (com auto_delete_words) falhou, 2a (sem) funcionou
+        expect(group).not.toBeNull();
+        expect(group.banned_words).toEqual(["spam"]);
+        expect(group.auto_delete_words).toBeUndefined(); // nunca foi gravado
       });
   });
 });

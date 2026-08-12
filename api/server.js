@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3134,7 +3134,7 @@ app.get('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.post('/api/moderation/groups', requireAuth, async (req, res) => {
   try {
-    const { modBotId, chatId, bannedWords, notifyChatIds, autoDelete } = req.body
+    const { modBotId, chatId, bannedWords, notifyChatIds, autoDeleteWords } = req.body
     if (!modBotId || !chatId) return res.status(400).json({ ok: false, error: 'modBotId e chatId obrigatórios' })
 
     const modBot = await db.getModBot(modBotId)
@@ -3149,7 +3149,7 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
       modBotId, chatId: String(chatId), title: chat.title || null,
       bannedWords: Array.isArray(bannedWords) ? bannedWords : [],
       notifyChatIds: Array.isArray(notifyChatIds) ? notifyChatIds : [],
-      autoDelete: !!autoDelete,
+      autoDeleteWords: Array.isArray(autoDeleteWords) ? autoDeleteWords : [],
       createdBy: getOperator(req),
     })
     log.ok('API', 'Grupo cadastrado pra moderação', { titulo: chat.title })
@@ -3163,8 +3163,8 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   try {
-    const { bannedWords, notifyChatIds, autoDelete } = req.body
-    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDelete })
+    const { bannedWords, notifyChatIds, autoDeleteWords } = req.body
+    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDeleteWords })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/moderation/groups/:id', { erro: e.message })
@@ -3289,7 +3289,13 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       })
       return
     }
-    if (!group.banned_words?.length) return
+    // Duas listas separadas por grupo (ver ModerationPanel): "banned_words"
+    // só gera alerta pra revisão manual, "auto_delete_words" gera alerta E é
+    // elegível pra exclusão automática — uma mesma mensagem pode disparar
+    // por qualquer uma das duas, a lista da palavra específica que bateu é
+    // que decide se a exclusão automática entra em jogo ou não.
+    const flagWords = [...(group.banned_words || []), ...(group.auto_delete_words || [])]
+    if (!flagWords.length) return
 
     // Foto: baixa o arquivo (maior resolução, último item do array — Telegram
     // já manda em ordem crescente) e roda OCR nela. Erro de download/OCR aqui
@@ -3310,7 +3316,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     const textForMatch = [msg.text, msg.caption, ocrText].filter(Boolean).join(' ').trim()
     if (!textForMatch) return
 
-    const matched = matchBannedWord(textForMatch, group.banned_words)
+    const matched = matchBannedWord(textForMatch, flagWords)
     if (!matched) return
 
     const messageText = isPhoto
@@ -3319,26 +3325,28 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
 
     const tgBot = new TelegramBot(modBot.token, { polling: false })
 
-    // matchBannedWord tolera erro de digitação (distância de edição) pra
-    // pegar gente escrevendo a palavra proibida de propósito errado — ótimo
-    // pro alerta manual (é só um card pra revisar), mas exclusão automática
-    // não pode arriscar apagar mensagem legítima por coincidência de poucos
-    // caracteres. Por isso só entra na exclusão automática quando a palavra
-    // apareceu EXATA no texto — correspondência aproximada sempre vira só o
-    // alerta normal (com um aviso na notificação explicando o motivo).
+    // A palavra que bateu precisa estar na lista de exclusão automática
+    // desse grupo (não só na de alerta) — e, além disso, matchBannedWord
+    // tolera erro de digitação (distância de edição), o que é ótimo pro
+    // alerta manual (é só um card pra revisar) mas arriscado demais pra
+    // apagar mensagem sozinho. Por isso só entra na exclusão automática
+    // quando a palavra também apareceu EXATA no texto — qualquer um dos
+    // dois motivos (palavra só de alerta, ou correspondência aproximada)
+    // vira só o alerta normal, nunca a exclusão.
+    const isAutoDeleteWord = (group.auto_delete_words || []).some(w => normalizeText(w) === normalizeText(matched))
     const exactMatch = isExactBannedWordMatch(textForMatch, matched)
+    const deleteEligible = isAutoDeleteWord && exactMatch
 
-    // Apagar automaticamente é opcional por grupo (ver ModerationPanel) e,
-    // quando elegível (ver exactMatch acima), acontece ANTES de qualquer
-    // outra coisa — o objetivo é sumir com a mensagem do grupo o mais rápido
-    // possível, antes que alguém tenha chance de clicar/cair no golpe.
-    // Precisa do bot ser admin do grupo com permissão de apagar mensagens;
-    // se faltar permissão ou a mensagem já não existir mais, não derruba o
-    // resto do processamento — só vira uma tentativa que falhou (registrada
-    // no log e avisada na notificação).
+    // Quando elegível, a exclusão acontece ANTES de qualquer outra coisa —
+    // o objetivo é sumir com a mensagem do grupo o mais rápido possível,
+    // antes que alguém tenha chance de clicar/cair no golpe. Precisa do bot
+    // ser admin do grupo com permissão de apagar mensagens; se faltar
+    // permissão ou a mensagem já não existir mais, não derruba o resto do
+    // processamento — só vira uma tentativa que falhou (registrada no log e
+    // avisada na notificação).
     let deleted = false
     let deleteError = null
-    if (group.auto_delete_messages && exactMatch) {
+    if (deleteEligible) {
       try {
         await deleteMessage(modBot.token, msg.chat.id, msg.message_id)
         deleted = true
@@ -3382,11 +3390,11 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       // pendente pra revisar", é "isso já sumiu do grupo, mas alguém mandou
       // e é bom saber quem". Continua indo o texto da mensagem (capturado
       // antes de apagar) pra dar contexto de verdade sobre o que era.
-      // Se a exclusão automática está ligada nesse grupo mas essa detecção
-      // específica não foi exata (só aproximada), avisa por que a mensagem
-      // NÃO foi apagada — sem isso o operador podia esperar que sumiu
-      // sozinho só porque o grupo tem a opção ligada.
-      const skippedAutoDeleteNote = group.auto_delete_messages && !exactMatch
+      // Se a palavra que bateu É de exclusão automática nesse grupo mas essa
+      // detecção específica não foi exata (só aproximada), avisa por que a
+      // mensagem NÃO foi apagada — sem isso o operador podia esperar que
+      // sumiu sozinho só porque essa palavra está na lista de auto-exclusão.
+      const skippedAutoDeleteNote = isAutoDeleteWord && !exactMatch
         ? `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`
         : ''
       const text = deleted
