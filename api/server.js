@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage } = require('../shared/moderation')
+const { matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3240,7 +3240,10 @@ async function resolveFlagWithAction(req, res, action) {
           ? `${new Date(sentTimes[0]).toLocaleString('pt-BR')} até ${new Date(sentTimes[sentTimes.length - 1]).toLocaleString('pt-BR')}`
           : new Date(sentTimes[0]).toLocaleString('pt-BR'))
         : null
-      const text = `🚫 Usuário banido\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}`
+      // Link da mensagem que originou a ação — se houver mais de uma
+      // ocorrência resolvida junto, é só a da que motivou essa chamada
+      // específica (não dá pra listar todas sem poluir a notificação).
+      const text = `🚫 Usuário banido\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${flag.message_link ? `\nVer mensagem: ${flag.message_link}` : ''}`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar banimento', { erro: e.message, chat_id: chatId }))
       }
@@ -3313,6 +3316,12 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       ? `[imagem]${msg.caption ? ` ${msg.caption}` : ''}${ocrText.trim() ? ` — texto lido na imagem: "${ocrText.trim().slice(0, 200)}"` : ''}`
       : msg.text
 
+    // Link direto pra mensagem original no Telegram (igual ao "Copiar link
+    // da mensagem" nativo) — calculado aqui porque é o único momento em que
+    // temos msg.chat.username de verdade (grupo público); depois disso só
+    // temos o chat_id salvo no cadastro do grupo.
+    const messageLink = buildMessageLink({ chatId: msg.chat.id, username: msg.chat.username, messageId: msg.message_id })
+
     await db.createModFlag({
       groupId:        group.id,
       senderUserId:   msg.from?.id,
@@ -3320,6 +3329,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       messageText,
       matchedWord:    matched,
       messageId:      msg.message_id,
+      messageLink,
     })
     log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched, origem: isPhoto ? 'imagem' : 'texto' })
 
@@ -3335,7 +3345,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       // Telegram) — mais preciso que "agora", já que processamento/fila podem
       // atrasar um pouco o aviso em relação ao instante real do envio.
       const enviadaEm = msg.date ? new Date(msg.date * 1000).toLocaleString('pt-BR') : null
-      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
+      const text = `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
       }

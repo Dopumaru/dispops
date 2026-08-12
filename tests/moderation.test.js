@@ -93,6 +93,29 @@ describe("generateWebhookSecret", () => {
   });
 });
 
+describe("buildMessageLink", () => {
+  it("usa t.me/<username>/<id> quando o grupo/canal é público", () => {
+    const { buildMessageLink } = loadModeration();
+    expect(buildMessageLink({ chatId: -1001234567890, username: "meugrupo", messageId: 42 })).toBe("https://t.me/meugrupo/42");
+  });
+
+  it("usa t.me/c/<id interno>/<id> pra supergrupo privado (chat_id -100...)", () => {
+    const { buildMessageLink } = loadModeration();
+    expect(buildMessageLink({ chatId: -1001234567890, messageId: 42 })).toBe("https://t.me/c/1234567890/42");
+  });
+
+  it("retorna null pra grupo básico (chat_id sem prefixo -100, sem endereçamento por mensagem)", () => {
+    const { buildMessageLink } = loadModeration();
+    expect(buildMessageLink({ chatId: -123456789, messageId: 42 })).toBeNull();
+  });
+
+  it("retorna null sem chatId ou sem messageId", () => {
+    const { buildMessageLink } = loadModeration();
+    expect(buildMessageLink({ chatId: -1001234567890, messageId: null })).toBeNull();
+    expect(buildMessageLink({ chatId: null, messageId: 42 })).toBeNull();
+  });
+});
+
 describe("extractTextFromImage", () => {
   // Usa o binário `tesseract` de verdade (mesma dependência de sistema que
   // produção precisa ter via nixpacks/apt) contra uma imagem fixa em
@@ -463,6 +486,61 @@ describe("moderação — alertas (flags)", () => {
         expect(pending.length).toBe(2); // pessoa 222 e a de outro grupo continuam pendentes
         expect(resolved.length).toBe(2);
         expect(resolved.every((f) => f.status === "banned" && f.resolved_by === "teste")).toBe(true);
+      });
+  });
+
+  it("createModFlag grava o message_link junto com o alerta", () => {
+    const db = loadDbWith({});
+    return db.createModFlag({
+      groupId: "g1", senderUserId: 111, messageText: "x", matchedWord: "spam",
+      messageId: 7, messageLink: "https://t.me/c/123/7",
+    })
+      .then((flag) => {
+        expect(flag.message_link).toBe("https://t.me/c/123/7");
+        return db.getModFlag(flag.id);
+      })
+      .then((found) => expect(found.message_link).toBe("https://t.me/c/123/7"));
+  });
+
+  it("createModFlag não perde a detecção se a coluna message_link ainda não existir (migração não rodou)", () => {
+    // Cliente fake dedicado: simula a coluna message_link ainda não existindo
+    // no banco (erro 42703 do Postgres só na primeira tentativa de insert,
+    // que inclui esse campo) — a função precisa cair pro insert sem ele em
+    // vez de perder o alerta inteiro.
+    const rows = [];
+    let attempts = 0;
+    global.__TEST_FAKE_CLIENT__ = {
+      from() {
+        let insertObj = null;
+        const b = {
+          select() { return b; },
+          single() { return b; },
+          then(resolve) {
+            attempts++;
+            if (insertObj && "message_link" in insertObj) {
+              return resolve({ data: null, error: { code: "42703", message: "column dops_mod_flags.message_link does not exist" } });
+            }
+            const row = { id: `row-${rows.length}`, created_at: new Date().toISOString(), ...insertObj };
+            rows.push(row);
+            return resolve({ data: row, error: null });
+          },
+          insert(obj) { insertObj = obj; return b; },
+        };
+        return b;
+      },
+    };
+    process.env.SUPABASE_URL = "https://exemplo.supabase.co";
+    process.env.SUPABASE_SERVICE_KEY = "chave-fake-de-teste";
+    const dbPath = require.resolve("../shared/supabase.js");
+    delete require.cache[dbPath];
+    const db = require("../shared/supabase.js");
+
+    return db.createModFlag({ groupId: "g1", senderUserId: 111, messageText: "x", matchedWord: "spam", messageLink: "https://t.me/c/1/1" })
+      .then((flag) => {
+        expect(attempts).toBe(2); // 1a tentativa (com message_link) falhou, 2a (sem) funcionou
+        expect(flag).not.toBeNull();
+        expect(flag.message_text).toBe("x");
+        expect(flag.message_link).toBeUndefined(); // nunca foi gravado
       });
   });
 });

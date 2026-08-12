@@ -171,6 +171,22 @@ function generateWebhookSecret() {
   return crypto.randomBytes(24).toString('hex')
 }
 
+// Monta o link de uma mensagem específica (o mesmo que o "Copiar link da
+// mensagem" nativo do Telegram gera) — pra grupo/canal público com
+// username, usa o formato t.me/<username>/<id>; pra grupo privado
+// (supergrupo, chat_id no formato -100...), usa t.me/c/<id interno>/<id>,
+// que só funciona pra quem já é membro. Grupo "básico" (não convertido pra
+// supergrupo, chat_id sem o prefixo -100) não tem endereçamento por
+// mensagem no Telegram — retorna null nesse caso, e quem exibir o link
+// simplesmente não mostra nada.
+function buildMessageLink({ chatId, username, messageId }) {
+  if (!chatId || !messageId) return null
+  if (username) return `https://t.me/${username}/${messageId}`
+  const m = String(chatId).match(/^-100(\d+)$/)
+  if (!m) return null
+  return `https://t.me/c/${m[1]}/${messageId}`
+}
+
 async function banUser(botToken, chatId, userId) {
   const bot = new TelegramBot(botToken, { polling: false })
   await bot.banChatMember(chatId, userId)
@@ -190,4 +206,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage }
+module.exports = { normalizeText, matchBannedWord, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink }

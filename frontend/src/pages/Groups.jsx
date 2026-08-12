@@ -8,7 +8,7 @@ import { api } from '../lib/api'
 import {
   Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot,
   MessageSquareWarning, UserX, Radio, SlidersHorizontal, User, Volume2, VolumeX, BellRing,
-  Calendar as CalendarIcon,
+  Calendar as CalendarIcon, ExternalLink,
 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
@@ -1271,6 +1271,13 @@ function ModerationPanel({ toast, settings }) {
                                 <div key={f.id} style={{ fontSize: 14, color: 'var(--text)', wordBreak: 'break-word' }}>
                                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>{new Date(f.created_at).toLocaleString('pt-BR')} — </span>
                                   {f.message_text}
+                                  {f.message_link && (
+                                    <a href={f.message_link} target="_blank" rel="noopener noreferrer"
+                                      style={{ marginLeft: 6, fontSize: 12, color: 'var(--accent)', whiteSpace: 'nowrap' }}
+                                      title="Abrir mensagem original no Telegram">
+                                      <ExternalLink size={11} style={{ verticalAlign: -1 }} /> ver
+                                    </a>
+                                  )}
                                 </div>
                               ))}
                             </div>
