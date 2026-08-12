@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3091,7 +3091,11 @@ app.post('/api/moderation/bots', requireAuth, async (req, res) => {
     const modBot = await db.createModBot({ token, username: me.username, name: me.first_name, webhookSecret, createdBy: getOperator(req) })
 
     try {
-      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret })
+      // allowed_updates precisa listar 'chat_member' explicitamente — por
+      // padrão o Telegram NÃO manda esse tipo de update pro bot (é opt-in
+      // desde a Bot API 5.3). Sem isso, ban/timeout feito direto no Telegram
+      // (fora do painel) nunca chegaria no webhook pra gente reconhecer.
+      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: ['message', 'chat_member'] })
     } catch (webhookErr) {
       // Sem o webhook registrado no Telegram, esse bot nunca vai receber updates —
       // não faz sentido deixar um cadastro "fantasma" no banco, então desfaz.
@@ -3103,6 +3107,29 @@ app.post('/api/moderation/bots', requireAuth, async (req, res) => {
     return res.json({ ok: true, bot: { id: modBot.id, username: modBot.username, name: modBot.name, created_at: modBot.created_at } })
   } catch (e) {
     log.error('API', 'POST /api/moderation/bots', { erro: e.message })
+    return res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// Bot já cadastrado antes do allowed_updates incluir 'chat_member' fica com
+// o webhook antigo registrado no Telegram (sem esse tipo de update) até
+// alguém rodar isso — não dá pra simplesmente re-cadastrar o bot, porque
+// isso geraria um id novo e todos os grupos/palavras já configurados
+// ficariam órfãos. Reaproveita o mesmo id e webhook_secret, só atualiza a
+// lista de updates que o Telegram deve mandar.
+app.post('/api/moderation/bots/:id/refresh-webhook', requireAuth, async (req, res) => {
+  try {
+    const modBot = await db.getModBot(req.params.id)
+    if (!modBot) return res.status(404).json({ ok: false, error: 'Bot de moderação não encontrado' })
+    if (!PUBLIC_BASE_URL) return res.status(500).json({ ok: false, error: 'PUBLIC_BASE_URL não configurado no servidor.' })
+
+    const tgBot = new TelegramBot(modBot.token, { polling: false })
+    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: ['message', 'chat_member'] })
+
+    log.ok('API', 'Webhook de moderação atualizado', { username: '@' + (modBot.username || '?') })
+    return res.json({ ok: true })
+  } catch (e) {
+    log.error('API', 'POST /api/moderation/bots/:id/refresh-webhook', { erro: e.message })
     return res.status(500).json({ ok: false, error: e.message })
   }
 })
@@ -3282,6 +3309,60 @@ app.post('/api/moderation/flags/:id/ban',     requireAuth, (req, res) => resolve
 app.post('/api/moderation/flags/:id/timeout', requireAuth, (req, res) => resolveFlagWithAction(req, res, 'timeout'))
 app.post('/api/moderation/flags/:id/dismiss', requireAuth, (req, res) => resolveFlagWithAction(req, res, 'dismiss'))
 
+// Ban/timeout feito DIRETO no Telegram (admin usando o app nativo, não o
+// painel) ainda deixa alerta(s) pendente(s) órfão(s) pra aquela pessoa —
+// ninguém nunca vai clicar "banir" ali, porque ela já foi banida por fora.
+// O update `chat_member` do Telegram avisa QUALQUER mudança de status de
+// membro no grupo, então dá pra reconhecer isso, resolver o que ficou
+// pendente e notificar — mesmo formato das notificações de ban/timeout que
+// já existem, só deixando claro que a ação não passou pelo bot.
+async function handleModerationChatMemberUpdate(modBot, update) {
+  try {
+    const chatId = update.chat?.id
+    const targetUser = update.new_chat_member?.user
+    if (!chatId || !targetUser?.id) return
+
+    // Ignora update causado pelo próprio bot — a ação feita pelo painel já
+    // notifica e resolve na hora (ver resolveFlagWithAction); sem esse
+    // filtro, toda ação normal pelo painel geraria uma notificação
+    // duplicada aqui. Username é único e obrigatório pra bot no Telegram,
+    // então essa comparação é segura sem precisar guardar o id numérico do
+    // bot só pra isso.
+    if (update.from?.username && modBot.username && update.from.username === modBot.username) return
+
+    const action = detectChatMemberAction(update.old_chat_member, update.new_chat_member)
+    if (!action) return
+
+    const group = await db.getModGroupByChatId(modBot.id, chatId)
+    if (!group || group.monitoring_enabled === false) return
+
+    const targetUserId = String(targetUser.id)
+    const resolvedCount = await db.resolvePendingFlagsForUser(group.id, targetUserId, {
+      status: action === 'ban' ? 'banned' : 'timeout',
+      resolvedBy: 'Ação direta no Telegram (fora do painel)',
+    })
+    // Só notifica quando havia alerta pendente pra resolver — banimento sem
+    // relação nenhuma com detecção do bot (alguém banido por outro motivo
+    // qualquer, nunca flagrado) não é informação relevante de moderação,
+    // seria só ruído na notificação.
+    if (!resolvedCount) return
+
+    const notifyIds = db.resolveNotifyChatIds(group)
+    if (!notifyIds.length) return
+    const tgBot = new TelegramBot(modBot.token, { polling: false })
+    const who = targetUser.username ? `@${targetUser.username}` : (targetUser.first_name || targetUserId)
+    const quemAgiu = update.from?.username ? `@${update.from.username}` : (update.from?.first_name || 'alguém com permissão de admin')
+    const titulo = action === 'ban' ? '🔗 Usuário banido diretamente pelo Telegram' : '🔗 Usuário restringido diretamente pelo Telegram'
+    const text = `${titulo}\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nFeito por: ${quemAgiu} (fora do painel)\n(${resolvedCount} alerta(s) pendente(s) resolvido(s) automaticamente)`
+    for (const notifyId of notifyIds) {
+      await tgBot.sendMessage(notifyId, text).catch(e => log.error('API', 'Erro ao notificar ação direta no Telegram', { erro: e.message, chat_id: notifyId }))
+    }
+    log.warn('API', `Ação de moderação detectada fora do painel: ${action}`, { grupo: group.title || group.chat_id, usuario: who, alertas_resolvidos: resolvedCount })
+  } catch (e) {
+    log.error('API', 'Erro ao processar chat_member update de moderação', { erro: e.message })
+  }
+}
+
 // Recebe updates do Telegram pro bot de moderação — NUNCA atrás de
 // requireAuth (é o próprio Telegram chamando), a segurança aqui é o
 // secret_token que só o Telegram e este servidor conhecem (ver setWebHook
@@ -3293,6 +3374,11 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     const modBot = await db.getModBot(req.params.modBotId)
     if (!modBot) return
     if (req.headers['x-telegram-bot-api-secret-token'] !== modBot.webhook_secret) return
+
+    if (req.body?.chat_member) {
+      await handleModerationChatMemberUpdate(modBot, req.body.chat_member)
+      return
+    }
 
     const msg = req.body?.message
     const isPhoto = Array.isArray(msg?.photo) && msg.photo.length > 0

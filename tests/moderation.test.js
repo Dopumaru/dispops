@@ -349,6 +349,38 @@ describe("isGroupAdminOrOwner", () => {
   });
 });
 
+describe("detectChatMemberAction", () => {
+  it("'ban' quando o status novo é 'kicked' e não era antes", () => {
+    const { detectChatMemberAction } = loadModeration();
+    expect(detectChatMemberAction({ status: "member" }, { status: "kicked" })).toBe("ban");
+  });
+
+  it("'timeout' quando o novo status é 'restricted' com can_send_messages false, e antes não estava assim", () => {
+    const { detectChatMemberAction } = loadModeration();
+    expect(detectChatMemberAction({ status: "member" }, { status: "restricted", can_send_messages: false })).toBe("timeout");
+  });
+
+  it("null se já estava kicked antes (não é uma transição nova)", () => {
+    const { detectChatMemberAction } = loadModeration();
+    expect(detectChatMemberAction({ status: "kicked" }, { status: "kicked" })).toBeNull();
+  });
+
+  it("null se já estava restrito sem poder mandar mensagem antes (não é timeout novo)", () => {
+    const { detectChatMemberAction } = loadModeration();
+    expect(detectChatMemberAction({ status: "restricted", can_send_messages: false }, { status: "restricted", can_send_messages: false })).toBeNull();
+  });
+
+  it("null pra 'restricted' que ainda pode mandar mensagem (outra permissão mudou, não é timeout)", () => {
+    const { detectChatMemberAction } = loadModeration();
+    expect(detectChatMemberAction({ status: "member" }, { status: "restricted", can_send_messages: true })).toBeNull();
+  });
+
+  it("null pra mudança de status irrelevante (ex: promovido a admin)", () => {
+    const { detectChatMemberAction } = loadModeration();
+    expect(detectChatMemberAction({ status: "member" }, { status: "administrator" })).toBeNull();
+  });
+});
+
 // ── shared/supabase.js — bloco de moderação ─────────────────────────────────────────────
 
 function makeFakeClient(tables) {
