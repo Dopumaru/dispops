@@ -3095,7 +3095,13 @@ app.post('/api/moderation/bots', requireAuth, async (req, res) => {
       // padrão o Telegram NÃO manda esse tipo de update pro bot (é opt-in
       // desde a Bot API 5.3). Sem isso, ban/timeout feito direto no Telegram
       // (fora do painel) nunca chegaria no webhook pra gente reconhecer.
-      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: ['message', 'chat_member'] })
+      // IMPORTANTE: precisa ser uma STRING serializada em JSON, não um array
+      // JS puro — a lib manda esse parâmetro via query string/form (não
+      // corpo JSON), e a API do Telegram só aceita array/objeto nesse
+      // formato quando serializado como string; um array JS cru vira uma
+      // query string malformada que o Telegram ignora silenciosamente,
+      // caindo pro padrão sem chat_member (sem erro nenhum pra avisar).
+      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: JSON.stringify(['message', 'chat_member']) })
     } catch (webhookErr) {
       // Sem o webhook registrado no Telegram, esse bot nunca vai receber updates —
       // não faz sentido deixar um cadastro "fantasma" no banco, então desfaz.
@@ -3124,7 +3130,9 @@ app.post('/api/moderation/bots/:id/refresh-webhook', requireAuth, async (req, re
     if (!PUBLIC_BASE_URL) return res.status(500).json({ ok: false, error: 'PUBLIC_BASE_URL não configurado no servidor.' })
 
     const tgBot = new TelegramBot(modBot.token, { polling: false })
-    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: ['message', 'chat_member'] })
+    // allowed_updates precisa ser string JSON, não array JS puro — ver
+    // comentário equivalente no cadastro de bot novo, acima.
+    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: JSON.stringify(['message', 'chat_member']) })
 
     log.ok('API', 'Webhook de moderação atualizado', { username: '@' + (modBot.username || '?') })
     return res.json({ ok: true })
