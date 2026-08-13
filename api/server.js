@@ -39,6 +39,11 @@ const app  = express()
 const PORT = parseInt(process.env.PORT || '3000')
 
 const ADMIN_PASSWORD  = process.env.ADMIN_PASSWORD
+// Senha separada e OPCIONAL pra uma sessão restrita só à moderação de
+// grupos (ver requireModAuth) — não entra em REQUIRED_ENV de propósito,
+// então continua funcionando normalmente pra quem não configurar isso; só
+// fica indisponível o login de moderação até alguém definir essa variável.
+const MOD_ADMIN_PASSWORD = process.env.MOD_ADMIN_PASSWORD
 const INTERNAL_KEY    = process.env.INTERNAL_KEY
 // Domínio público desta própria API — usado só pro webhook de moderação
 // (POST /webhook/moderation/:id) registrar sua própria URL no Telegram via
@@ -220,11 +225,32 @@ function requestTimeout(ms) {
 }
 
 // ── Auth middleware ───────────────────────────────────────────────────────────────────
+// O valor gravado em dispops:session:<token> agora carrega um papel, não só
+// "autenticado sim/não" — 'admin' (sessão completa, senha principal) ou
+// 'moderation' (sessão restrita, ver MOD_ADMIN_PASSWORD/POST /api/auth/
+// mod-login). Sessão criada antes dessa mudança guarda o valor antigo ('1'),
+// que continua tratado como acesso completo (só 'moderation' é especial) —
+// nada quebra pra quem já estava logado no deploy dessa mudança.
 async function requireAuth(req, res, next) {
   const token = req.cookies?.session || req.headers?.['x-session-token']
   if (!token) return res.status(401).json({ ok: false, error: 'Não autenticado' })
-  const valid = await redis.get(`dispops:session:${token}`)
-  if (!valid) return res.status(401).json({ ok: false, error: 'Sessão inválida ou expirada' })
+  const role = await redis.get(`dispops:session:${token}`)
+  if (!role) return res.status(401).json({ ok: false, error: 'Sessão inválida ou expirada' })
+  // Sessão de moderação NUNCA acessa rotas fora de Grupos/Moderação — é
+  // exatamente o limite que essa sessão restrita existe pra garantir.
+  if (role === 'moderation') return res.status(403).json({ ok: false, error: 'Essa sessão só tem acesso à moderação de grupos' })
+  next()
+}
+
+// Rotas de moderação aceitam TANTO sessão completa (admin, mesma senha de
+// sempre) QUANTO a sessão restrita — só essas rotas específicas (ver
+// /api/moderation/* e /api/auth/mod-check abaixo) ficam acessíveis pra quem
+// entrou com MOD_ADMIN_PASSWORD.
+async function requireModAuth(req, res, next) {
+  const token = req.cookies?.session || req.headers?.['x-session-token']
+  if (!token) return res.status(401).json({ ok: false, error: 'Não autenticado' })
+  const role = await redis.get(`dispops:session:${token}`)
+  if (!role) return res.status(401).json({ ok: false, error: 'Sessão inválida ou expirada' })
   next()
 }
 
@@ -658,7 +684,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     return res.status(401).json({ ok: false, error: 'Senha incorreta' })
   }
   const token = crypto.randomBytes(32).toString('hex')
-  await redis.set(`dispops:session:${token}`, '1', 'EX', SESSION_TTL_SEC)
+  await redis.set(`dispops:session:${token}`, 'admin', 'EX', SESSION_TTL_SEC)
   res.cookie('session', token, {
     httpOnly: true,
     secure:   IS_PRODUCTION,
@@ -666,6 +692,33 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
     sameSite: 'strict',
   })
   log.ok('API', 'Login realizado', { ip })
+  return res.json({ ok: true, token })
+})
+
+// Login separado pra visão restrita de moderação de grupos (ver
+// requireModAuth) — mesma proteção de força bruta do login principal, cookie
+// com o mesmo nome (só uma sessão de cada vez por navegador, igual o login
+// normal), mas o valor gravado na sessão ('moderation') é o que faz
+// requireAuth recusar essa sessão em qualquer rota fora de Grupos/Moderação.
+app.post('/api/auth/mod-login', loginLimiter, async (req, res) => {
+  const { password } = req.body
+  const ip = req.ip || req.headers['x-forwarded-for'] || '?'
+  if (!MOD_ADMIN_PASSWORD) {
+    return res.status(500).json({ ok: false, error: 'Login de moderação não configurado nesse servidor.' })
+  }
+  if (password !== MOD_ADMIN_PASSWORD) {
+    log.warn('API', 'Login de moderação inválido', { ip })
+    return res.status(401).json({ ok: false, error: 'Senha incorreta' })
+  }
+  const token = crypto.randomBytes(32).toString('hex')
+  await redis.set(`dispops:session:${token}`, 'moderation', 'EX', SESSION_TTL_SEC)
+  res.cookie('session', token, {
+    httpOnly: true,
+    secure:   IS_PRODUCTION,
+    maxAge:   SESSION_TTL_SEC * 1000,
+    sameSite: 'strict',
+  })
+  log.ok('API', 'Login de moderação realizado', { ip })
   return res.json({ ok: true, token })
 })
 
@@ -677,6 +730,7 @@ app.post('/api/auth/logout', async (req, res) => {
 })
 
 app.get('/api/auth/check', requireAuth, (req, res) => res.json({ ok: true }))
+app.get('/api/auth/mod-check', requireModAuth, (req, res) => res.json({ ok: true }))
 
 // ── Bots ──────────────────────────────────────────────────────────────────────────────
 app.get('/api/bots', requireAuth, async (req, res) => {
@@ -3067,7 +3121,7 @@ app.post('/api/group-sends/:id/cancel-series', requireAuth, async (req, res) => 
 // em conflito de webhook com qualquer outro sistema que já escute esse bot
 // (ex: Digisac).
 
-app.get('/api/moderation/bots', requireAuth, async (req, res) => {
+app.get('/api/moderation/bots', requireModAuth, async (req, res) => {
   try {
     const bots = await db.listModBots()
     return res.json({ ok: true, bots })
@@ -3077,7 +3131,7 @@ app.get('/api/moderation/bots', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/moderation/bots', requireAuth, async (req, res) => {
+app.post('/api/moderation/bots', requireModAuth, async (req, res) => {
   try {
     const { token } = req.body
     if (!token) return res.status(400).json({ ok: false, error: 'token obrigatório' })
@@ -3123,7 +3177,7 @@ app.post('/api/moderation/bots', requireAuth, async (req, res) => {
 // isso geraria um id novo e todos os grupos/palavras já configurados
 // ficariam órfãos. Reaproveita o mesmo id e webhook_secret, só atualiza a
 // lista de updates que o Telegram deve mandar.
-app.post('/api/moderation/bots/:id/refresh-webhook', requireAuth, async (req, res) => {
+app.post('/api/moderation/bots/:id/refresh-webhook', requireModAuth, async (req, res) => {
   try {
     const modBot = await db.getModBot(req.params.id)
     if (!modBot) return res.status(404).json({ ok: false, error: 'Bot de moderação não encontrado' })
@@ -3142,7 +3196,7 @@ app.post('/api/moderation/bots/:id/refresh-webhook', requireAuth, async (req, re
   }
 })
 
-app.delete('/api/moderation/bots/:id', requireAuth, async (req, res) => {
+app.delete('/api/moderation/bots/:id', requireModAuth, async (req, res) => {
   try {
     const modBot = await db.getModBot(req.params.id)
     if (modBot) {
@@ -3157,7 +3211,7 @@ app.delete('/api/moderation/bots/:id', requireAuth, async (req, res) => {
   }
 })
 
-app.get('/api/moderation/groups', requireAuth, async (req, res) => {
+app.get('/api/moderation/groups', requireModAuth, async (req, res) => {
   try {
     const groups = await db.listModGroups(req.query.modBotId || null)
     return res.json({ ok: true, groups })
@@ -3167,7 +3221,7 @@ app.get('/api/moderation/groups', requireAuth, async (req, res) => {
   }
 })
 
-app.post('/api/moderation/groups', requireAuth, async (req, res) => {
+app.post('/api/moderation/groups', requireModAuth, async (req, res) => {
   try {
     const { modBotId, chatId, bannedWords, notifyChatIds, autoDeleteWords } = req.body
     if (!modBotId || !chatId) return res.status(400).json({ ok: false, error: 'modBotId e chatId obrigatórios' })
@@ -3196,7 +3250,7 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
   }
 })
 
-app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
+app.patch('/api/moderation/groups/:id', requireModAuth, async (req, res) => {
   try {
     const { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled, deleteLinks } = req.body
     await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled, deleteLinks })
@@ -3207,7 +3261,7 @@ app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   }
 })
 
-app.delete('/api/moderation/groups/:id', requireAuth, async (req, res) => {
+app.delete('/api/moderation/groups/:id', requireModAuth, async (req, res) => {
   try {
     await db.deleteModGroup(req.params.id)
     return res.json({ ok: true })
@@ -3217,7 +3271,7 @@ app.delete('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   }
 })
 
-app.get('/api/moderation/flags', requireAuth, async (req, res) => {
+app.get('/api/moderation/flags', requireModAuth, async (req, res) => {
   try {
     const flags = await db.listModFlags(req.query.status || null)
     return res.json({ ok: true, flags })
@@ -3313,9 +3367,9 @@ async function resolveFlagWithAction(req, res, action) {
   }
 }
 
-app.post('/api/moderation/flags/:id/ban',     requireAuth, (req, res) => resolveFlagWithAction(req, res, 'ban'))
-app.post('/api/moderation/flags/:id/timeout', requireAuth, (req, res) => resolveFlagWithAction(req, res, 'timeout'))
-app.post('/api/moderation/flags/:id/dismiss', requireAuth, (req, res) => resolveFlagWithAction(req, res, 'dismiss'))
+app.post('/api/moderation/flags/:id/ban',     requireModAuth, (req, res) => resolveFlagWithAction(req, res, 'ban'))
+app.post('/api/moderation/flags/:id/timeout', requireModAuth, (req, res) => resolveFlagWithAction(req, res, 'timeout'))
+app.post('/api/moderation/flags/:id/dismiss', requireModAuth, (req, res) => resolveFlagWithAction(req, res, 'dismiss'))
 
 // Ban/timeout feito DIRETO no Telegram (admin usando o app nativo, não o
 // painel) ainda deixa alerta(s) pendente(s) órfão(s) pra aquela pessoa —

@@ -96,7 +96,10 @@ function timeAgo(date) {
 // esse nome sempre foi opcional. Como aqui é justamente pra auditoria,
 // trava a tela inteira até a pessoa se identificar, em vez de confiar que
 // ela vai lembrar de preencher em Configurações antes de agir.
-function OperatorNameGate({ updateSetting }) {
+// Exportado (junto com ModerationPanel) pra reaproveito em
+// ModerationOnly.jsx — a mesma tela de "se identifique antes de agir",
+// agora também na visão de login restrito só à moderação.
+export function OperatorNameGate({ updateSetting }) {
   const [name, setName] = useState('')
   function submit(e) {
     e.preventDefault()
@@ -1126,7 +1129,11 @@ function ModerationHistoryPanel({ pendingFlags, resolvedFlags, modGroups, flagsL
 // shared/moderation.js no backend, é o único ponto do sistema que RECEBE
 // updates do Telegram). Detecção de palavra só notifica — banir/silenciar
 // sempre exige confirmação manual aqui na tela.
-function ModerationPanel({ toast, settings }) {
+// Exportado (diferente do resto dos componentes deste arquivo) porque
+// ModerationOnly.jsx reaproveita ele inteiro pra visão de login restrito só
+// à moderação — ver requireModAuth no backend. Continua 100% autocontido:
+// nenhuma API além de /api/moderation/*, como já era antes disso existir.
+export function ModerationPanel({ toast, settings }) {
   const [modTab, setModTab] = useState('alerts')
   const [modBots, setModBots] = useState([])
   const [modBotsLoading, setModBotsLoading] = useState(true)
