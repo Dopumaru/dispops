@@ -101,6 +101,7 @@ export const api = {
   listModBots:    ()             => req('GET',    '/api/moderation/bots'),
   createModBot:   (token)        => req('POST',   '/api/moderation/bots', { token }),
   deleteModBot:   (id)           => req('DELETE', `/api/moderation/bots/${id}`),
+  refreshModBotWebhook: (id)     => req('POST',   `/api/moderation/bots/${id}/refresh-webhook`),
   listModGroups:  (modBotId)     => req('GET',    `/api/moderation/groups${modBotId ? `?modBotId=${modBotId}` : ''}`),
   createModGroup: (data)         => req('POST',   '/api/moderation/groups', data),
   updateModGroup: (id, data)     => req('PATCH',  `/api/moderation/groups/${id}`, data),

@@ -8,7 +8,7 @@ import { api } from '../lib/api'
 import {
   Users, Plus, X, Trash2, Send, Clock, History, ShieldAlert, Ban, TimerOff, Check, Bot,
   MessageSquareWarning, UserX, Radio, SlidersHorizontal, User, Volume2, VolumeX, BellRing,
-  Calendar as CalendarIcon, ExternalLink,
+  Calendar as CalendarIcon, ExternalLink, RefreshCw,
 } from 'lucide-react'
 import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
@@ -1133,6 +1133,7 @@ function ModerationPanel({ toast, settings }) {
   const [newModBotToken, setNewModBotToken] = useState('')
   const [addingModBot, setAddingModBot] = useState(false)
   const [deletingModBotId, setDeletingModBotId] = useState(null)
+  const [refreshingModBotId, setRefreshingModBotId] = useState(null)
 
   const [modGroups, setModGroups] = useState([])
   const [modGroupsLoading, setModGroupsLoading] = useState(true)
@@ -1256,6 +1257,19 @@ function ModerationPanel({ toast, settings }) {
       setModBots(prev => prev.filter(b => b.id !== bot.id))
     } catch (e) { toast(e.message, 'err') }
     finally { setDeletingModBotId(null) }
+  }
+
+  // Bot cadastrado antes de reconhecer ban/timeout feito direto no
+  // Telegram (fora do painel) precisa disso uma vez — reaproveita o mesmo
+  // cadastro (nenhum grupo/palavra é perdido), só atualiza o que o
+  // Telegram deve mandar pro webhook.
+  async function refreshModBotWebhook(bot) {
+    setRefreshingModBotId(bot.id)
+    try {
+      await api.refreshModBotWebhook(bot.id)
+      toast('Webhook atualizado', 'ok')
+    } catch (e) { toast(e.message, 'err') }
+    finally { setRefreshingModBotId(null) }
   }
 
   async function addModGroup(e) {
@@ -1644,7 +1658,17 @@ function ModerationPanel({ toast, settings }) {
               {modBots.map(bot => (
                 <div key={bot.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0' }}>
                   <span className="mono" style={{ fontSize: 13 }}>@{bot.username || bot.name}</span>
-                  <button className="btn btn-ghost btn-sm" disabled={deletingModBotId === bot.id} onClick={() => removeModBot(bot)}><Trash2 size={12} /></button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      disabled={refreshingModBotId === bot.id}
+                      onClick={() => refreshModBotWebhook(bot)}
+                      title="Atualizar webhook — necessário uma vez pra bots cadastrados antes do reconhecimento de ban/timeout feito direto no Telegram"
+                    >
+                      <RefreshCw size={12} /> Atualizar webhook
+                    </button>
+                    <button className="btn btn-ghost btn-sm" disabled={deletingModBotId === bot.id} onClick={() => removeModBot(bot)}><Trash2 size={12} /></button>
+                  </div>
                 </div>
               ))}
             </div>

@@ -221,6 +221,23 @@ async function banUser(botToken, chatId, userId) {
   await bot.banChatMember(chatId, userId)
 }
 
+// Compara o status ANTES/DEPOIS de um update `chat_member` do Telegram pra
+// dizer se um banimento ou timeout acabou de acontecer — feito direto no
+// Telegram (por um admin humano) ou por qualquer outro meio fora do painel,
+// já que o Bot API manda esse evento pra QUALQUER mudança de status de
+// membro, não só as feitas pelo próprio bot (ver api/server.js, que filtra
+// as que o próprio bot causou, pra não duplicar notificação). Compara com o
+// estado anterior de propósito — sem isso, qualquer outra atualização de
+// permissão (ex: mudar can_pin_messages de alguém já restrito) dispararia
+// de novo à toa.
+function detectChatMemberAction(oldMember, newMember) {
+  const wasKicked = oldMember?.status === 'kicked'
+  const wasMuted = oldMember?.status === 'restricted' && oldMember?.can_send_messages === false
+  if (!wasKicked && newMember?.status === 'kicked') return 'ban'
+  if (!wasMuted && newMember?.status === 'restricted' && newMember?.can_send_messages === false) return 'timeout'
+  return null
+}
+
 // Apaga a mensagem do grupo (usado pelo auto-delete de moderação — ver
 // api/server.js). Exige que o bot seja admin do grupo com permissão de
 // apagar mensagens; sem isso o Telegram recusa e quem chamar precisa tratar
@@ -263,4 +280,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner }
+module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction }
