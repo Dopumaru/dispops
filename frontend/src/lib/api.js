@@ -32,6 +32,8 @@ export const api = {
   login:       (password) => req('POST', '/api/auth/login', { password }),
   logout:      ()         => req('POST', '/api/auth/logout'),
   checkAuth:   ()         => req('GET',  '/api/auth/check'),
+  modLogin:    (password) => req('POST', '/api/auth/mod-login', { password }),
+  checkModAuth: ()        => req('GET',  '/api/auth/mod-check'),
 
   // Bots
   listBots:       ()     => req('GET',    '/api/bots'),
