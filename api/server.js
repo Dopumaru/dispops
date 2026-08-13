@@ -217,6 +217,21 @@ function requestTimeout(ms) {
       })
     }, ms)
 
+    // Esse timeout só encerra a RESPOSTA — a rota continua processando em
+    // background e pode terminar (sucesso ou erro) bem depois disso, tentando
+    // mandar sua própria resposta pro cliente. Como o timeout já mandou uma,
+    // essa segunda chamada a res.json() faria o Express lançar
+    // ERR_HTTP_HEADERS_SENT (headers já enviados), inclusive dentro de um
+    // catch, virando unhandledRejection sem derrubar a rota de verdade nem
+    // avisar quem chamou. Troca res.json por uma versão que vira no-op
+    // depois que a resposta já foi enviada, pra rota terminar seu
+    // processamento em paz sem crashar tentando responder duas vezes.
+    const originalJson = res.json.bind(res)
+    res.json = (body) => {
+      if (res.headersSent) return res
+      return originalJson(body)
+    }
+
     // Limpa o timer assim que a resposta for enviada (sucesso ou erro)
     res.on('finish', () => clearTimeout(timer))
     res.on('close',  () => clearTimeout(timer))
