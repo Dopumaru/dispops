@@ -1231,7 +1231,12 @@ export function ModerationPanel({ toast, settings }) {
             const msg = newOnes.length > 1
               ? `${newOnes.length} novos alertas de moderação`
               : `Novo alerta: "${first.matched_word}" de ${first.sender_username || first.sender_user_id}`
-            toast(msg, 'warn')
+            // Tipo 'alert' (não 'warn'): toca um som mais alto e insistente
+            // (ver sound.js) — moderação de grupo grande precisa chamar
+            // atenção de verdade, diferente dos toasts comuns do resto do
+            // app. Continua respeitando "Sons do sistema" (soundEnabled)
+            // normalmente, é só o som específico que muda.
+            toast(msg, 'alert')
             if (settings?.browserNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
               new Notification('Alerta de moderação', { body: msg, icon: '/favicon.ico' })
             }
