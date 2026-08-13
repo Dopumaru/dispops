@@ -83,6 +83,17 @@ const SOUNDS = {
     tone(880, 0.09, 0.10, 0.07)
     tone(1318, 0.18, 0.16, 0.08)
   },
+  // Alerta de moderação — mais alto e insistente que os demais de propósito
+  // (dois bipes graves-agudos repetidos 2x): quem está de olho na moderação
+  // de um grupo grande precisa perceber na hora, mesmo com a aba em segundo
+  // plano ou o som do ambiente meio alto, bem diferente do "warn" discreto
+  // usado pros toasts comuns do resto do app.
+  alert: () => {
+    tone(740, 0,    0.11, 0.11, 'square')
+    tone(1046, 0.13, 0.13, 0.11, 'square')
+    tone(740, 0.34, 0.11, 0.11, 'square')
+    tone(1046, 0.47, 0.13, 0.11, 'square')
+  },
 }
 
 export function playSound(type) {

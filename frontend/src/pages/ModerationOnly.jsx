@@ -6,11 +6,12 @@
 // não consegue chegar em nada além disso. Renderizada a partir de
 // main.jsx quando a URL é /moderacao, nunca dentro do App.jsx normal.
 import { useState, useEffect } from 'react'
-import { ShieldAlert, LogOut } from 'lucide-react'
+import { ShieldAlert, LogOut, BellRing, Volume2, VolumeX } from 'lucide-react'
 import { api } from '../lib/api'
 import { useToast } from '../hooks/useToast'
 import { ToastList } from '../components/Toast'
 import { ModerationPanel, OperatorNameGate } from './Groups'
+import { SettingCard, Toggle, requestNotificationPermission } from './Settings'
 
 function loadLocalSettings() {
   try { return JSON.parse(localStorage.getItem('dispops:settings') || '{}') } catch { return {} }
@@ -82,6 +83,26 @@ export function ModerationOnly() {
       <div className="page-header">
         <div className="page-title">Moderação de grupos</div>
         <button className="btn btn-ghost btn-sm" onClick={logout}><LogOut size={13} /> Sair</button>
+      </div>
+      {/* Preferências de notificação desta tela — únicas nesse acesso restrito
+          (só existe alerta de moderação aqui, nada de disparo/agendamento),
+          então "ligar notificações" aqui já é sempre só notificação de
+          moderação, sem precisar de nenhum filtro extra. Mesma chave de
+          localStorage (dispops:settings) do resto do app, então continua
+          valendo se essa pessoa também usar a tela completa. */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 10, marginBottom: 16 }}>
+        <SettingCard
+          icon={BellRing}
+          title="Notificações do navegador"
+          description="Avisa de um novo alerta mesmo com a aba em segundo plano"
+          control={<Toggle checked={!!settings.browserNotifications} onChange={v => requestNotificationPermission(v, updateSetting)} />}
+        />
+        <SettingCard
+          icon={settings.soundEnabled === false ? VolumeX : Volume2}
+          title="Som de alerta"
+          description="Toca um alerta sonoro quando chega um novo alerta de moderação"
+          control={<Toggle checked={settings.soundEnabled !== false} onChange={v => updateSetting('soundEnabled', v)} />}
+        />
       </div>
       {!settings?.operatorName?.trim()
         ? <OperatorNameGate updateSetting={updateSetting} />

@@ -1024,6 +1024,7 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 .toast-ok  { border-left: 3px solid var(--green); }
 .toast-err { border-left: 3px solid var(--red); }
 .toast-warn { border-left: 3px solid var(--yellow); }
+.toast-alert { border-left: 3px solid var(--red); }
 
 @keyframes slideIn {
   from { transform: translateX(16px) scale(0.98); opacity: 0; }
