@@ -381,6 +381,30 @@ describe("detectChatMemberAction", () => {
   });
 });
 
+describe("messageHasLink", () => {
+  it("true quando tem entity do tipo 'url'", () => {
+    const { messageHasLink } = loadModeration();
+    expect(messageHasLink([{ type: "url", offset: 0, length: 15 }])).toBe(true);
+  });
+
+  it("true quando tem entity do tipo 'text_link' (link com texto customizado)", () => {
+    const { messageHasLink } = loadModeration();
+    expect(messageHasLink([{ type: "text_link", offset: 0, length: 10, url: "https://golpe.exemplo" }])).toBe(true);
+  });
+
+  it("false pra outros tipos de entity (ex: menção, negrito) sem link nenhum", () => {
+    const { messageHasLink } = loadModeration();
+    expect(messageHasLink([{ type: "mention", offset: 0, length: 8 }, { type: "bold", offset: 10, length: 4 }])).toBe(false);
+  });
+
+  it("false sem entities, com array vazio, ou com undefined/null", () => {
+    const { messageHasLink } = loadModeration();
+    expect(messageHasLink([])).toBe(false);
+    expect(messageHasLink(undefined)).toBe(false);
+    expect(messageHasLink(null)).toBe(false);
+  });
+});
+
 // ── shared/supabase.js — bloco de moderação ─────────────────────────────────────────────
 
 function makeFakeClient(tables) {
@@ -546,6 +570,18 @@ describe("moderação — bots e grupos", () => {
       .then((id) => db.getModGroup(id))
       .then((group) => {
         expect(group.monitoring_enabled).toBe(false);
+        expect(group.banned_words).toEqual(["a"]);
+      });
+  });
+
+  it("updateModGroup liga/desliga delete_links sem mexer nas outras colunas", () => {
+    const db = loadDbWith({});
+    return db.createModBot({ token: "tok1", webhookSecret: "s1" })
+      .then((bot) => db.createModGroup({ modBotId: bot.id, chatId: "-1", bannedWords: ["a"] }))
+      .then((group) => db.updateModGroup(group.id, { deleteLinks: true }).then(() => group.id))
+      .then((id) => db.getModGroup(id))
+      .then((group) => {
+        expect(group.delete_links).toBe(true);
         expect(group.banned_words).toEqual(["a"]);
       });
   });

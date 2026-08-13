@@ -200,6 +200,20 @@ function generateWebhookSecret() {
   return crypto.randomBytes(24).toString('hex')
 }
 
+// Diz se a mensagem tem algum link — usa a lista de "entities" que o
+// próprio Telegram já manda junto com toda mensagem de texto/legenda,
+// apontando exatamente onde tem URL ('url', link "cru" detectado no texto,
+// ex: alguém digitou ou colou um endereço) ou link com texto customizado
+// ('text_link', ex: um botão de texto clicável que aponta pra uma URL
+// diferente do que está escrito). Não precisa de regex própria pra achar
+// link — o Telegram já faz esse parsing com muito mais precisão do que
+// qualquer regex caseira conseguiria (não confundir @menção com link, por
+// exemplo). Mensagem sem link nenhum não tem esses tipos de entity — array
+// vazio ou ausente já cobre esse caso.
+function messageHasLink(entities) {
+  return Array.isArray(entities) && entities.some(e => e.type === 'url' || e.type === 'text_link')
+}
+
 // Monta o link de uma mensagem específica (o mesmo que o "Copiar link da
 // mensagem" nativo do Telegram gera) — pra grupo/canal público com
 // username, usa o formato t.me/<username>/<id>; pra grupo privado
@@ -280,4 +294,4 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction }
+module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink }

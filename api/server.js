@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3190,8 +3190,8 @@ app.post('/api/moderation/groups', requireAuth, async (req, res) => {
 
 app.patch('/api/moderation/groups/:id', requireAuth, async (req, res) => {
   try {
-    const { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled } = req.body
-    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled })
+    const { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled, deleteLinks } = req.body
+    await db.updateModGroup(req.params.id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled, deleteLinks })
     return res.json({ ok: true })
   } catch (e) {
     log.error('API', 'PATCH /api/moderation/groups/:id', { erro: e.message })
@@ -3363,6 +3363,54 @@ async function handleModerationChatMemberUpdate(modBot, update) {
   }
 }
 
+// Link é opt-in por grupo (ver ModerationPanel) e independente de qualquer
+// lista de palavra — um grupo pode ligar isso sem ter palavra cadastrada
+// nenhuma. Reaproveita o mesmo fluxo de flag/notificação já usado pra
+// palavra (mesma tabela, mesmo formato de histórico), só com um
+// "matched_word" fixo explicando que foi um link, não uma palavra.
+async function handleLinkDetection(modBot, group, msg) {
+  try {
+    const messageText = msg.text || msg.caption || '[link enviado]'
+    let deleted = false
+    let deleteError = null
+    try {
+      await deleteMessage(modBot.token, msg.chat.id, msg.message_id)
+      deleted = true
+    } catch (e) {
+      deleteError = e.message
+      log.error('API', 'Erro ao apagar mensagem com link automaticamente', { erro: e.message, grupo: group.title || group.chat_id })
+    }
+
+    const messageLink = deleted ? null : buildMessageLink({ chatId: msg.chat.id, username: msg.chat.username, messageId: msg.message_id })
+
+    await db.createModFlag({
+      groupId:        group.id,
+      senderUserId:   msg.from?.id,
+      senderUsername: msg.from?.username || msg.from?.first_name || null,
+      messageText,
+      matchedWord:    '[link enviado]',
+      messageId:      msg.message_id,
+      messageLink,
+      autoDeleted:    deleted,
+    })
+    log.warn('API', 'Link detectado no grupo', { grupo: group.title || group.chat_id, apagada: deleted })
+
+    const notifyIds = db.resolveNotifyChatIds(group)
+    if (!notifyIds.length) return
+    const tgBot = new TelegramBot(modBot.token, { polling: false })
+    const who = msg.from?.username ? `@${msg.from.username}` : (msg.from?.first_name || 'alguém')
+    const enviadaEm = msg.date ? new Date(msg.date * 1000).toLocaleString('pt-BR') : null
+    const text = deleted
+      ? `🔗🗑️ Mensagem com link apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
+      : `🔗 Link detectado no grupo\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}`
+    for (const chatId of notifyIds) {
+      await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar link detectado', { erro: e.message, chat_id: chatId }))
+    }
+  } catch (e) {
+    log.error('API', 'Erro ao processar detecção de link', { erro: e.message })
+  }
+}
+
 // Recebe updates do Telegram pro bot de moderação — NUNCA atrás de
 // requireAuth (é o próprio Telegram chamando), a segurança aqui é o
 // secret_token que só o Telegram e este servidor conhecem (ver setWebHook
@@ -3401,24 +3449,19 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     // coisa: pausar o monitoramento de um grupo precisa ser instantâneo e
     // completo, sem OCR nem match nenhum rodando à toa por trás.
     if (group.monitoring_enabled === false) return
-    // Duas listas separadas por grupo (ver ModerationPanel): "banned_words"
-    // só gera alerta pra revisão manual, "auto_delete_words" gera alerta E é
-    // elegível pra exclusão automática — uma mesma mensagem pode disparar
-    // por qualquer uma das duas, a lista da palavra específica que bateu é
-    // que decide se a exclusão automática entra em jogo ou não.
-    const flagWords = [...(group.banned_words || []), ...(group.auto_delete_words || [])]
-    if (!flagWords.length) return
 
     // Admin e dono do grupo NUNCA são alvo de moderação — nem alerta, nem
-    // exclusão automática, nem ban/timeout (que nem chegam a ser possíveis,
-    // já que sem alerta não tem o que resolver). Checado antes do OCR de
-    // propósito, pra não gastar CPU lendo imagem de quem nunca vai ser
-    // moderado de qualquer jeito. Post anônimo "como o grupo" (recurso só
-    // disponível pra admin) é reconhecido na hora, sem precisar confirmar
-    // via API — sender_chat igual ao próprio chat só acontece nesse caso.
-    // Se a confirmação via API falhar (erro de rede, por exemplo), cai pro
-    // comportamento de sempre — modera normalmente, não é um risco NOVO,
-    // só deixa de dar a isenção extra dessa vez específica.
+    // exclusão automática (nem por palavra, nem por link), nem ban/timeout
+    // (que nem chegam a ser possíveis, já que sem alerta não tem o que
+    // resolver). Checado ANTES de qualquer detecção — link ou palavra —
+    // pra propósito, incluindo antes do OCR, pra não gastar CPU lendo
+    // imagem de quem nunca vai ser moderado de qualquer jeito. Post
+    // anônimo "como o grupo" (recurso só disponível pra admin) é
+    // reconhecido na hora, sem precisar confirmar via API — sender_chat
+    // igual ao próprio chat só acontece nesse caso. Se a confirmação via
+    // API falhar (erro de rede, por exemplo), cai pro comportamento de
+    // sempre — modera normalmente, não é um risco NOVO, só deixa de dar a
+    // isenção extra dessa vez específica.
     const isAnonymousAdminPost = msg.sender_chat?.id === msg.chat.id
     if (isAnonymousAdminPost) return
     if (msg.from?.id) {
@@ -3428,6 +3471,25 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
         log.error('API', 'Erro ao checar se remetente é admin/dono do grupo — moderando normalmente', { erro: e.message })
       }
     }
+
+    // Exclusão automática de QUALQUER link — independente de lista de
+    // palavra (um grupo pode ligar isso sem ter palavra nenhuma
+    // cadastrada). Usa a informação estruturada que o próprio Telegram já
+    // manda (ver messageHasLink), não uma regex própria. Roda antes do
+    // fluxo de palavra/OCR de propósito — se já bateu por link, não faz
+    // sentido gastar OCR analisando a mesma mensagem de novo por palavra.
+    if (group.delete_links && (messageHasLink(msg.entities) || messageHasLink(msg.caption_entities))) {
+      await handleLinkDetection(modBot, group, msg)
+      return
+    }
+
+    // Duas listas separadas por grupo (ver ModerationPanel): "banned_words"
+    // só gera alerta pra revisão manual, "auto_delete_words" gera alerta E é
+    // elegível pra exclusão automática — uma mesma mensagem pode disparar
+    // por qualquer uma das duas, a lista da palavra específica que bateu é
+    // que decide se a exclusão automática entra em jogo ou não.
+    const flagWords = [...(group.banned_words || []), ...(group.auto_delete_words || [])]
+    if (!flagWords.length) return
 
     // Foto: baixa o arquivo (maior resolução, último item do array — Telegram
     // já manda em ordem crescente) e roda OCR nela. Erro de download/OCR aqui

@@ -2710,9 +2710,10 @@ async function createModGroup({ modBotId, chatId, title, bannedWords, notifyChat
     mod_bot_id: modBotId, chat_id: String(chatId), title: title || null,
     banned_words: bannedWords || [], notify_chat_ids: notifyChatIds || [], created_by: createdBy || null,
   };
-  // monitoring_enabled não entra no insert de propósito — o default da
-  // coluna (true) já cobre grupo novo; só updateModGroup precisa escrever
-  // nela de verdade, quando alguém pausa/retoma um grupo já cadastrado.
+  // monitoring_enabled e delete_links não entram no insert de propósito —
+  // o default de ambas as colunas (true/false) já cobre grupo novo; só
+  // updateModGroup precisa escrever nelas de verdade, quando alguém muda
+  // isso num grupo já cadastrado.
   let { data, error } = await db().from("dops_mod_groups").insert({ ...base, auto_delete_words: autoDeleteWords || [] }).select().single();
   // Coluna auto_delete_words ainda não existe (migração não rodou) — o
   // cadastro do grupo em si não pode falhar por causa de um campo novo
@@ -2759,19 +2760,20 @@ async function getModGroupByChatId(modBotId, chatId) {
   return data;
 }
 
-async function updateModGroup(id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled }) {
+async function updateModGroup(id, { bannedWords, notifyChatIds, autoDeleteWords, monitoringEnabled, deleteLinks }) {
   if (!enabled()) return;
   const updates = {};
   if (bannedWords      !== undefined) updates.banned_words       = bannedWords;
   if (notifyChatIds    !== undefined) updates.notify_chat_ids    = notifyChatIds || [];
   if (autoDeleteWords  !== undefined) updates.auto_delete_words  = autoDeleteWords || [];
   if (monitoringEnabled !== undefined) updates.monitoring_enabled = !!monitoringEnabled;
+  if (deleteLinks       !== undefined) updates.delete_links       = !!deleteLinks;
   let { error } = await db().from("dops_mod_groups").update(updates).eq("id", id);
   // Mesma degradação graciosa do create: se alguma coluna nova ainda não
   // existir, tenta de novo sem ela em vez de deixar a edição inteira falhar
   // (ex: trocar as palavras proibidas não pode quebrar por causa disso).
   if (error && isMissingSchemaError(error)) {
-    const { auto_delete_words, monitoring_enabled, ...rest } = updates;
+    const { auto_delete_words, monitoring_enabled, delete_links, ...rest } = updates;
     ({ error } = await db().from("dops_mod_groups").update(rest).eq("id", id));
   }
   if (error) console.error("❌ updateModGroup:", error.message);

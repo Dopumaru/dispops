@@ -1147,6 +1147,7 @@ function ModerationPanel({ toast, settings }) {
   const [editingNotifyValue, setEditingNotifyValue] = useState('')
   const [savingWordListId, setSavingWordListId] = useState(null) // `${group.id}:${listKey}` em voo
   const [savingMonitoringId, setSavingMonitoringId] = useState(null)
+  const [savingDeleteLinksId, setSavingDeleteLinksId] = useState(null)
 
   const [pendingFlags, setPendingFlags] = useState([])
   const [resolvedFlags, setResolvedFlags] = useState([])
@@ -1310,6 +1311,17 @@ function ModerationPanel({ toast, settings }) {
       toast(monitoringEnabled ? 'Monitoramento retomado' : 'Monitoramento pausado', 'ok')
     } catch (e) { toast(e.message, 'err') }
     finally { setSavingMonitoringId(null) }
+  }
+
+  async function toggleDeleteLinks(group) {
+    const deleteLinks = !group.delete_links
+    setSavingDeleteLinksId(group.id)
+    try {
+      await api.updateModGroup(group.id, { deleteLinks })
+      setModGroups(prev => prev.map(g => g.id === group.id ? { ...g, delete_links: deleteLinks } : g))
+      toast(deleteLinks ? 'Exclusão automática de links ativada' : 'Exclusão automática de links desativada', 'ok')
+    } catch (e) { toast(e.message, 'err') }
+    finally { setSavingDeleteLinksId(null) }
   }
 
   // listKey: 'banned_words' (só alerta) ou 'auto_delete_words' (alerta +
@@ -1612,6 +1624,19 @@ function ModerationPanel({ toast, settings }) {
                       warnShortWords
                       hint="Prefira palavras específicas (4+ caracteres) — evita coincidir sem querer com pedaços de outras palavras."
                     />
+                  </div>
+
+                  <div style={{ marginBottom: 10 }}>
+                    <label style={{
+                      display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none',
+                      opacity: savingDeleteLinksId === group.id ? 0.6 : 1, pointerEvents: savingDeleteLinksId === group.id ? 'none' : 'auto',
+                    }}>
+                      <Toggle checked={!!group.delete_links} onChange={() => toggleDeleteLinks(group)} />
+                      <span style={{ fontSize: 12 }}>
+                        Apagar qualquer link enviado automaticamente
+                        <span style={{ color: 'var(--muted)', fontWeight: 400 }}> (independe de palavra cadastrada — detecta qualquer link, usando os dados que o próprio Telegram já manda)</span>
+                      </span>
+                    </label>
                   </div>
 
                   <div>
