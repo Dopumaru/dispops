@@ -3588,13 +3588,26 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     // revisar) mas arriscado demais pra apagar mensagem sozinho; e mesmo
     // uma correspondência EXATA pode estar embutida dentro de outra palavra
     // maior (ex: "cao" dentro de "aplicação") — por isso a exclusão exige
-    // correspondência de PALAVRA INTEIRA, não só substring. Qualquer um
-    // desses motivos (palavra só de alerta, aproximada, ou embutida) vira
-    // só o alerta normal, nunca a exclusão.
-    const isAutoDeleteWord = (group.auto_delete_words || []).some(w => normalizeText(w) === normalizeText(matched))
+    // correspondência de PALAVRA INTEIRA, não só substring.
+    //
+    // IMPORTANTE: a elegibilidade de exclusão NÃO pode depender só de qual
+    // palavra `matchBannedWord` retornou — ele varre a lista combinada em
+    // ORDEM e para na primeira substring que achar. Se uma palavra só de
+    // alerta (ex: "alavanca") é substring de uma palavra maior de exclusão
+    // automática (ex: "alavancagem") e vem antes na lista, `matched` vira
+    // "alavanca" mesmo que "alavancagem" — palavra INTEIRA de exclusão
+    // automática — também esteja ali na mensagem. Por isso checa TODAS as
+    // palavras de auto_delete_words direto contra o texto, independente de
+    // qual foi `matched`; se alguma bater por palavra inteira, é ela que
+    // decide a exclusão (e aparece no alerta), não a que "venceu" primeiro.
+    const autoDeleteMatch = (group.auto_delete_words || []).find(w => isWholeWordMatch(textForMatch, w))
+    const isAutoDeleteWord = !!autoDeleteMatch || (group.auto_delete_words || []).some(w => normalizeText(w) === normalizeText(matched))
     const exactMatch = isExactBannedWordMatch(textForMatch, matched)
-    const wholeWordMatch = isWholeWordMatch(textForMatch, matched)
-    const deleteEligible = isAutoDeleteWord && wholeWordMatch
+    const wholeWordMatch = !!autoDeleteMatch || isWholeWordMatch(textForMatch, matched)
+    const deleteEligible = !!autoDeleteMatch || (isAutoDeleteWord && wholeWordMatch)
+    // Palavra mostrada no alerta/log: a que realmente decidiu a exclusão,
+    // quando houver uma — senão a que gerou o alerta normalmente.
+    const displayWord = autoDeleteMatch || matched
 
     // Quando elegível, a exclusão acontece ANTES de qualquer outra coisa —
     // o objetivo é sumir com a mensagem do grupo o mais rápido possível,
@@ -3627,12 +3640,12 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       senderUserId:   msg.from?.id,
       senderUsername: msg.from?.username || msg.from?.first_name || null,
       messageText,
-      matchedWord:    matched,
+      matchedWord:    displayWord,
       messageId:      msg.message_id,
       messageLink,
       autoDeleted:    deleted,
     })
-    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: matched, origem: isPhoto ? 'imagem' : 'texto', apagada: deleted })
+    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: displayWord, origem: isPhoto ? 'imagem' : 'texto', apagada: deleted })
 
     // Um mesmo bot de moderação pode cuidar de vários grupos, e um mesmo
     // destinatário pode receber aviso de mais de um grupo — por isso o
@@ -3661,8 +3674,8 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
           : `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`)
         : ''
       const text = deleted
-        ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
-        : `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${matched}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}${skippedAutoDeleteNote}`
+        ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${displayWord}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
+        : `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${displayWord}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}${skippedAutoDeleteNote}`
       for (const chatId of notifyIds) {
         await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
       }
