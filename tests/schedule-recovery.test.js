@@ -323,3 +323,73 @@ describe("finalizeScheduled — fallback não confunde mais séries de bots dife
     });
   });
 });
+
+describe("finalizeScheduled — não espera a limpeza de dops_scheduled_leads terminar (bug 2026-08, falso 'parada' em base grande)", () => {
+  // Cliente dedicado (não o makeFakeClient genérico, que resolve delete()
+  // na hora) — simula uma exclusão de dops_scheduled_leads LENTA, do jeito
+  // que uma base de dezenas/centenas de milhares de leads seria de verdade.
+  // O que se prova aqui: finalizeScheduled RETORNA antes dessa exclusão
+  // terminar — é exatamente essa demora que, antes do fix, atrasava
+  // rescheduleAfterCampaignEnd (que cria a próxima ocorrência da série) e
+  // deixava a série sem nenhuma ocorrência ativa por segundos/minutos à
+  // toa, aparecendo como "parada" na Saúde por engano.
+  function makeSlowDeleteClient(scheduledRows, onDeleteSettled) {
+    return {
+      from(table) {
+        if (table === "dops_scheduled_leads") {
+          return {
+            delete() { return this; },
+            eq(_col, _val) {
+              return new Promise((resolve) => {
+                setTimeout(() => {
+                  onDeleteSettled();
+                  resolve({ data: [], error: null });
+                }, 40);
+              });
+            },
+          };
+        }
+        // dops_scheduled — só o suficiente pro caminho normal de finalizeScheduled
+        const rows = scheduledRows;
+        let filters = [];
+        let updateObj = null;
+        const b = {
+          select() { return b; },
+          eq(col, val) { filters.push((r) => String(r[col]) === String(val)); return b; },
+          in(col, vals) { filters.push((r) => vals.includes(r[col])); return b; },
+          update(obj) { updateObj = obj; return b; },
+          maybeSingle() {
+            const data = rows.filter((r) => filters.every((f) => f(r)));
+            return Promise.resolve({ data: data[0] || null, error: null });
+          },
+          then(resolve) {
+            const data = rows.filter((r) => filters.every((f) => f(r)));
+            if (updateObj) data.forEach((r) => Object.assign(r, updateObj));
+            return resolve({ data, error: null });
+          },
+        };
+        return b;
+      },
+    };
+  }
+
+  it("finalizeScheduled retorna antes da exclusão de dops_scheduled_leads terminar", async () => {
+    const scheduledRows = [{ id: "sc1", status: "running", campaign_id: "c1" }];
+    let deleteSettled = false;
+    global.__TEST_FAKE_CLIENT__ = makeSlowDeleteClient(scheduledRows, () => { deleteSettled = true; });
+    const dbPath = require.resolve("../shared/supabase.js");
+    delete require.cache[dbPath];
+    const db = require("../shared/supabase.js");
+
+    await db.finalizeScheduled("c1", "completed");
+
+    // O status já mudou (isso é rápido, uma UPDATE só) — mas a exclusão
+    // lenta ainda não terminou nesse ponto, provando que finalizeScheduled
+    // não ficou esperando por ela.
+    expect(scheduledRows[0].status).toBe("done");
+    expect(deleteSettled).toBe(false);
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(deleteSettled).toBe(true); // a exclusão realmente aconteceu, só que depois
+  });
+});
