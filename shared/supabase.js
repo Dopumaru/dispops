@@ -2807,6 +2807,23 @@ async function createModFlag({ groupId, senderUserId, senderUsername, messageTex
   return data;
 }
 
+// Guarda onde (chat_id + message_id) o aviso com botões dessa flag foi
+// mandado — chamado depois do sendMessage de cada aviso, uma vez que já se
+// sabe o message_id de verdade. Usado só na hora de resolver (ver
+// resolveFlagCore em api/server.js) pra editar essas mensagens trocando os
+// botões pelo resultado final. Não crítico: se a coluna ainda não existir
+// (migração não rodou) ou a escrita falhar, só perde a edição em cascata —
+// os botões continuam funcionando (cada clique ainda resolve pelo id da
+// própria flag), só não tira o botão das mensagens depois de resolvido.
+async function updateFlagTelegramNotifications(id, notifications) {
+  if (!enabled()) return;
+  const { error } = await db()
+    .from("dops_mod_flags")
+    .update({ telegram_notifications: notifications })
+    .eq("id", id);
+  if (error && !isMissingSchemaError(error)) console.error("❌ updateFlagTelegramNotifications:", error.message);
+}
+
 async function listModFlags(status) {
   if (!enabled()) return [];
   let query = db().from("dops_mod_flags").select("*").order("created_at", { ascending: false }).limit(200);
@@ -2834,12 +2851,17 @@ async function resolveModFlag(id, { status, resolvedBy }) {
 
 // Usado antes de resolver, pra saber TODAS as palavras que motivaram os
 // alertas dessa pessoa nesse grupo — dá pra montar uma notificação de
-// banimento que explica o motivo de verdade, não só "foi banido".
+// banimento que explica o motivo de verdade, não só "foi banido". select("*")
+// de propósito (não só os 3 campos que já eram usados aqui): resolveFlagCore
+// (api/server.js) também precisa de telegram_notifications de cada uma
+// dessas flags pra editar em cascata as mensagens de aviso já mandadas — "*"
+// não quebra se telegram_notifications ainda não existir (coluna nova,
+// migração pode não ter rodado), só vem undefined nesse caso.
 async function getPendingFlagsForUser(groupId, senderUserId) {
   if (!enabled()) return [];
   const { data, error } = await db()
     .from("dops_mod_flags")
-    .select("id, matched_word, created_at")
+    .select("*")
     .eq("group_id", groupId)
     .eq("sender_user_id", String(senderUserId))
     .eq("status", "pending");
@@ -2920,6 +2942,6 @@ module.exports = {
   // moderação de grupos (isolado do resto)
   createModBot, listModBots, getModBot, deleteModBot,
   createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,
-  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser,
+  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser, updateFlagTelegramNotifications,
   resolveNotifyChatIds,
 };

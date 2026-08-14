@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3170,7 +3170,7 @@ app.post('/api/moderation/bots', requireModAuth, async (req, res) => {
       // formato quando serializado como string; um array JS cru vira uma
       // query string malformada que o Telegram ignora silenciosamente,
       // caindo pro padrão sem chat_member (sem erro nenhum pra avisar).
-      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: JSON.stringify(['message', 'chat_member']) })
+      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: JSON.stringify(['message', 'chat_member', 'callback_query']) })
     } catch (webhookErr) {
       // Sem o webhook registrado no Telegram, esse bot nunca vai receber updates —
       // não faz sentido deixar um cadastro "fantasma" no banco, então desfaz.
@@ -3201,7 +3201,7 @@ app.post('/api/moderation/bots/:id/refresh-webhook', requireModAuth, async (req,
     const tgBot = new TelegramBot(modBot.token, { polling: false })
     // allowed_updates precisa ser string JSON, não array JS puro — ver
     // comentário equivalente no cadastro de bot novo, acima.
-    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: JSON.stringify(['message', 'chat_member']) })
+    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: JSON.stringify(['message', 'chat_member', 'callback_query']) })
 
     log.ok('API', 'Webhook de moderação atualizado', { username: '@' + (modBot.username || '?') })
     return res.json({ ok: true })
@@ -3310,75 +3310,131 @@ function formatMinutesForNotify(minutes) {
   return `${days} dia${days === 1 ? '' : 's'}`
 }
 
+// Texto que substitui os botões numa mensagem de aviso já resolvida — usado
+// tanto na edição em cascata (ver resolveFlagCore) quanto quando alguém
+// clica um botão de um alerta que já tinha sido resolvido por outro
+// caminho nesse meio tempo (ver handleModerationCallbackQuery).
+function buildResolvedFlagText(flag, action, resolvedBy, minutes) {
+  const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
+  const labels = {
+    ban:     '✅ Banido',
+    timeout: `🔇 Timeout de ${formatMinutesForNotify(minutes || 60)} aplicado`,
+    dismiss: '✋ Dispensado',
+  }
+  return `${labels[action] || action}\nUsuário: ${who}\nPor: ${resolvedBy || '—'}`
+}
+
+// Texto do estado inicial (3 botões) — usado quando alguém cancela uma
+// confirmação, pra voltar a mensagem pro ponto de partida.
+function pendingAlertText(flag) {
+  const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
+  return `⚠️ Alerta pendente\nUsuário: ${who}\nPalavra: "${flag.matched_word}"\nEscolha uma ação:`
+}
+
+// Núcleo de banir/silenciar/dispensar — reaproveitado tanto pela rota HTTP
+// do painel web (resolveFlagWithAction, abaixo) quanto pelo clique de botão
+// no aviso do Telegram (ver handleModerationCallbackQuery), pra nunca ter
+// duas implementações da mesma ação divergindo uma da outra. Erros viram
+// exceções com `.statusCode` — quem chama decide como reportar (resposta
+// HTTP de um lado, callback_query de outro).
+async function resolveFlagCore({ flagId, action, minutes, resolvedBy }) {
+  const flag = await db.getModFlag(flagId)
+  if (!flag) throw Object.assign(new Error('Alerta não encontrado'), { statusCode: 404 })
+  if (flag.status !== 'pending') throw Object.assign(new Error('Esse alerta já foi resolvido'), { statusCode: 400 })
+
+  const group = await db.getModGroup(flag.group_id)
+  if (!group) throw Object.assign(new Error('Grupo não encontrado'), { statusCode: 404 })
+  const modBot = await db.getModBot(group.mod_bot_id)
+  if (!modBot) throw Object.assign(new Error('Bot de moderação não encontrado'), { statusCode: 404 })
+
+  if (!flag.sender_user_id) throw Object.assign(new Error('Esse alerta não tem um usuário identificado pra agir'), { statusCode: 400 })
+
+  // Coleta ANTES de resolver — depois de resolvido não dá mais pra buscar
+  // como "pending", e é isso que vira o motivo explicado na notificação (e
+  // as mensagens de aviso que precisam ser editadas em cascata, ver abaixo).
+  const pendingForUser = await db.getPendingFlagsForUser(flag.group_id, flag.sender_user_id)
+  const reasonWords = [...new Set(pendingForUser.map(f => f.matched_word).filter(Boolean))]
+
+  const timeoutMinutes = parseInt(minutes) || 60
+  if (action === 'ban') {
+    await banUser(modBot.token, group.chat_id, flag.sender_user_id)
+  } else if (action === 'timeout') {
+    await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, timeoutMinutes)
+  }
+
+  // A tela agrupa os alertas por pessoa (ver ModerationPanel) e mostra um
+  // botão só pra cada ação — então agir aqui sempre resolve TODAS as
+  // ocorrências pendentes dessa pessoa nesse grupo, não só o alerta que
+  // originou a chamada. Faz sentido pras três ações: banido = removido do
+  // grupo, timeout = a pessoa já não fala mais, dispensado = o operador
+  // olhou o conjunto e decidiu que não era o caso.
+  const statusByAction = { ban: 'banned', timeout: 'timeout', dismiss: 'dismissed' }
+  const resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: statusByAction[action], resolvedBy })
+
+  const tgBot = new TelegramBot(modBot.token, { polling: false })
+
+  // Ban e timeout notificam do mesmo jeito — os dois são ação de moderação
+  // de verdade sobre uma pessoa, a equipe toda que acompanha o chat de
+  // notificação precisa saber dos dois, não só de banimento. Dispensar não
+  // notifica (não é uma ação SOBRE a pessoa, é só "não era o caso").
+  const notifyIds = db.resolveNotifyChatIds(group)
+  if ((action === 'ban' || action === 'timeout') && notifyIds.length) {
+    const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
+    const motivo = reasonWords.length ? reasonWords.map(w => `"${w}"`).join(', ') : `"${flag.matched_word}"`
+    // Quando/quando: momento em que a(s) mensagem(ns) que motivou a ação
+    // foi(ram) enviada(s) — não confundir com "agora" (a ação pode
+    // acontecer bem depois de a mensagem ter chegado, ver getPendingFlagsForUser).
+    const sentTimes = pendingForUser.map(f => f.created_at).filter(Boolean).sort()
+    const quando = sentTimes.length
+      ? (sentTimes.length > 1 && sentTimes[0] !== sentTimes[sentTimes.length - 1]
+        ? `${new Date(sentTimes[0]).toLocaleString('pt-BR')} até ${new Date(sentTimes[sentTimes.length - 1]).toLocaleString('pt-BR')}`
+        : new Date(sentTimes[0]).toLocaleString('pt-BR'))
+      : null
+    const titulo = action === 'ban' ? '🚫 Usuário banido' : '🔇 Usuário silenciado (timeout)'
+    const duracao = action === 'timeout' ? `\nDuração: ${formatMinutesForNotify(timeoutMinutes)}` : ''
+    // Link da mensagem que originou a ação — se houver mais de uma
+    // ocorrência resolvida junto, é só a da que motivou essa chamada
+    // específica (não dá pra listar todas sem poluir a notificação).
+    const text = `${titulo}\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}${duracao}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${flag.message_link ? `\nVer mensagem: ${flag.message_link}` : ''}`
+    for (const chatId of notifyIds) {
+      await tgBot.sendMessage(chatId, text).catch(e => log.error('API', `Erro ao notificar ${action === 'ban' ? 'banimento' : 'timeout'}`, { erro: e.message, chat_id: chatId }))
+    }
+  }
+
+  // Edita em cascata TODAS as mensagens de aviso com botão que já foram
+  // mandadas — de TODOS os chats de notificação, e de TODAS as ocorrências
+  // dessa pessoa resolvidas junto (não só a que originou essa chamada) —
+  // trocando os botões pelo resultado final. Roda sempre daqui, então nunca
+  // diverge entre resolver pelo painel web ou clicar um botão no Telegram.
+  // Cada edição é tentada individualmente e sem lançar erro: uma mensagem
+  // que já foi apagada por fora, ou uma flag antiga de antes dessa
+  // funcionalidade existir (telegram_notifications vazio), não pode
+  // impedir o resto da ação de completar.
+  const resolvedText = buildResolvedFlagText(flag, action, resolvedBy, timeoutMinutes)
+  for (const f of pendingForUser) {
+    const refs = Array.isArray(f.telegram_notifications) ? f.telegram_notifications : []
+    for (const ref of refs) {
+      await tgBot.editMessageText(resolvedText, { chat_id: ref.chatId, message_id: ref.messageId }).catch(() => {})
+    }
+  }
+
+  log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id, alertas_resolvidos: resolvedCount })
+  return { resolvedCount }
+}
+
 async function resolveFlagWithAction(req, res, action) {
   try {
-    const flag = await db.getModFlag(req.params.id)
-    if (!flag) return res.status(404).json({ ok: false, error: 'Alerta não encontrado' })
-    if (flag.status !== 'pending') return res.status(400).json({ ok: false, error: 'Esse alerta já foi resolvido' })
-
-    const group = await db.getModGroup(flag.group_id)
-    if (!group) return res.status(404).json({ ok: false, error: 'Grupo não encontrado' })
-    const modBot = await db.getModBot(group.mod_bot_id)
-    if (!modBot) return res.status(404).json({ ok: false, error: 'Bot de moderação não encontrado' })
-
-    if (!flag.sender_user_id) return res.status(400).json({ ok: false, error: 'Esse alerta não tem um usuário identificado pra agir' })
-
-    // Coleta ANTES de resolver — depois de resolvido não dá mais pra buscar
-    // como "pending", e é isso que vira o motivo explicado na notificação.
-    const pendingForUser = await db.getPendingFlagsForUser(flag.group_id, flag.sender_user_id)
-    const reasonWords = [...new Set(pendingForUser.map(f => f.matched_word).filter(Boolean))]
-
-    const timeoutMinutes = parseInt(req.body?.minutes) || 60
-    if (action === 'ban') {
-      await banUser(modBot.token, group.chat_id, flag.sender_user_id)
-    } else if (action === 'timeout') {
-      await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, timeoutMinutes)
-    }
-
-    const resolvedBy = getOperator(req)
-    // A tela agrupa os alertas por pessoa (ver ModerationPanel) e mostra um
-    // botão só pra cada ação — então agir aqui sempre resolve TODAS as
-    // ocorrências pendentes dessa pessoa nesse grupo, não só o alerta que
-    // originou a chamada. Faz sentido pras três ações: banido = removido do
-    // grupo, timeout = a pessoa já não fala mais, dispensado = o operador
-    // olhou o conjunto e decidiu que não era o caso.
-    const statusByAction = { ban: 'banned', timeout: 'timeout', dismiss: 'dismissed' }
-    const resolvedCount = await db.resolvePendingFlagsForUser(flag.group_id, flag.sender_user_id, { status: statusByAction[action], resolvedBy })
-
-    // Ban e timeout notificam do mesmo jeito — os dois são ação de moderação
-    // de verdade sobre uma pessoa, a equipe toda que acompanha o chat de
-    // notificação precisa saber dos dois, não só de banimento. Dispensar não
-    // notifica (não é uma ação SOBRE a pessoa, é só "não era o caso").
-    const notifyIds = db.resolveNotifyChatIds(group)
-    if ((action === 'ban' || action === 'timeout') && notifyIds.length) {
-      const tgBot = new TelegramBot(modBot.token, { polling: false })
-      const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
-      const motivo = reasonWords.length ? reasonWords.map(w => `"${w}"`).join(', ') : `"${flag.matched_word}"`
-      // Quando/quando: momento em que a(s) mensagem(ns) que motivou a ação
-      // foi(ram) enviada(s) — não confundir com "agora" (a ação pode
-      // acontecer bem depois de a mensagem ter chegado, ver getPendingFlagsForUser).
-      const sentTimes = pendingForUser.map(f => f.created_at).filter(Boolean).sort()
-      const quando = sentTimes.length
-        ? (sentTimes.length > 1 && sentTimes[0] !== sentTimes[sentTimes.length - 1]
-          ? `${new Date(sentTimes[0]).toLocaleString('pt-BR')} até ${new Date(sentTimes[sentTimes.length - 1]).toLocaleString('pt-BR')}`
-          : new Date(sentTimes[0]).toLocaleString('pt-BR'))
-        : null
-      const titulo = action === 'ban' ? '🚫 Usuário banido' : '🔇 Usuário silenciado (timeout)'
-      const duracao = action === 'timeout' ? `\nDuração: ${formatMinutesForNotify(timeoutMinutes)}` : ''
-      // Link da mensagem que originou a ação — se houver mais de uma
-      // ocorrência resolvida junto, é só a da que motivou essa chamada
-      // específica (não dá pra listar todas sem poluir a notificação).
-      const text = `${titulo}\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}${duracao}\nPor: ${resolvedBy || '—'}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${flag.message_link ? `\nVer mensagem: ${flag.message_link}` : ''}`
-      for (const chatId of notifyIds) {
-        await tgBot.sendMessage(chatId, text).catch(e => log.error('API', `Erro ao notificar ${action === 'ban' ? 'banimento' : 'timeout'}`, { erro: e.message, chat_id: chatId }))
-      }
-    }
-
-    log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id, alertas_resolvidos: resolvedCount })
-    return res.json({ ok: true, resolvedCount })
+    const result = await resolveFlagCore({
+      flagId:     req.params.id,
+      action,
+      minutes:    req.body?.minutes,
+      resolvedBy: getOperator(req),
+    })
+    return res.json({ ok: true, ...result })
   } catch (e) {
+    const status = e.statusCode || 500
     log.error('API', `POST /api/moderation/flags/:id/${action}`, { erro: e.message })
-    return res.status(500).json({ ok: false, error: e.message })
+    return res.status(status).json({ ok: false, error: e.message })
   }
 }
 
@@ -3440,6 +3496,98 @@ async function handleModerationChatMemberUpdate(modBot, update) {
   }
 }
 
+// Clique num botão do aviso privado de moderação (ver buildFlagKeyboard/
+// buildConfirmKeyboard/buildTimeoutDurationKeyboard/parseCallbackData em
+// shared/moderation.js). Ban e dispensa passam por uma etapa de
+// confirmação antes de executar de verdade — evita clique acidental;
+// timeout pede a duração, que já funciona como a confirmação (um clique só
+// em vez de dois). A ação de verdade (resolveFlagCore) é a MESMA usada pelo
+// painel web — nunca diverge entre os dois caminhos.
+async function handleModerationCallbackQuery(modBot, cq) {
+  const tgBot = new TelegramBot(modBot.token, { polling: false })
+  try {
+    const parsed = parseCallbackData(cq.data)
+    if (!parsed || !parsed.flagId) {
+      await tgBot.answerCallbackQuery(cq.id, { text: 'Botão inválido.' }).catch(() => {})
+      return
+    }
+
+    const flag = await db.getModFlag(parsed.flagId)
+    if (!flag) {
+      await tgBot.answerCallbackQuery(cq.id, { text: 'Alerta não encontrado.' }).catch(() => {})
+      return
+    }
+
+    // Já foi resolvido nesse meio tempo (outro clique, ou pelo painel web) —
+    // avisa quem clicou e atualiza essa mensagem específica pro resultado
+    // final, em vez de deixar os botões velhos clicáveis à toa.
+    if (flag.status !== 'pending') {
+      await tgBot.answerCallbackQuery(cq.id, { text: 'Esse alerta já foi resolvido.' }).catch(() => {})
+      const statusToAction = { banned: 'ban', timeout: 'timeout', dismissed: 'dismiss' }
+      await tgBot.editMessageText(buildResolvedFlagText(flag, statusToAction[flag.status] || 'dismiss', flag.resolved_by), {
+        chat_id: cq.message.chat.id, message_id: cq.message.message_id,
+      }).catch(() => {})
+      return
+    }
+
+    if (parsed.stage === 'cancel') {
+      await tgBot.answerCallbackQuery(cq.id).catch(() => {})
+      await tgBot.editMessageText(pendingAlertText(flag), {
+        chat_id: cq.message.chat.id, message_id: cq.message.message_id,
+        reply_markup: buildFlagKeyboard(flag.id),
+      }).catch(() => {})
+      return
+    }
+
+    if (parsed.stage === 'select') {
+      if (!['ban', 'timeout', 'dismiss'].includes(parsed.action)) {
+        await tgBot.answerCallbackQuery(cq.id, { text: 'Botão inválido.' }).catch(() => {})
+        return
+      }
+      await tgBot.answerCallbackQuery(cq.id).catch(() => {})
+      const who = flag.sender_username ? `@${flag.sender_username}` : (flag.sender_user_id || 'alguém')
+      if (parsed.action === 'timeout') {
+        await tgBot.editMessageText(`Por quanto tempo silenciar ${who}?`, {
+          chat_id: cq.message.chat.id, message_id: cq.message.message_id,
+          reply_markup: buildTimeoutDurationKeyboard(flag.id),
+        }).catch(() => {})
+      } else {
+        const rotulo = parsed.action === 'ban' ? 'banir' : 'dispensar (marcar como não é o caso)'
+        await tgBot.editMessageText(`Confirma ${rotulo} ${who}?`, {
+          chat_id: cq.message.chat.id, message_id: cq.message.message_id,
+          reply_markup: buildConfirmKeyboard(parsed.action, flag.id),
+        }).catch(() => {})
+      }
+      return
+    }
+
+    if (parsed.stage === 'confirm') {
+      if (!['ban', 'timeout', 'dismiss'].includes(parsed.action)) {
+        await tgBot.answerCallbackQuery(cq.id, { text: 'Botão inválido.' }).catch(() => {})
+        return
+      }
+      // Responde o callback JÁ AQUI, antes de qualquer chamada de rede
+      // demorada — o Telegram exige resposta em poucos segundos ou o botão
+      // mostra erro de carregamento pra quem clicou, mesmo que a ação em si
+      // tenha dado certo.
+      await tgBot.answerCallbackQuery(cq.id, { text: 'Processando...' }).catch(() => {})
+      const resolvedBy = cq.from?.username ? `@${cq.from.username}` : (cq.from?.first_name || 'Telegram')
+      try {
+        await resolveFlagCore({ flagId: flag.id, action: parsed.action, minutes: parsed.minutes, resolvedBy })
+      } catch (e) {
+        log.error('API', 'Erro ao resolver flag via botão do Telegram', { erro: e.message })
+        await tgBot.editMessageText(`❌ Erro ao processar: ${e.message}`, {
+          chat_id: cq.message.chat.id, message_id: cq.message.message_id,
+          reply_markup: buildFlagKeyboard(flag.id),
+        }).catch(() => {})
+      }
+      return
+    }
+  } catch (e) {
+    log.error('API', 'Erro ao processar callback_query de moderação', { erro: e.message })
+  }
+}
+
 // Link é opt-in por grupo (ver ModerationPanel) e independente de qualquer
 // lista de palavra — um grupo pode ligar isso sem ter palavra cadastrada
 // nenhuma. Reaproveita o mesmo fluxo de flag/notificação já usado pra
@@ -3460,7 +3608,7 @@ async function handleLinkDetection(modBot, group, msg) {
 
     const messageLink = deleted ? null : buildMessageLink({ chatId: msg.chat.id, username: msg.chat.username, messageId: msg.message_id })
 
-    await db.createModFlag({
+    const flag = await db.createModFlag({
       groupId:        group.id,
       senderUserId:   msg.from?.id,
       senderUsername: msg.from?.username || msg.from?.first_name || null,
@@ -3480,9 +3628,21 @@ async function handleLinkDetection(modBot, group, msg) {
     const text = deleted
       ? `🔗🗑️ Mensagem com link apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
       : `🔗 Link detectado no grupo\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}`
+    // Botões (banir/timeout/dispensar) só fazem sentido com a flag salva e
+    // um usuário identificado pra agir — sem isso (ex: falha ao gravar no
+    // banco), manda o aviso sem botão em vez de deixar um botão que aponta
+    // pra uma flag que não existe.
+    const keyboard = flag && msg.from?.id ? buildFlagKeyboard(flag.id) : null
+    const sentRefs = []
     for (const chatId of notifyIds) {
-      await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar link detectado', { erro: e.message, chat_id: chatId }))
+      try {
+        const sent = await tgBot.sendMessage(chatId, text, keyboard ? { reply_markup: keyboard } : undefined)
+        if (sent?.message_id) sentRefs.push({ chatId, messageId: sent.message_id })
+      } catch (e) {
+        log.error('API', 'Erro ao notificar link detectado', { erro: e.message, chat_id: chatId })
+      }
     }
+    if (flag && sentRefs.length) await db.updateFlagTelegramNotifications(flag.id, sentRefs)
   } catch (e) {
     log.error('API', 'Erro ao processar detecção de link', { erro: e.message })
   }
@@ -3502,6 +3662,11 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
 
     if (req.body?.chat_member) {
       await handleModerationChatMemberUpdate(modBot, req.body.chat_member)
+      return
+    }
+
+    if (req.body?.callback_query) {
+      await handleModerationCallbackQuery(modBot, req.body.callback_query)
       return
     }
 
@@ -3650,7 +3815,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     // se a mensagem já foi apagada (o link não abre mais nada).
     const messageLink = deleted ? null : buildMessageLink({ chatId: msg.chat.id, username: msg.chat.username, messageId: msg.message_id })
 
-    await db.createModFlag({
+    const flag = await db.createModFlag({
       groupId:        group.id,
       senderUserId:   msg.from?.id,
       senderUsername: msg.from?.username || msg.from?.first_name || null,
@@ -3691,9 +3856,21 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       const text = deleted
         ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${displayWord}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"`
         : `⚠️ Palavra proibida detectada\nGrupo: ${group.title || group.chat_id}\nUsuário: ${who}\nPalavra: "${displayWord}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${messageText.slice(0, 300)}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}${skippedAutoDeleteNote}`
+      // Botões (banir/timeout/dispensar) só fazem sentido com a flag salva e
+      // um usuário identificado pra agir — sem isso (ex: falha ao gravar no
+      // banco), manda o aviso sem botão em vez de deixar um botão que aponta
+      // pra uma flag que não existe.
+      const keyboard = flag && msg.from?.id ? buildFlagKeyboard(flag.id) : null
+      const sentRefs = []
       for (const chatId of notifyIds) {
-        await tgBot.sendMessage(chatId, text).catch(e => log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId }))
+        try {
+          const sent = await tgBot.sendMessage(chatId, text, keyboard ? { reply_markup: keyboard } : undefined)
+          if (sent?.message_id) sentRefs.push({ chatId, messageId: sent.message_id })
+        } catch (e) {
+          log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId })
+        }
       }
+      if (flag && sentRefs.length) await db.updateFlagTelegramNotifications(flag.id, sentRefs)
     }
   } catch (e) {
     log.error('API', 'POST /webhook/moderation/:modBotId', { erro: e.message })

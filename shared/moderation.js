@@ -294,4 +294,77 @@ async function timeoutUser(botToken, chatId, userId, minutes = 60) {
   })
 }
 
-module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink }
+// ── Botões inline no aviso privado de moderação ────────────────────────────────────────
+// Deixa banir/silenciar/dispensar direto pelo Telegram, sem abrir o painel.
+// Cada botão carrega tudo que precisa no próprio callback_data (Telegram
+// permite até 64 bytes) — sem estado guardado em memória nem no banco além
+// da flag em si, então sobrevive a restart do servidor sem perder o
+// contexto de qual botão é qual.
+//
+// Formatos de callback_data:
+//   ban:<flagId> | timeout:<flagId> | dismiss:<flagId>        — 1º clique, abre confirmação
+//   confirm:ban:<flagId> | confirm:dismiss:<flagId>           — confirma a ação
+//   confirm:timeout:<minutos>:<flagId>                        — confirma timeout com duração escolhida
+//   cancel:<flagId>                                           — volta pro estado inicial (3 botões)
+
+// Estado inicial do aviso — as 3 ações possíveis. Nenhuma delas executa
+// nada sozinha: cada uma só abre a confirmação (ver buildConfirmKeyboard/
+// buildTimeoutDurationKeyboard), de propósito, pra evitar clique acidental
+// banindo/silenciando alguém sem querer.
+function buildFlagKeyboard(flagId) {
+  return {
+    inline_keyboard: [
+      [{ text: '🚫 Banir', callback_data: `ban:${flagId}` }],
+      [{ text: '🔇 Timeout', callback_data: `timeout:${flagId}` }],
+      [{ text: '✋ Dispensar', callback_data: `dismiss:${flagId}` }],
+    ],
+  }
+}
+
+// Confirmação de ban/dispensa — timeout usa buildTimeoutDurationKeyboard em
+// vez desse (a escolha da duração já funciona como a confirmação, um clique
+// só em vez de dois).
+function buildConfirmKeyboard(action, flagId) {
+  const label = action === 'ban' ? '✅ Confirmar banimento' : '✅ Confirmar dispensa'
+  return {
+    inline_keyboard: [
+      [{ text: label, callback_data: `confirm:${action}:${flagId}` }],
+      [{ text: '↩️ Cancelar', callback_data: `cancel:${flagId}` }],
+    ],
+  }
+}
+
+function buildTimeoutDurationKeyboard(flagId) {
+  return {
+    inline_keyboard: [
+      [{ text: '30 min', callback_data: `confirm:timeout:30:${flagId}` }],
+      [{ text: '1 hora', callback_data: `confirm:timeout:60:${flagId}` }],
+      [{ text: '6 horas', callback_data: `confirm:timeout:360:${flagId}` }],
+      [{ text: '↩️ Cancelar', callback_data: `cancel:${flagId}` }],
+    ],
+  }
+}
+
+// Desmonta o callback_data de volta pra um objeto estruturado. Retorna null
+// pra qualquer formato que não reconhece (callback_data de outro bot/versão
+// antiga, ou lixo) — quem chama trata isso como "botão inválido", nunca
+// tenta adivinhar.
+function parseCallbackData(data) {
+  const parts = String(data || '').split(':')
+  if (parts[0] === 'cancel' && parts[1]) return { stage: 'cancel', flagId: parts[1] }
+  if (parts[0] === 'confirm' && parts[1]) {
+    if (parts[1] === 'timeout' && parts[2] && parts[3]) {
+      return { stage: 'confirm', action: 'timeout', minutes: parseInt(parts[2]), flagId: parts[3] }
+    }
+    if ((parts[1] === 'ban' || parts[1] === 'dismiss') && parts[2]) {
+      return { stage: 'confirm', action: parts[1], flagId: parts[2] }
+    }
+    return null
+  }
+  if (['ban', 'timeout', 'dismiss'].includes(parts[0]) && parts[1]) {
+    return { stage: 'select', action: parts[0], flagId: parts[1] }
+  }
+  return null
+}
+
+module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData }

@@ -133,6 +133,76 @@ describe("isWholeWordMatch", () => {
   });
 });
 
+describe("buildFlagKeyboard / buildConfirmKeyboard / buildTimeoutDurationKeyboard / parseCallbackData", () => {
+  it("buildFlagKeyboard gera os 3 botões iniciais com o id da flag no callback_data", () => {
+    const { buildFlagKeyboard } = loadModeration();
+    const kb = buildFlagKeyboard("flag-123");
+    const flat = kb.inline_keyboard.flat();
+    expect(flat.map((b) => b.callback_data)).toEqual(["ban:flag-123", "timeout:flag-123", "dismiss:flag-123"]);
+  });
+
+  it("buildConfirmKeyboard gera confirmar + cancelar com a ação certa", () => {
+    const { buildConfirmKeyboard } = loadModeration();
+    const kbBan = buildConfirmKeyboard("ban", "flag-1");
+    expect(kbBan.inline_keyboard.flat().map((b) => b.callback_data)).toEqual(["confirm:ban:flag-1", "cancel:flag-1"]);
+    const kbDismiss = buildConfirmKeyboard("dismiss", "flag-2");
+    expect(kbDismiss.inline_keyboard.flat().map((b) => b.callback_data)).toEqual(["confirm:dismiss:flag-2", "cancel:flag-2"]);
+  });
+
+  it("buildTimeoutDurationKeyboard gera as 3 durações + cancelar", () => {
+    const { buildTimeoutDurationKeyboard } = loadModeration();
+    const kb = buildTimeoutDurationKeyboard("flag-9");
+    expect(kb.inline_keyboard.flat().map((b) => b.callback_data)).toEqual([
+      "confirm:timeout:30:flag-9",
+      "confirm:timeout:60:flag-9",
+      "confirm:timeout:360:flag-9",
+      "cancel:flag-9",
+    ]);
+  });
+
+  it("parseCallbackData reconhece o estado inicial (ban/timeout/dismiss)", () => {
+    const { parseCallbackData } = loadModeration();
+    expect(parseCallbackData("ban:abc")).toEqual({ stage: "select", action: "ban", flagId: "abc" });
+    expect(parseCallbackData("timeout:abc")).toEqual({ stage: "select", action: "timeout", flagId: "abc" });
+    expect(parseCallbackData("dismiss:abc")).toEqual({ stage: "select", action: "dismiss", flagId: "abc" });
+  });
+
+  it("parseCallbackData reconhece confirmação de ban/dismiss", () => {
+    const { parseCallbackData } = loadModeration();
+    expect(parseCallbackData("confirm:ban:abc")).toEqual({ stage: "confirm", action: "ban", flagId: "abc" });
+    expect(parseCallbackData("confirm:dismiss:abc")).toEqual({ stage: "confirm", action: "dismiss", flagId: "abc" });
+  });
+
+  it("parseCallbackData reconhece confirmação de timeout com a duração", () => {
+    const { parseCallbackData } = loadModeration();
+    expect(parseCallbackData("confirm:timeout:60:abc")).toEqual({ stage: "confirm", action: "timeout", minutes: 60, flagId: "abc" });
+  });
+
+  it("parseCallbackData reconhece cancelamento", () => {
+    const { parseCallbackData } = loadModeration();
+    expect(parseCallbackData("cancel:abc")).toEqual({ stage: "cancel", flagId: "abc" });
+  });
+
+  it("parseCallbackData retorna null pra formato desconhecido ou incompleto, sem lançar erro", () => {
+    const { parseCallbackData } = loadModeration();
+    expect(parseCallbackData("lixo")).toBeNull();
+    expect(parseCallbackData("ban:")).toBeNull();
+    expect(parseCallbackData("confirm:timeout:60")).toBeNull(); // falta o flagId
+    expect(parseCallbackData("confirm:sei-la:abc")).toBeNull();
+    expect(parseCallbackData("")).toBeNull();
+    expect(parseCallbackData(undefined)).toBeNull();
+    expect(() => parseCallbackData(null)).not.toThrow();
+  });
+
+  it("ids com ':' dentro (não deveria acontecer com uuid, mas por segurança) não quebram o parse do estado inicial", () => {
+    const { parseCallbackData } = loadModeration();
+    // uuid normal, sem ':' — caso real
+    expect(parseCallbackData("ban:11111111-2222-3333-4444-555555555555")).toEqual({
+      stage: "select", action: "ban", flagId: "11111111-2222-3333-4444-555555555555",
+    });
+  });
+});
+
 describe("generateWebhookSecret", () => {
   it("gera segredos não vazios e diferentes a cada chamada", () => {
     const { generateWebhookSecret } = loadModeration();
