@@ -203,6 +203,53 @@ describe("buildFlagKeyboard / buildConfirmKeyboard / buildTimeoutDurationKeyboar
   });
 });
 
+describe("escapeHtml / formatUserLink", () => {
+  it("escapeHtml escapa &, < e > (nessa ordem, sem escapar duas vezes o &)", () => {
+    const { escapeHtml } = loadModeration();
+    expect(escapeHtml("<clique aqui>")).toBe("&lt;clique aqui&gt;");
+    expect(escapeHtml("a & b")).toBe("a &amp; b");
+    expect(escapeHtml("<a & b>")).toBe("&lt;a &amp; b&gt;");
+  });
+
+  it("escapeHtml não quebra com null/undefined/número", () => {
+    const { escapeHtml } = loadModeration();
+    expect(escapeHtml(null)).toBe("");
+    expect(escapeHtml(undefined)).toBe("");
+    expect(escapeHtml(42)).toBe("42");
+  });
+
+  it("formatUserLink usa @username quando existe, sempre como link tg://user?id=", () => {
+    const { formatUserLink } = loadModeration();
+    expect(formatUserLink(555, "fulano", "Fulano")).toBe('<a href="tg://user?id=555">@fulano</a>');
+  });
+
+  it("formatUserLink cai pro primeiro nome quando não tem username — mas AINDA linka por ID, nunca escreve '@primeironome' como texto solto", () => {
+    const { formatUserLink } = loadModeration();
+    const result = formatUserLink(555, null, "Fernando");
+    expect(result).toBe('<a href="tg://user?id=555">Fernando</a>');
+    // A regressão que motivou esse fix: nunca pode sair "@Fernando" fora de
+    // uma tag <a> (isso é o que o Telegram tenta linkar sozinho como menção
+    // de verdade, resolvendo pra conta errada).
+    expect(result).not.toMatch(/(?<!href="tg:\/\/user\?id=\d+">)@Fernando/);
+  });
+
+  it("formatUserLink cai pro ID quando não tem username nem primeiro nome", () => {
+    const { formatUserLink } = loadModeration();
+    expect(formatUserLink(555, null, null)).toBe('<a href="tg://user?id=555">555</a>');
+  });
+
+  it("formatUserLink escapa caracteres HTML no username/nome (evita quebrar a formatação)", () => {
+    const { formatUserLink } = loadModeration();
+    expect(formatUserLink(555, null, "<script>")).toBe('<a href="tg://user?id=555">&lt;script&gt;</a>');
+  });
+
+  it("formatUserLink sem userId não gera link (nada pra apontar) — só o texto escapado", () => {
+    const { formatUserLink } = loadModeration();
+    expect(formatUserLink(null, "fulano", "Fulano")).toBe("@fulano");
+    expect(formatUserLink(undefined, null, null)).toBe("alguém");
+  });
+});
+
 describe("generateWebhookSecret", () => {
   it("gera segredos não vazios e diferentes a cada chamada", () => {
     const { generateWebhookSecret } = loadModeration();

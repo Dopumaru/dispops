@@ -15,6 +15,36 @@ function normalizeText(s) {
     .trim()
 }
 
+// Escapa texto pra entrar com seguran\u00e7a num parse_mode: 'HTML' do Telegram
+// (ver formatUserLink abaixo, que exige HTML) \u2014 sem isso, uma mensagem ou
+// legenda com "<", ">" ou "&" (comum em spam/golpe, ex: link ou texto tipo
+// "<clique aqui>") quebraria a formata\u00e7\u00e3o ou faria o Telegram recusar a
+// mensagem inteira com erro 400, derrubando a notifica\u00e7\u00e3o por completo.
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+// Link clic\u00e1vel pra abrir a conversa com a pessoa certa \u2014 sempre por ID
+// num\u00e9rico do Telegram (tg://user?id=...), NUNCA escrevendo "@username" como
+// texto solto. Motivo: "@algumacoisa" escrito como texto vira uma MEN\u00c7\u00c3O de
+// verdade no Telegram, que resolve pra QUALQUER conta que tenha esse
+// username exato \u2014 e como nem todo mundo tem @username configurado, o
+// sistema cai pro primeiro nome como r\u00f3tulo (ver uso em api/server.js). Se
+// escrito com "@" na frente, "@Fernando" pode virar uma men\u00e7\u00e3o real que
+// aponta pra um estranho qualquer que por coincid\u00eancia se chame assim, n\u00e3o
+// pra quem foi banido/silenciado de verdade \u2014 um operador podia acabar
+// mandando mensagem pra pessoa errada achando que \u00e9 o alvo da modera\u00e7\u00e3o.
+// Link por ID sempre aponta pra conta certa, n\u00e3o importa o r\u00f3tulo mostrado
+// nem se a pessoa tem username ou n\u00e3o.
+function formatUserLink(userId, username, firstName) {
+  const label = escapeHtml(username ? `@${username}` : (firstName || (userId != null ? String(userId) : 'algu\u00e9m')))
+  if (userId == null) return label
+  return `<a href="tg://user?id=${userId}">${label}</a>`
+}
+
 // Distância de edição (Levenshtein) — quantas inserções/remoções/trocas de
 // caractere separam duas strings. Usada só pra tolerar erro de digitação
 // (ex: "prvado" pra "privado"), não pra achar sinônimos nem nada semântico.
@@ -367,4 +397,4 @@ function parseCallbackData(data) {
   return null
 }
 
-module.exports = { normalizeText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData }
+module.exports = { normalizeText, escapeHtml, formatUserLink, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData }
