@@ -63,6 +63,13 @@ const CAMPAIGN_RETENTION_DAYS = parseInt(process.env.CAMPAIGN_RETENTION_DAYS || 
 // mensagem deixa de servir pra qualquer coisa nesse momento).
 const SENT_MESSAGES_RETENTION_DAYS = parseInt(process.env.SENT_MESSAGES_RETENTION_DAYS || '3')
 
+// Alertas de moderação já resolvidos (banido/timeout/dispensado) — um por
+// mensagem detectada, não por pessoa, então acumula rápido num grupo grande
+// e movimentado sem retenção própria. Mesmo padrão de 30 dias das
+// campanhas por padrão; alerta PENDENTE nunca é apagado aqui, não importa
+// a idade (ver purgeOldModFlags em shared/supabase.js).
+const MOD_FLAGS_RETENTION_DAYS = parseInt(process.env.MOD_FLAGS_RETENTION_DAYS || '30')
+
 // CRON de purge roda uma vez por dia (24h em ms)
 const PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000
 
@@ -1197,6 +1204,13 @@ async function runCampaignPurge() {
         retencao:  SENT_MESSAGES_RETENTION_DAYS + ' dia(s)',
       })
     }
+    const deletedModFlags = await db.purgeOldModFlags(MOD_FLAGS_RETENTION_DAYS)
+    if (deletedModFlags > 0) {
+      log.info('CRON', `🧹 Purge: ${deletedModFlags} alerta(s) de moderação já resolvido(s) com mais de ${MOD_FLAGS_RETENTION_DAYS} dias removido(s)`, {
+        worker:    WORKER_NAME,
+        retencao:  MOD_FLAGS_RETENTION_DAYS + ' dias',
+      })
+    }
   } catch (e) {
     log.error('CRON', 'runCampaignPurge falhou', { erro: e.message })
     await redis.del(PURGE_LOCK_KEY).catch(() => {})
@@ -1466,9 +1480,10 @@ if (CRON_ENABLED) {
   setInterval(recoverZombieCampaigns, 15 * 60 * 1000)
 
   log.info('WORKER', 'CRON de agendamentos ativo', {
-    intervalo: CRON_INTERVAL_MS / 1000 + 's',
-    purge:     CAMPAIGN_RETENTION_DAYS + ' dias de retenção',
-    worker:    WORKER_NAME,
+    intervalo:      CRON_INTERVAL_MS / 1000 + 's',
+    purge:          CAMPAIGN_RETENTION_DAYS + ' dias de retenção',
+    purgeModeracao: MOD_FLAGS_RETENTION_DAYS + ' dias de retenção',
+    worker:         WORKER_NAME,
   })
 } else {
   log.info('WORKER', 'CRON desativado neste worker (CRON_ENABLED=false)', {

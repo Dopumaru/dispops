@@ -542,6 +542,33 @@ async function purgeOldSentMessages(retentionDays = 30) {
   return (data || []).length;
 }
 
+// Alertas de moderação já resolvidos (banido/timeout/dispensado) não
+// precisam ficar pra sempre — um registro é criado por MENSAGEM detectada,
+// não por pessoa, então um grupo grande e movimentado acumula rápido sem
+// isso. Alerta PENDENTE nunca é tocado aqui, não importa a idade — só quem
+// resolve manualmente (painel ou botão do Telegram) decide o destino de um
+// alerta pendente; apagar um sozinho pelo purge faria a pessoa flagada
+// nunca ser banida/dispensada. Usa created_at (não resolved_at) de
+// propósito, mesmo padrão de purgeOldCampaigns acima — garante que todo
+// alerta resolvido eventualmente é limpo, mesmo um muito antigo cujo
+// resolved_at nunca tenha sido gravado (coluna adicionada depois da flag em
+// si já existir).
+async function purgeOldModFlags(retentionDays = 30) {
+  if (!enabled()) return 0;
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await db()
+    .from("dops_mod_flags")
+    .delete()
+    .neq("status", "pending")
+    .lt("created_at", cutoff)
+    .select("id");
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ purgeOldModFlags:", error.message);
+    return 0;
+  }
+  return (data || []).length;
+}
+
 // Relatório de conversão por template — quantas campanhas usaram cada template,
 // quantos envios/leads geraram e a taxa de clique resultante. Campanhas de
 // sequência ficam de fora naturalmente: como não têm template_id (uma
@@ -2916,7 +2943,7 @@ module.exports = {
   insertSentMessages, getSentMessages, markMessagesDeleted, deleteSentMessagesForCampaign,
   pauseCampaign, resumeCampaign,
   getCampaign, getActiveCampaigns, getCampaignHistory, getCampaignsSummaryByIds,
-  purgeOldCampaigns, purgeOldClicks, purgeOldScheduled, purgeOldSentMessages,
+  purgeOldCampaigns, purgeOldClicks, purgeOldScheduled, purgeOldSentMessages, purgeOldModFlags,
   // cliques rastreados (opcional, por campanha)
   recordClick, getClickCounts, getClickBreakdown,
   // teste A/B de copy
