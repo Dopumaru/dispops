@@ -540,6 +540,7 @@ function makeFakeClient(tables) {
         select() { return b; },
         eq(col, val) { filters.push((r) => String(r[col]) === String(val)); return b; },
         neq(col, val) { filters.push((r) => String(r[col]) !== String(val)); return b; },
+        lt(col, val) { filters.push((r) => new Date(r[col]) < new Date(val)); return b; },
         order(col) { orderCol = col; return b; },
         limit(n) { limitN = n; return b; },
         insert(obj) { insertObj = obj; return b; },
@@ -928,6 +929,66 @@ describe("moderação — alertas (flags)", () => {
         expect(group).not.toBeNull();
         expect(group.banned_words).toEqual(["spam"]);
         expect(group.auto_delete_words).toBeUndefined(); // nunca foi gravado
+      });
+  });
+});
+
+describe("purgeOldModFlags — limpeza de alertas já resolvidos", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("apaga só os resolvidos mais velhos que a retenção, nunca um pendente (não importa a idade)", () => {
+    const now = Date.now();
+    const db = loadDbWith({});
+    return Promise.all([
+      db.createModFlag({ groupId: "g1", senderUserId: 1, messageText: "a", matchedWord: "spam" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 2, messageText: "b", matchedWord: "golpe" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 3, messageText: "c", matchedWord: "pix" }),
+      db.createModFlag({ groupId: "g1", senderUserId: 4, messageText: "d", matchedWord: "spam" }),
+    ]).then(([velhoResolvido, velhoPendente, recenteResolvido, recentePendente]) => {
+      return Promise.all([
+        db.resolveModFlag(velhoResolvido.id, { status: "banned", resolvedBy: "Ana" }),
+        db.resolveModFlag(recenteResolvido.id, { status: "dismissed", resolvedBy: "Ana" }),
+      ]).then(() => {
+        return Promise.all([
+          db.getModFlag(velhoResolvido.id),
+          db.getModFlag(velhoPendente.id),
+          db.getModFlag(recenteResolvido.id),
+          db.getModFlag(recentePendente.id),
+        ]);
+      }).then(([v1, v2, v3, v4]) => {
+        // Mutação direta no objeto retornado (mesma referência guardada na
+        // tabela fake, ver maybeSingle em makeFakeClient) pra simular idade
+        // sem precisar esperar tempo de verdade.
+        v1.created_at = new Date(now - 40 * DAY).toISOString(); // resolvido, velho — deve apagar
+        v2.created_at = new Date(now - 40 * DAY).toISOString(); // PENDENTE, velho — nunca apaga
+        v3.created_at = new Date(now - 5 * DAY).toISOString();  // resolvido, recente — não apaga ainda
+        // v4 (pendente, recente) fica com created_at padrão (agora) — não apaga de qualquer forma
+
+        return db.purgeOldModFlags(30).then((deletedCount) => {
+          expect(deletedCount).toBe(1);
+          return Promise.all([
+            db.getModFlag(velhoResolvido.id),
+            db.getModFlag(velhoPendente.id),
+            db.getModFlag(recenteResolvido.id),
+            db.getModFlag(recentePendente.id),
+          ]);
+        }).then(([g1, g2, g3, g4]) => {
+          expect(g1).toBeNull();      // resolvido e velho — apagado
+          expect(g2).not.toBeNull();  // pendente, mesmo velho — nunca apagado
+          expect(g3).not.toBeNull();  // resolvido mas ainda dentro da retenção
+          expect(g4).not.toBeNull();  // pendente e recente
+        });
+      });
+    });
+  });
+
+  it("retorna 0 sem apagar nada quando não há resolvido velho o bastante", () => {
+    const db = loadDbWith({});
+    return db.createModFlag({ groupId: "g1", senderUserId: 1, messageText: "a", matchedWord: "spam" })
+      .then((flag) => db.resolveModFlag(flag.id, { status: "banned", resolvedBy: "Ana" }).then(() => flag.id))
+      .then((id) => db.purgeOldModFlags(30))
+      .then((deletedCount) => {
+        expect(deletedCount).toBe(0);
       });
   });
 });
