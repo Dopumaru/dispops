@@ -1464,10 +1464,42 @@ app.get('/api/campaigns/:id/preview', requireAuth, async (req, res) => {
   }
 })
 
+// Recria a próxima ocorrência de uma série recorrente depois que a campanha
+// dela foi cancelada FORA do caminho normal do worker (cancelamento manual
+// de um disparo em andamento, ou o auto-fix de agendamento preso em
+// "running" logo abaixo) — mesma lógica que rescheduleAfterCampaignEnd já
+// faz em worker/worker.js pro caminho automático, só orquestrada aqui porque
+// API e worker são processos separados (ambas reaproveitam as mesmas duas
+// funções de shared/supabase.js, nada duplicado). Trava por Redis evita
+// reagendar duas vezes se, por exemplo, o cancelamento manual e o auto-fix
+// tentarem resolver a mesma campanha quase ao mesmo tempo.
+async function rescheduleAfterManualCancel(campaignId) {
+  const lockKey = `dispops:reschedule_lock:${campaignId}`
+  const lock = await redis.set(lockKey, 'api', 'NX', 'EX', 60).catch(() => null)
+  if (lock !== 'OK') return
+  const rescheduled = await db.rescheduleIfRecurring(campaignId).catch(e => {
+    log.error('API', 'rescheduleIfRecurring falhou (cancelamento manual)', { campaign: campaignId.slice(0, 8) + '…', erro: e.message })
+    return null
+  })
+  if (!rescheduled) {
+    const sc = await db.getScheduledByCampaignId(campaignId).catch(() => null)
+    if (sc && sc.is_recurring) {
+      await db.rescheduleFromCanceled(sc).catch(e =>
+        log.warn('API', 'rescheduleFromCanceled falhou (cancelamento manual)', { campaign: campaignId.slice(0, 8) + '…', erro: e.message })
+      )
+    }
+  }
+}
+
 // ── Cancelar campanha ───────────────────────────────────────────────────────────────────
 app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeout(TIMEOUT_ACTION_MS), async (req, res) => {
   try {
     const id = req.params.id
+    // Default true: preserva o comportamento já esperado em qualquer outro
+    // cancelamento do sistema (ver /api/scheduled/:id/cancel) — cancelar o
+    // disparo atual não deveria, por padrão, matar a série inteira. O
+    // operador pode desmarcar explicitamente pra parar a série de vez.
+    const continueSeries = req.body?.continueSeries !== false
     await redis.set(`dispops:campaign:${id}:canceled`, '1', 'EX', 7200)
     await redis.del(`dispops:campaign:${id}:paused`)
     const { sent, failed, canceled } = await readCampaignCounters(id)
@@ -1477,10 +1509,27 @@ app.post('/api/campaigns/:id/cancel', requireAuth, campaignLimiter, requestTimeo
       : 0
     await db.finalizeCampaign(id, { sent, failed, canceled, status: 'canceled', durationSec, canceledBy: getOperator(req) })
     if (c?.bot_token) await releaseBotLock(c.bot_token, id)
+
+    // FIX: cancelar uma campanha EM ANDAMENTO nunca fechava o agendamento
+    // associado (ficava preso em "running"/"fetching_leads" pra sempre, sem
+    // aparecer nem como "parada" na Saúde) nem criava a próxima ocorrência
+    // da série — só a conclusão normal detectada pelo worker fazia isso.
+    // Fecha o agendamento sempre; cria a próxima ocorrência só se o operador
+    // não pediu explicitamente pra parar a série (continueSeries).
+    await db.finalizeScheduled(id, 'canceled').catch(e =>
+      log.error('API', 'finalizeScheduled falhou ao cancelar campanha em andamento', { erro: e.message })
+    )
+    if (continueSeries) {
+      await rescheduleAfterManualCancel(id).catch(e =>
+        log.error('API', 'Erro ao tentar reagendar após cancelamento manual', { erro: e.message })
+      )
+    }
+
     log.warn('API', 'Campanha cancelada manualmente', {
       id:      id.slice(0, 8) + '…',
       enviados: sent,
       falhas:   failed,
+      continuaSerie: continueSeries,
     })
     return res.json({ ok: true })
   } catch (e) {
@@ -1622,6 +1671,13 @@ app.get('/api/scheduled', requireAuth, async (req, res) => {
           if (campaign && ['completed', 'canceled', 'failed'].includes(campaign.status)) {
             await db.finalizeScheduled(s.campaign_id, campaign.status)
             if (campaign.bot_token) await releaseBotLock(campaign.bot_token, s.campaign_id).catch(() => {})
+            // FIX: agendamento preso em "running" (ex: campanha cancelada
+            // manualmente antes de rescheduleAfterManualCancel existir) tinha só
+            // o status corrigido aqui — a série recorrente continuava sem a
+            // próxima ocorrência, silenciosamente. Tenta reagendar também;
+            // seguro de rodar de novo em qualquer série já em dia (não duplica,
+            // ver rescheduleIfRecurring/rescheduleFromCanceled).
+            if (s.is_recurring) await rescheduleAfterManualCancel(s.campaign_id).catch(() => {})
           }
         } catch {}
       })).catch(() => {})
