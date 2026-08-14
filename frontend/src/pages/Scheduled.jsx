@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { Calendar, Plus, X, Trash2, RefreshCw, History, Zap, Image, FileText, Mic, Video, Eye, Clock, Copy, Pencil, Database, Pause, Play, BarChart2, CheckCircle, AlertCircle, Loader, StopCircle, BookTemplate, ChevronLeft, ChevronRight, Users } from 'lucide-react'
 import { MsgEditor, TestSender } from '../components/MessageEditor'
-import { MessagePreviewModal, ClickBreakdownModal, FILE_TYPE_LABEL, DELETE_MESSAGES_WINDOW_MS } from './Campaigns'
+import { MessagePreviewModal, ClickBreakdownModal, CancelCampaignModal, FILE_TYPE_LABEL, DELETE_MESSAGES_WINDOW_MS } from './Campaigns'
 import { SpeedSlider, getDefaultRate, getLimits } from '../components/SpeedSlider'
 import { TemplatePickerModal } from './Templates'
 import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
@@ -156,6 +156,7 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const [stats, setStats]     = useState(null)
   const [loading, setLoading] = useState(false)
   const [waitingStart, setWaitingStart] = useState(!campaignId)
+  const [showCancelModal, setShowCancelModal] = useState(false)
   const intervalRef           = useRef(null)
 
   const fetchStats = useCallback(async () => {
@@ -203,11 +204,20 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
     finally { setLoading(false) }
   }
 
-  async function handleCancel() {
+  // Série recorrente: mostra o modal com a escolha de continuar ou não a
+  // série (ver CancelCampaignModal). Disparo avulso: mantém a confirmação
+  // simples de sempre — não tem série pra escolher continuar ou não.
+  function handleCancel() {
+    if (schedule.is_recurring) { setShowCancelModal(true); return }
     if (!confirm('Cancelar este disparo? Essa ação não pode ser desfeita.')) return
+    doCancel(true)
+  }
+
+  async function doCancel(continueSeries) {
+    setShowCancelModal(false)
     setLoading(true)
     try {
-      await api.cancelCampaign(campaignId)
+      await api.cancelCampaign(campaignId, { continueSeries })
       toast('Disparo cancelado', 'ok')
       onCanceled?.()
       onClose()
@@ -229,7 +239,8 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
   const failRate = (sent + failed) > 0 ? ((failed / (sent + failed)) * 100).toFixed(1) : '0.0'
   const barColor = isPaused ? 'var(--warning, #f59e0b)' : isDone ? 'var(--success, #22c55e)' : 'var(--accent)'
 
-  return createPortal(
+  return <>
+    {createPortal(
     <div className="modal-backdrop">
       <div className="modal" style={{ maxWidth: 520, width: '100%' }}>
 
@@ -404,7 +415,15 @@ function MonitorModal({ schedule, onClose, onCanceled, toast }) {
       </div>
     </div>,
     document.body
-  )
+    )}
+    {showCancelModal && (
+      <CancelCampaignModal
+        confirming={loading}
+        onClose={() => setShowCancelModal(false)}
+        onConfirm={doCancel}
+      />
+    )}
+  </>
 }
 
 function AdjustTimeModal({ schedule, onClose, onSave, toast }) {

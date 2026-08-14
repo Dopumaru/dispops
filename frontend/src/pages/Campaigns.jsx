@@ -11,6 +11,7 @@ import { TemplatePickerModal } from './Templates'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { getBotColor, botBadgeStyle } from '../lib/botColor'
 import { TableSkeleton } from '../components/TableSkeleton'
+import { Toggle } from './Settings'
 
 export const FILE_TYPE_LABEL = {
   text: 'Texto', photo: 'Foto', video: 'Vídeo', audio: 'Áudio',
@@ -595,6 +596,47 @@ export function ClickBreakdownModal({ campaignId, onClose, toast }) {
   )
 }
 
+// Confirmação de cancelamento de um disparo em andamento — troca o
+// window.confirm() simples de antes por um modal, porque agora precisa
+// oferecer a escolha de continuar ou não a série recorrente (ver
+// rescheduleAfterManualCancel em api/server.js). Não sabe de antemão se o
+// disparo é de uma série recorrente ou avulso (a lista de campanhas ativas
+// não carrega esse dado) — por isso o texto é genérico o bastante pra fazer
+// sentido nos dois casos; num disparo avulso, marcar/desmarcar o toggle não
+// tem efeito nenhum (o backend já ignora reagendamento pra quem não é
+// recorrente).
+export function CancelCampaignModal({ onClose, onConfirm, confirming }) {
+  const [continueSeries, setContinueSeries] = useState(true)
+  return createPortal(
+    <div className="modal-backdrop">
+      <div className="modal" style={{ maxWidth: 420 }}>
+        <div className="modal-header">
+          <span className="modal-title">Cancelar disparo</span>
+          <button className="btn btn-ghost btn-sm" onClick={onClose}><X size={14} /></button>
+        </div>
+        <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+            Tem certeza que deseja cancelar este disparo? Essa ação não pode ser desfeita.
+          </div>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+            <Toggle checked={continueSeries} onChange={setContinueSeries} />
+            <span style={{ fontSize: 12.5, lineHeight: 1.4 }}>
+              Se esse disparo fizer parte de uma série recorrente, continuar criando a próxima ocorrência automaticamente
+            </span>
+          </label>
+        </div>
+        <div className="modal-footer">
+          <button className="btn btn-ghost" onClick={onClose}>Voltar</button>
+          <button className="btn btn-danger" onClick={() => onConfirm(continueSeries)} disabled={confirming}>
+            {confirming ? 'Cancelando...' : 'Cancelar disparo'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
 export function MessagePreviewModal({ item, onClose }) {
   if (!item) return null
 
@@ -983,6 +1025,7 @@ export function Campaigns({ toast, registerNew, settings, showActiveRequest }) {
   const [selectedFile, setSelectedFile] = useState(null)
   const [loading, setLoading]     = useState(false)
   const [canceling, setCanceling] = useState(null)
+  const [cancelTargetId, setCancelTargetId] = useState(null)
   const [toggling, setToggling]   = useState(null)
   const [deleteMsgState, setDeleteMsgState] = useState({}) // campaignId -> { total, deleted, failed, done, progress }
   const deleteMsgTimers = useRef({})
@@ -1324,14 +1367,21 @@ useEffect(() => {
     finally { setLoading(false) }
   }
 
-  async function cancel(id) {
+  // Pede confirmação via modal (pra oferecer a escolha de continuar ou não a
+  // série recorrente) — a menos que o operador já tenha desligado a
+  // confirmação nas Configurações, aí cancela direto sem perguntar nada
+  // (mesmo atalho de antes, continueSeries fica no padrão true).
+  function cancel(id) {
     if (canceling) return
-    if (settings?.confirmBeforeCancel !== false) {
-      if (!window.confirm('Tem certeza que deseja cancelar este disparo?')) return
-    }
+    if (settings?.confirmBeforeCancel === false) { doCancel(id, true); return }
+    setCancelTargetId(id)
+  }
+
+  async function doCancel(id, continueSeries) {
+    setCancelTargetId(null)
     setCanceling(id)
     try {
-      await api.cancelCampaign(id)
+      await api.cancelCampaign(id, { continueSeries })
       try { await api.drainQueue(); toast('Campanha cancelada e fila limpa', 'ok') }
       catch { toast('Campanha cancelada (fila pode demorar a limpar)', 'warn') }
       loadActive(); loadHistory()
@@ -2017,6 +2067,13 @@ useEffect(() => {
 
       {previewItem && <MessagePreviewModal item={previewItem} onClose={() => setPreviewItem(null)} />}
       {clickBreakdownId && <ClickBreakdownModal campaignId={clickBreakdownId} onClose={() => setClickBreakdownId(null)} toast={toast} />}
+      {cancelTargetId && (
+        <CancelCampaignModal
+          confirming={canceling === cancelTargetId}
+          onClose={() => setCancelTargetId(null)}
+          onConfirm={(continueSeries) => doCancel(cancelTargetId, continueSeries)}
+        />
+      )}
       {abModalOpen && (
         <AbTestModal
           form={form} leadsSource={leadsSource} listId={listId} contactStatuses={contactStatuses}

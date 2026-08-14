@@ -55,7 +55,7 @@ export const api = {
   getCampaigns:      ()     => req('GET',  '/api/campaigns'),
   getCampaignStatus: (id)   => req('GET',  `/api/campaigns/${id}/status`),
   createCampaign:    (form) => req('POST', '/api/campaigns', form, true),
-  cancelCampaign:    (id)   => req('POST', `/api/campaigns/${id}/cancel`),
+  cancelCampaign:    (id, { continueSeries } = {}) => req('POST', `/api/campaigns/${id}/cancel`, { continueSeries }),
   pauseCampaign:     (id)   => req('POST', `/api/campaigns/${id}/pause`),
   resumeCampaign:    (id)   => req('POST', `/api/campaigns/${id}/resume`),
   deleteMessages:      (id) => req('POST', `/api/campaigns/${id}/delete-messages`),
