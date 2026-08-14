@@ -957,8 +957,17 @@ async function finalizeScheduled(campaignId, campaignStatus) {
       .eq("campaign_id", campaignId)
       .in("status", ["running", "fetching_leads"]);
     if (error) console.error("❌ finalizeScheduled (by campaign_id):", error.message);
-    await deleteLeadsBatches(sc.id);
-    console.log(`🧹 Leads de dops_scheduled_leads removidos para schedule ${sc.id}`);
+    // Limpeza dos leads dessa ocorrência SEM esperar terminar (ver comentário
+    // grande na definição de deleteLeadsBatches, abaixo) — base grande demora
+    // segundos a minutos pra apagar, e quem chama finalizeScheduled
+    // (rescheduleAfterCampaignEnd, em worker.js) só cria a PRÓXIMA ocorrência
+    // da série DEPOIS que essa função retornar. Esperando a limpeza, a série
+    // ficava minutos sem nenhuma ocorrência ativa — tempo suficiente pra
+    // aparecer como "parada" na Saúde por engano, mesmo a série continuando
+    // normal (ela reagenda sozinha assim que a limpeza termina).
+    deleteLeadsBatches(sc.id)
+      .then(() => console.log(`🧹 Leads de dops_scheduled_leads removidos para schedule ${sc.id}`))
+      .catch(e => console.error("❌ finalizeScheduled: erro ao limpar dops_scheduled_leads:", e.message));
     return;
   }
 
@@ -1005,7 +1014,8 @@ async function finalizeScheduled(campaignId, campaignStatus) {
       .eq("id", fallbackId);
     if (error) console.error("❌ finalizeScheduled (fallback):", error.message);
     else console.warn(`⚠️ finalizeScheduled fallback usado (por bot) — campanha=${campaignId.slice(0, 8)}… bot=${botId.slice(0, 8)}… agendamento=${fallbackId.slice(0, 8)}… label="${running[0].label || ''}"`);
-    await deleteLeadsBatches(fallbackId);
+    // Não espera terminar — mesmo motivo do caminho normal, acima.
+    deleteLeadsBatches(fallbackId).catch(e => console.error("❌ finalizeScheduled (fallback): erro ao limpar dops_scheduled_leads:", e.message));
   } else {
     console.error(`❌ finalizeScheduled: nenhum agendamento running/fetching_leads pro bot ${botId.slice(0, 8)}… (campanha ${campaignId.slice(0, 8)}…) — nada foi atualizado`);
   }
@@ -1350,6 +1360,15 @@ async function loadLeadsBatches(scheduleId) {
   return data.flatMap(b => b.leads);
 }
 
+// Apaga os leads já consumidos de uma ocorrência que acabou de terminar — só
+// limpeza, nada depende do resultado. Base grande (dezenas/centenas de
+// milhares de leads) pode levar segundos a minutos pra apagar numa exclusão
+// só; por isso finalizeScheduled (acima) NUNCA espera essa função terminar —
+// só dispara e segue. Se isso voltar a ser `await`ado, uma série recorrente
+// grande fica minutos sem nenhuma ocorrência ativa entre o fim de uma e o
+// início da próxima, aparecendo como "parada" na Saúde por engano (bug
+// 2026-08, reagendava sozinha segundos/minutos depois, mas a Saúde não
+// atualiza sozinha — só mostra "parada" até alguém entrar na aba de novo).
 async function deleteLeadsBatches(scheduleId) {
   if (!enabled()) return;
   await db().from("dops_scheduled_leads").delete().eq("schedule_id", scheduleId);

@@ -60,6 +60,36 @@ aparece toda vez que qualquer série tenta reagendar.
   reiniciado nesse intervalo — os jobs do BullMQ (delayed) vivem lá, e sem eles
   persistidos uma campanha genuinamente ativa pode ser confundida com zumbi.
 
+### Série de base grande aparece "parada" por alguns segundos/minutos assim
+### que termina, e depois volta sozinha pra "ativa" sem ninguém mexer
+
+Sintoma: um disparo de base grande (dezenas/centenas de milhares de leads)
+termina, a série aparece "parada" na aba Saúde, e algum tempo depois (sem
+nenhuma ação manual) já está "ativa" de novo com a próxima ocorrência criada.
+Não é um bug de reagendamento de verdade — a série sempre reagendou sozinha,
+só demorou.
+
+- **Causa já corrigida (2026-08)**: `finalizeScheduled` (`shared/supabase.js`)
+  marca o status da ocorrência como "done" (uma UPDATE rápida) e, na sequência,
+  **esperava** `deleteLeadsBatches` apagar os leads consumidos dessa ocorrência
+  em `dops_scheduled_leads` antes de retornar. Pra uma base grande, essa
+  exclusão sozinha pode levar segundos a minutos. Como `rescheduleAfterCampaignEnd`
+  (`worker/worker.js`) só cria a PRÓXIMA ocorrência da série depois que
+  `finalizeScheduled` retorna, a série ficava esse tempo todo sem nenhuma
+  ocorrência ativa — e a aba Saúde não atualiza sozinha (só busca de novo
+  quando alguém entra/reentra na aba), então quem conferisse bem nessa janela
+  via um falso "parada".
+- **Fix**: `deleteLeadsBatches` deixou de ser `await`ado dentro de
+  `finalizeScheduled` — dispara e segue, sem bloquear o retorno. A limpeza
+  ainda acontece normalmente, só não atrasa mais a criação da próxima
+  ocorrência.
+- **Se voltar a acontecer**: confira se algum `await` na frente de
+  `deleteLeadsBatches(...)` foi reintroduzido em `finalizeScheduled` (tem dois
+  pontos de chamada ali — caminho normal por `campaign_id` e o fallback por
+  `bot_id`). Teste de regressão: `tests/schedule-recovery.test.js`, describe
+  `"finalizeScheduled — não espera a limpeza de dops_scheduled_leads
+  terminar"`.
+
 ### "⚠️ finalizeScheduled fallback usado" nos logs, e a série errada foi
 ### finalizada/reagendada
 
