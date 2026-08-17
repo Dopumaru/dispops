@@ -45,6 +45,33 @@ function formatUserLink(userId, username, firstName) {
   return `<a href="tg://user?id=${userId}">${label}</a>`
 }
 
+// Texto de UM bloco de alerta agregado por pessoa \u2014 em vez de uma mensagem
+// nova a cada ocorr\u00eancia (confuso numa enxurrada de mensagens da mesma
+// pessoa flodando golpe), resume TODAS as ocorr\u00eancias pendentes dela nesse
+// grupo num s\u00f3 lugar, sempre recalculado a partir do estado atual. Ver
+// sendOrEditFloodAlert em api/server.js, que decide se edita a mensagem j\u00e1
+// mandada ou manda uma nova.
+//
+// `extraNote` \u00e9 opcional \u2014 motivo espec\u00edfico da ocorr\u00eancia mais recente que
+// n\u00e3o d\u00e1 pra derivar s\u00f3 da flag (ex: "n\u00e3o apagada automaticamente porque a
+// palavra est\u00e1 embutida dentro de outra"), pra n\u00e3o perder esse contexto que
+// j\u00e1 existia antes da agrega\u00e7\u00e3o.
+function buildAggregatedAlertText(pendingFlags, group, extraNote) {
+  const sorted = [...(pendingFlags || [])].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+  const latest = sorted[0]
+  if (!latest) return ''
+  const words = [...new Set(sorted.map(f => f.matched_word).filter(Boolean))]
+  const who = formatUserLink(latest.sender_user_id, latest.sender_username, null)
+  const count = sorted.length
+  const enviadaEm = latest.created_at ? new Date(latest.created_at).toLocaleString('pt-BR') : null
+  const titulo = count > 1 ? `\u26a0\ufe0f ${count} mensagens proibidas detectadas` : '\u26a0\ufe0f Palavra proibida detectada'
+  const motivo = words.map(w => `"${escapeHtml(w)}"`).join(', ')
+  const statusNote = latest.auto_deleted ? '\n\ud83d\uddd1\ufe0f \u00daltima mensagem apagada automaticamente' : ''
+  const linkNote = (!latest.auto_deleted && latest.message_link) ? `\nVer mensagem: ${latest.message_link}` : ''
+  const preview = latest.message_text ? `\n\u00daltima mensagem: "${escapeHtml(String(latest.message_text).slice(0, 300))}"` : ''
+  return `${titulo}\nGrupo: ${escapeHtml(group?.title || group?.chat_id)}\nUsu\u00e1rio: ${who}\nPalavra(s): ${motivo}${enviadaEm ? `\n\u00daltima em: ${enviadaEm}` : ''}${statusNote}${linkNote}${preview}${extraNote || ''}`
+}
+
 // Distância de edição (Levenshtein) — quantas inserções/remoções/trocas de
 // caractere separam duas strings. Usada só pra tolerar erro de digitação
 // (ex: "prvado" pra "privado"), não pra achar sinônimos nem nada semântico.
@@ -397,4 +424,4 @@ function parseCallbackData(data) {
   return null
 }
 
-module.exports = { normalizeText, escapeHtml, formatUserLink, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData }
+module.exports = { normalizeText, escapeHtml, formatUserLink, buildAggregatedAlertText, matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData }
