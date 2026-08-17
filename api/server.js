@@ -21,7 +21,7 @@ const { Queue }    = require('bullmq')
 const { redis, makeRedis, acquireBotLock, getBotLockOwner, releaseBotLock } = require('../shared/redis')
 const db           = require('../shared/supabase')
 const { sendToGroups } = require('../shared/groupSend')
-const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, escapeHtml, formatUserLink, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData } = require('../shared/moderation')
+const { matchBannedWord, isExactBannedWordMatch, isWholeWordMatch, normalizeText, escapeHtml, formatUserLink, buildAggregatedAlertText, generateWebhookSecret, banUser, timeoutUser, extractTextFromImage, buildMessageLink, deleteMessage, isGroupAdminOrOwner, detectChatMemberAction, messageHasLink, buildFlagKeyboard, buildConfirmKeyboard, buildTimeoutDurationKeyboard, parseCallbackData } = require('../shared/moderation')
 const TelegramBot  = require('node-telegram-bot-api')
 const fetch        = require('node-fetch')
 const log          = require('../shared/log')
@@ -3476,13 +3476,35 @@ async function resolveFlagCore({ flagId, action, minutes, resolvedBy }) {
   // que já foi apagada por fora, ou uma flag antiga de antes dessa
   // funcionalidade existir (telegram_notifications vazio), não pode
   // impedir o resto da ação de completar.
+  //
+  // Dedupe por (chat, mensagem): com o bloco único por pessoa (ver
+  // sendOrEditFloodAlert), várias flags dessa pessoa costumam compartilhar a
+  // MESMA mensagem já editada — sem isso, editaria a mensagem idêntica uma
+  // vez por flag à toa. Foto usa editMessageCaption (não dá pra usar
+  // editMessageText numa mensagem de foto, o Telegram recusa); o tipo vem
+  // guardado junto de cada flag (telegram_notifications.isPhoto).
   const resolvedText = buildResolvedFlagText(flag, action, resolvedBy, timeoutMinutes)
+  const editedAlready = new Set()
   for (const f of pendingForUser) {
-    const refs = Array.isArray(f.telegram_notifications) ? f.telegram_notifications : []
+    const notif = f.telegram_notifications
+    const refs = Array.isArray(notif) ? notif : (Array.isArray(notif?.refs) ? notif.refs : [])
+    const isPhoto = !Array.isArray(notif) && !!notif?.isPhoto
     for (const ref of refs) {
-      await tgBot.editMessageText(resolvedText, { chat_id: ref.chatId, message_id: ref.messageId, parse_mode: 'HTML' }).catch(() => {})
+      const dedupeKey = `${ref.chatId}:${ref.messageId}`
+      if (editedAlready.has(dedupeKey)) continue
+      editedAlready.add(dedupeKey)
+      const editPromise = isPhoto
+        ? tgBot.editMessageCaption(resolvedText, { chat_id: ref.chatId, message_id: ref.messageId, parse_mode: 'HTML' })
+        : tgBot.editMessageText(resolvedText, { chat_id: ref.chatId, message_id: ref.messageId, parse_mode: 'HTML' })
+      await editPromise.catch(() => {})
     }
   }
+
+  // Limpa o bloco de flood (ver sendOrEditFloodAlert) — sem isso, uma
+  // próxima infração dessa pessoa (depois de dispensada, por exemplo)
+  // tentaria editar a mensagem "✅ Banido"/"✋ Dispensado" que acabou de ser
+  // finalizada, em vez de começar um bloco novo do zero.
+  await redis.del(`dispops:modflood:${flag.group_id}:${flag.sender_user_id}`).catch(() => {})
 
   log.warn('API', `Ação de moderação: ${action}`, { grupo: group.title || group.chat_id, usuario: flag.sender_username || flag.sender_user_id, alertas_resolvidos: resolvedCount })
   return { resolvedCount }
@@ -3577,6 +3599,13 @@ async function handleModerationChatMemberUpdate(modBot, update) {
 // painel web — nunca diverge entre os dois caminhos.
 async function handleModerationCallbackQuery(modBot, cq) {
   const tgBot = new TelegramBot(modBot.token, { polling: false })
+  // A mensagem do botão pode ser uma foto (ver sendOrEditFloodAlert) — o
+  // Telegram recusa editMessageText numa mensagem de foto, tem que usar
+  // editMessageCaption. cq.message.photo diz isso direto, sem precisar
+  // consultar nada — é o estado real da mensagem que o Telegram está
+  // mostrando agora.
+  const isPhotoMessage = Array.isArray(cq.message?.photo) && cq.message.photo.length > 0
+  const editModAlert = (text, opts) => (isPhotoMessage ? tgBot.editMessageCaption(text, opts) : tgBot.editMessageText(text, opts))
   try {
     const parsed = parseCallbackData(cq.data)
     if (!parsed || !parsed.flagId) {
@@ -3596,7 +3625,7 @@ async function handleModerationCallbackQuery(modBot, cq) {
     if (flag.status !== 'pending') {
       await tgBot.answerCallbackQuery(cq.id, { text: 'Esse alerta já foi resolvido.' }).catch(() => {})
       const statusToAction = { banned: 'ban', timeout: 'timeout', dismissed: 'dismiss' }
-      await tgBot.editMessageText(buildResolvedFlagText(flag, statusToAction[flag.status] || 'dismiss', flag.resolved_by), {
+      await editModAlert(buildResolvedFlagText(flag, statusToAction[flag.status] || 'dismiss', flag.resolved_by), {
         chat_id: cq.message.chat.id, message_id: cq.message.message_id, parse_mode: 'HTML',
       }).catch(() => {})
       return
@@ -3604,7 +3633,7 @@ async function handleModerationCallbackQuery(modBot, cq) {
 
     if (parsed.stage === 'cancel') {
       await tgBot.answerCallbackQuery(cq.id).catch(() => {})
-      await tgBot.editMessageText(pendingAlertText(flag), {
+      await editModAlert(pendingAlertText(flag), {
         chat_id: cq.message.chat.id, message_id: cq.message.message_id, parse_mode: 'HTML',
         reply_markup: buildFlagKeyboard(flag.id),
       }).catch(() => {})
@@ -3621,13 +3650,13 @@ async function handleModerationCallbackQuery(modBot, cq) {
       // formatUserLink em shared/moderation.js.
       const who = formatUserLink(flag.sender_user_id, flag.sender_username, null)
       if (parsed.action === 'timeout') {
-        await tgBot.editMessageText(`Por quanto tempo silenciar ${who}?`, {
+        await editModAlert(`Por quanto tempo silenciar ${who}?`, {
           chat_id: cq.message.chat.id, message_id: cq.message.message_id, parse_mode: 'HTML',
           reply_markup: buildTimeoutDurationKeyboard(flag.id),
         }).catch(() => {})
       } else {
         const rotulo = parsed.action === 'ban' ? 'banir' : 'dispensar (marcar como não é o caso)'
-        await tgBot.editMessageText(`Confirma ${rotulo} ${who}?`, {
+        await editModAlert(`Confirma ${rotulo} ${who}?`, {
           chat_id: cq.message.chat.id, message_id: cq.message.message_id, parse_mode: 'HTML',
           reply_markup: buildConfirmKeyboard(parsed.action, flag.id),
         }).catch(() => {})
@@ -3650,7 +3679,7 @@ async function handleModerationCallbackQuery(modBot, cq) {
         await resolveFlagCore({ flagId: flag.id, action: parsed.action, minutes: parsed.minutes, resolvedBy })
       } catch (e) {
         log.error('API', 'Erro ao resolver flag via botão do Telegram', { erro: e.message })
-        await tgBot.editMessageText(`❌ Erro ao processar: ${e.message}`, {
+        await editModAlert(`❌ Erro ao processar: ${e.message}`, {
           chat_id: cq.message.chat.id, message_id: cq.message.message_id,
           reply_markup: buildFlagKeyboard(flag.id),
         }).catch(() => {})
@@ -3662,6 +3691,80 @@ async function handleModerationCallbackQuery(modBot, cq) {
   }
 }
 
+// Quanto tempo o bloco de alerta de uma pessoa fica "editável" antes de
+// aceitar que a próxima ocorrência dela merece uma mensagem nova mesmo (ver
+// sendOrEditFloodAlert) — 24h é folgado o bastante pra qualquer enxurrada
+// do mesmo dia, e limita até onde uma flag muito antiga tenta reabrir uma
+// mensagem que já saiu do radar de quem opera.
+const MOD_FLOOD_BLOCK_TTL_SEC = 24 * 60 * 60
+
+// Um só bloco de mensagem por pessoa flagada — não uma mensagem nova a cada
+// detecção. Se a mesma pessoa mandar várias mensagens proibidas seguidas
+// (flood de golpe, comum quando alguém decide insistir), o operador via
+// várias mensagens separadas pro mesmo caso — confuso, e fácil agir só numa
+// e esquecer o resto (ver resolveFlagCore, que já resolvia todas juntas, só
+// o AVISO que ainda vinha fragmentado).
+//
+// Guarda em Redis (TTL acima, renovado a cada toque) qual mensagem já
+// mandada é o "bloco atual" de cada (grupo, pessoa): {isPhoto, refs:
+// [{chatId, messageId}]}. Nova ocorrência tenta EDITAR essa mesma mensagem
+// com o estado agregado atualizado (todas as ocorrências pendentes dela,
+// não só a mais nova); só manda mensagem nova quando editar não é mais
+// possível — bloco expirou, mensagem foi apagada por fora, ou trocou de
+// tipo foto↔texto (Telegram não deixa editar um pro outro).
+async function sendOrEditFloodAlert({ tgBot, group, flag, notifyIds, isPhoto, photoFileId, extraNote }) {
+  if (!notifyIds.length || !flag) return
+  const pendingFlags = await db.getPendingFlagsForUser(flag.group_id, flag.sender_user_id)
+  const text = buildAggregatedAlertText(pendingFlags.length ? pendingFlags : [flag], group, extraNote)
+  const keyboard = buildFlagKeyboard(flag.id)
+  const blockKey = `dispops:modflood:${group.id}:${flag.sender_user_id}`
+
+  let block = null
+  try {
+    const raw = await redis.get(blockKey)
+    block = raw ? JSON.parse(raw) : null
+  } catch { block = null }
+  const sameType = !!block && block.isPhoto === isPhoto
+
+  const refs = []
+  for (const chatId of notifyIds) {
+    const existingRef = sameType ? block.refs.find(r => r.chatId === chatId) : null
+    let edited = false
+    if (existingRef) {
+      try {
+        if (isPhoto) {
+          await tgBot.editMessageMedia(
+            { type: 'photo', media: photoFileId, caption: text.slice(0, 1000), parse_mode: 'HTML' },
+            { chat_id: existingRef.chatId, message_id: existingRef.messageId, reply_markup: keyboard }
+          )
+        } else {
+          await tgBot.editMessageText(text, { chat_id: existingRef.chatId, message_id: existingRef.messageId, parse_mode: 'HTML', reply_markup: keyboard })
+        }
+        edited = true
+      } catch (e) {
+        log.warn('API', 'Não deu pra editar o bloco de alerta — mandando mensagem nova', { erro: e.message, chat_id: chatId })
+      }
+    }
+    if (edited) {
+      refs.push(existingRef)
+    } else {
+      try {
+        const sent = isPhoto
+          ? await tgBot.sendPhoto(chatId, photoFileId, { caption: text.slice(0, 1000), parse_mode: 'HTML', reply_markup: keyboard })
+          : await tgBot.sendMessage(chatId, text, { parse_mode: 'HTML', reply_markup: keyboard })
+        if (sent?.message_id) refs.push({ chatId, messageId: sent.message_id })
+      } catch (e) {
+        log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId })
+      }
+    }
+  }
+
+  if (refs.length) {
+    await redis.set(blockKey, JSON.stringify({ isPhoto, refs }), 'EX', MOD_FLOOD_BLOCK_TTL_SEC)
+    await db.updateFlagTelegramNotifications(flag.id, { isPhoto, refs })
+  }
+}
+
 // Link é opt-in por grupo (ver ModerationPanel) e independente de qualquer
 // lista de palavra — um grupo pode ligar isso sem ter palavra cadastrada
 // nenhuma. Reaproveita o mesmo fluxo de flag/notificação já usado pra
@@ -3669,7 +3772,11 @@ async function handleModerationCallbackQuery(modBot, cq) {
 // "matched_word" fixo explicando que foi um link, não uma palavra.
 async function handleLinkDetection(modBot, group, msg) {
   try {
-    const messageText = msg.text || msg.caption || '[link enviado]'
+    const isPhoto = Array.isArray(msg.photo) && msg.photo.length > 0
+    const photoFileId = isPhoto ? msg.photo[msg.photo.length - 1].file_id : null
+    const messageText = isPhoto
+      ? `[imagem]${msg.caption ? ` ${msg.caption}` : ''}`
+      : (msg.text || msg.caption || '[link enviado]')
     let deleted = false
     let deleteError = null
     try {
@@ -3695,34 +3802,11 @@ async function handleLinkDetection(modBot, group, msg) {
     log.warn('API', 'Link detectado no grupo', { grupo: group.title || group.chat_id, apagada: deleted })
 
     const notifyIds = db.resolveNotifyChatIds(group)
-    if (!notifyIds.length) return
     const tgBot = new TelegramBot(modBot.token, { polling: false })
-    // Link por ID (tg://user?id=...), nunca "@username" solto — ver
-    // formatUserLink em shared/moderation.js: sem isso, gente sem @username
-    // configurado (a maioria) tinha o primeiro nome escrito como se fosse
-    // uma menção, e o Telegram linkava sozinho pra qualquer conta que por
-    // acaso tivesse esse nome como username — pessoa errada, não quem
-    // mandou o link. parse_mode HTML exige escapar todo o resto do texto.
-    const who = formatUserLink(msg.from?.id, msg.from?.username, msg.from?.first_name)
-    const enviadaEm = msg.date ? new Date(msg.date * 1000).toLocaleString('pt-BR') : null
-    const text = deleted
-      ? `🔗🗑️ Mensagem com link apagada automaticamente\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${escapeHtml(messageText.slice(0, 300))}"`
-      : `🔗 Link detectado no grupo\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${escapeHtml(messageText.slice(0, 300))}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}`
-    // Botões (banir/timeout/dispensar) só fazem sentido com a flag salva e
-    // um usuário identificado pra agir — sem isso (ex: falha ao gravar no
-    // banco), manda o aviso sem botão em vez de deixar um botão que aponta
-    // pra uma flag que não existe.
-    const keyboard = flag && msg.from?.id ? buildFlagKeyboard(flag.id) : null
-    const sentRefs = []
-    for (const chatId of notifyIds) {
-      try {
-        const sent = await tgBot.sendMessage(chatId, text, { parse_mode: 'HTML', ...(keyboard ? { reply_markup: keyboard } : {}) })
-        if (sent?.message_id) sentRefs.push({ chatId, messageId: sent.message_id })
-      } catch (e) {
-        log.error('API', 'Erro ao notificar link detectado', { erro: e.message, chat_id: chatId })
-      }
-    }
-    if (flag && sentRefs.length) await db.updateFlagTelegramNotifications(flag.id, sentRefs)
+    const extraNote = deleteError
+      ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.`
+      : ''
+    await sendOrEditFloodAlert({ tgBot, group, flag, notifyIds, isPhoto, photoFileId, extraNote })
   } catch (e) {
     log.error('API', 'Erro ao processar detecção de link', { erro: e.message })
   }
@@ -3752,6 +3836,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
 
     const msg = req.body?.message
     const isPhoto = Array.isArray(msg?.photo) && msg.photo.length > 0
+    const photoFileId = isPhoto ? msg.photo[msg.photo.length - 1].file_id : null
     if (!msg || !msg.chat?.id || (!msg.text && !isPhoto)) return
 
     const group = await db.getModGroupByChatId(modBot.id, msg.chat.id)
@@ -3821,7 +3906,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     if (isPhoto) {
       try {
         const tgBot = new TelegramBot(modBot.token, { polling: false })
-        const fileUrl = await tgBot.getFileLink(msg.photo[msg.photo.length - 1].file_id)
+        const fileUrl = await tgBot.getFileLink(photoFileId)
         const resp = await fetch(fileUrl)
         ocrText = await extractTextFromImage(Buffer.from(await resp.arrayBuffer()))
       } catch (e) {
@@ -3910,52 +3995,21 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
     // Um mesmo bot de moderação pode cuidar de vários grupos, e um mesmo
     // destinatário pode receber aviso de mais de um grupo — por isso o
     // grupo e o motivo (palavra) vêm sempre explícitos na mensagem, nunca
-    // "adivinháveis" pelo contexto de quem está lendo.
+    // "adivinháveis" pelo contexto de quem está lendo (ver
+    // buildAggregatedAlertText em shared/moderation.js).
     const notifyIds = db.resolveNotifyChatIds(group)
-    if (notifyIds.length) {
-      // Link por ID (tg://user?id=...), nunca "@username" solto — ver
-      // formatUserLink em shared/moderation.js. parse_mode HTML exige
-      // escapar todo o resto do texto interpolado (título do grupo, palavra,
-      // trecho da mensagem).
-      const who = formatUserLink(msg.from?.id, msg.from?.username, msg.from?.first_name)
-      // msg.date é o horário de envio de verdade (segundos, dado pelo próprio
-      // Telegram) — mais preciso que "agora", já que processamento/fila podem
-      // atrasar um pouco o aviso em relação ao instante real do envio.
-      const enviadaEm = msg.date ? new Date(msg.date * 1000).toLocaleString('pt-BR') : null
-      // Apagada com sucesso: notificação PRÓPRIA (separada da de "detectada"
-      // normal) — o fato relevante aqui já não é mais "tem um alerta
-      // pendente pra revisar", é "isso já sumiu do grupo, mas alguém mandou
-      // e é bom saber quem". Continua indo o texto da mensagem (capturado
-      // antes de apagar) pra dar contexto de verdade sobre o que era.
-      // Se a palavra que bateu É de exclusão automática nesse grupo mas essa
-      // detecção específica não atende os dois critérios de segurança
-      // (exata, não aproximada; e palavra inteira, não embutida), avisa por
-      // que a mensagem NÃO foi apagada — sem isso o operador podia esperar
-      // que sumiu sozinho só porque essa palavra está na lista.
-      const skippedAutoDeleteNote = isAutoDeleteWord && !wholeWordMatch
-        ? (exactMatch
-          ? `\nℹ️ Não apagada automaticamente — a palavra aparece embutida dentro de outra palavra (não é uma correspondência de palavra inteira). Revise antes de agir.`
-          : `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`)
-        : ''
-      const text = deleted
-        ? `🗑️ Mensagem apagada automaticamente\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}\nPalavra: "${escapeHtml(displayWord)}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${escapeHtml(messageText.slice(0, 300))}"`
-        : `⚠️ Palavra proibida detectada\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}\nPalavra: "${escapeHtml(displayWord)}"${enviadaEm ? `\nEnviada em: ${enviadaEm}` : ''}\nMensagem: "${escapeHtml(messageText.slice(0, 300))}"${messageLink ? `\nVer mensagem: ${messageLink}` : ''}${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}${skippedAutoDeleteNote}`
-      // Botões (banir/timeout/dispensar) só fazem sentido com a flag salva e
-      // um usuário identificado pra agir — sem isso (ex: falha ao gravar no
-      // banco), manda o aviso sem botão em vez de deixar um botão que aponta
-      // pra uma flag que não existe.
-      const keyboard = flag && msg.from?.id ? buildFlagKeyboard(flag.id) : null
-      const sentRefs = []
-      for (const chatId of notifyIds) {
-        try {
-          const sent = await tgBot.sendMessage(chatId, text, { parse_mode: 'HTML', ...(keyboard ? { reply_markup: keyboard } : {}) })
-          if (sent?.message_id) sentRefs.push({ chatId, messageId: sent.message_id })
-        } catch (e) {
-          log.error('API', 'Erro ao notificar alerta de moderação', { erro: e.message, chat_id: chatId })
-        }
-      }
-      if (flag && sentRefs.length) await db.updateFlagTelegramNotifications(flag.id, sentRefs)
-    }
+    // Se a palavra que bateu É de exclusão automática nesse grupo mas essa
+    // detecção específica não atende os dois critérios de segurança (exata,
+    // não aproximada; e palavra inteira, não embutida), avisa por que a
+    // mensagem NÃO foi apagada — sem isso o operador podia esperar que
+    // sumiu sozinho só porque essa palavra está na lista.
+    const skippedAutoDeleteNote = isAutoDeleteWord && !wholeWordMatch
+      ? (exactMatch
+        ? `\nℹ️ Não apagada automaticamente — a palavra aparece embutida dentro de outra palavra (não é uma correspondência de palavra inteira). Revise antes de agir.`
+        : `\nℹ️ Não apagada automaticamente — correspondência por aproximação (erro de digitação), não exata. Revise antes de agir.`)
+      : ''
+    const extraNote = `${deleteError ? `\n⚠️ Tentei apagar automaticamente e falhei — confira se o bot é admin com permissão de apagar mensagens nesse grupo.` : ''}${skippedAutoDeleteNote}`
+    await sendOrEditFloodAlert({ tgBot, group, flag, notifyIds, isPhoto, photoFileId, extraNote })
   } catch (e) {
     log.error('API', 'POST /webhook/moderation/:modBotId', { erro: e.message })
   }

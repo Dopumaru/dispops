@@ -250,6 +250,58 @@ describe("escapeHtml / formatUserLink", () => {
   });
 });
 
+describe("buildAggregatedAlertText", () => {
+  const group = { title: "Grupo Teste", chat_id: "-100123" };
+
+  it("retorna string vazia sem flags pendentes", () => {
+    const { buildAggregatedAlertText } = loadModeration();
+    expect(buildAggregatedAlertText([], group)).toBe("");
+  });
+
+  it("com uma única flag, usa o título no singular e não menciona contagem", () => {
+    const { buildAggregatedAlertText } = loadModeration();
+    const text = buildAggregatedAlertText([
+      { sender_user_id: 1, sender_username: "fulano", matched_word: "golpe", created_at: "2026-01-01T10:00:00Z", message_text: "oi" },
+    ], group);
+    expect(text).toContain("⚠️ Palavra proibida detectada");
+    expect(text).not.toMatch(/\d+ mensagens proibidas/);
+    expect(text).toContain("Grupo Teste");
+    expect(text).toContain('golpe');
+  });
+
+  it("com múltiplas flags, agrega no plural com a contagem certa e todas as palavras (sem repetir)", () => {
+    const { buildAggregatedAlertText } = loadModeration();
+    const text = buildAggregatedAlertText([
+      { sender_user_id: 1, sender_username: "fulano", matched_word: "golpe", created_at: "2026-01-01T10:00:00Z", message_text: "primeira" },
+      { sender_user_id: 1, sender_username: "fulano", matched_word: "golpe", created_at: "2026-01-01T10:05:00Z", message_text: "segunda" },
+      { sender_user_id: 1, sender_username: "fulano", matched_word: "pix", created_at: "2026-01-01T10:10:00Z", message_text: "terceira, a mais nova" },
+    ], group);
+    expect(text).toContain("3 mensagens proibidas detectadas");
+    expect(text).toContain('"golpe"');
+    expect(text).toContain('"pix"');
+    expect((text.match(/"golpe"/g) || []).length).toBe(1);
+    // Usa sempre a ocorrência mais recente pro preview/última mensagem, não a primeira.
+    expect(text).toContain("terceira, a mais nova");
+    expect(text).not.toContain("primeira");
+  });
+
+  it("mostra nota de exclusão automática só quando a ocorrência mais recente foi apagada", () => {
+    const { buildAggregatedAlertText } = loadModeration();
+    const text = buildAggregatedAlertText([
+      { sender_user_id: 1, sender_username: "fulano", matched_word: "golpe", created_at: "2026-01-01T10:00:00Z", auto_deleted: true },
+    ], group);
+    expect(text).toContain("apagada automaticamente");
+  });
+
+  it("acrescenta extraNote no final quando fornecida", () => {
+    const { buildAggregatedAlertText } = loadModeration();
+    const text = buildAggregatedAlertText([
+      { sender_user_id: 1, sender_username: "fulano", matched_word: "golpe", created_at: "2026-01-01T10:00:00Z" },
+    ], group, "\n⚠️ nota extra");
+    expect(text.endsWith("\n⚠️ nota extra")).toBe(true);
+  });
+});
+
 describe("generateWebhookSecret", () => {
   it("gera segredos não vazios e diferentes a cada chamada", () => {
     const { generateWebhookSecret } = loadModeration();
