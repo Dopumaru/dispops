@@ -1,8 +1,10 @@
 # DispOps — Plataforma de Disparos em Massa via Telegram
 
-Sistema interno de automação e disparo em massa via bots do Telegram, com IA para geração de copy, rastreamento de cliques, testes A/B, agendamentos recorrentes e um painel de gestão completo.
+Sistema interno de automação via bots do Telegram: disparo em massa para contatos individuais, disparo para grupos, moderação automática de grupos (detecção de palavra proibida/link/golpe em imagem, com ban/timeout via painel ou pelo próprio Telegram), IA para geração de copy e de imagem, rastreamento de cliques, testes A/B, agendamentos recorrentes e um painel de gestão completo.
 
 Multi-bot, multi-workspace, com fila de processamento assíncrona e proteção contra rate-limit do Telegram.
+
+O painel é dividido em duas "vistas" alternáveis pelo botão **Administração/Operações** no topo: **DisparosOps** (disparo pra contatos individuais — Dashboard, Disparos, Sequências, Agendamentos, Listas, Bots, Templates, Links, Imagens, Histórico) e **DisparosAdm** (disparo e moderação de grupos do Telegram). Além disso, `/moderacao` é uma URL própria com login separado (ver [Moderação de grupos](#moderação-de-grupos)), pra dar acesso só à moderação sem expor o resto do sistema.
 
 ---
 
@@ -20,9 +22,13 @@ Multi-bot, multi-workspace, com fila de processamento assíncrona e proteção c
   - [Links](#links)
   - [Bots](#bots)
   - [Contatos e reengajamento](#contatos-e-reengajamento)
+  - [Grupos (disparo)](#grupos-disparo)
+  - [Moderação de grupos](#moderação-de-grupos)
+  - [Compliance publicitário (apostas)](#compliance-publicitário-apostas)
   - [Dashboard](#dashboard)
   - [Histórico de ações](#histórico-de-ações)
   - [IA de copy](#ia-de-copy)
+  - [Geração de imagem](#geração-de-imagem)
   - [Configurações](#configurações)
   - [DeskPet](#deskpet)
 - [Stack técnica](#stack-técnica)
@@ -48,11 +54,13 @@ Multi-bot, multi-workspace, com fila de processamento assíncrona e proteção c
                       └──────────────┘      └───────────────┘
 ```
 
-- **API** (`api/server.js`) — Express. Autenticação por senha única, todas as rotas de CRUD, enfileiramento de campanhas, geração de IA, rastreamento de cliques.
+- **API** (`api/server.js`) — Express. Autenticação por senha única (mais uma senha separada e opcional só pra moderação, ver [Moderação de grupos](#moderação-de-grupos)), todas as rotas de CRUD, enfileiramento de campanhas, geração de IA, rastreamento de cliques, webhook do bot de moderação.
 - **Worker** (`worker/worker.js`) — processa a fila BullMQ, envia mensagens via API do Telegram, aplica rate-limit adaptativo (AIMD) por bot, roda os crons (agendamentos, purge, testes A/B).
 - **Banco** — Supabase (Postgres). Todas as tabelas prefixadas `dops_*`.
-- **Fila** — Redis + BullMQ. Também usado para locks de bot, contadores em tempo real e cache de rate-limit.
+- **Fila** — Redis + BullMQ. Também usado para locks de bot, contadores em tempo real, cache de rate-limit e o estado efêmero dos blocos de alerta de moderação (ver abaixo).
 - **Deploy** — EasyPanel. API e workers são serviços separados; múltiplos workers escalam a concorrência, mas só **um** deve rodar com `CRON_ENABLED=true`.
+
+Disparo pra grupos do Telegram (`shared/groupSend.js`) e moderação de grupos (`shared/moderation.js`) são módulos deliberadamente isolados desse pipeline principal — não usam BullMQ, trava de bot nem o rate-limit compartilhado com campanhas, porque o volume e a natureza são diferentes (grupos cadastrados, não uma base de leads).
 
 ### Trava de bot (bot lock)
 
@@ -88,6 +96,8 @@ Disparo programado para uma data/hora específica, com suporte a recorrência di
 
 - **Aviso de conflito** — ao criar/editar um agendamento, o sistema estima a duração de outros agendamentos do mesmo bot (`leads ÷ velocidade`) e avisa se as janelas de execução se sobrepõem, evitando que um agendamento falhe por encontrar o bot ocupado.
 - **Calendário visual**, edição de nome/mensagem/botões pós-criação, pular uma ocorrência específica de uma série recorrente sem cancelar a série toda.
+- **Continuar ou não a série ao cancelar um disparo em andamento** — cancelar a execução de uma ocorrência recorrente pergunta se a série deve continuar gerando a próxima ocorrência normalmente (padrão) ou parar de vez, sem precisar de uma segunda ação pra decidir isso depois.
+- **Saúde dos agendamentos** — aba dedicada que classifica cada série recorrente como `ativa`, `parada` (deveria ter gerado a próxima ocorrência e não gerou — sinal de falha real), `cancelada` ou `encerrada` (fim de recorrência natural), com religar/descartar em lote. Um toast avisa proativamente quando uma série aparece parada, mas só depois de duas checagens consecutivas do polling — evita alarme falso durante o respiro normal entre uma ocorrência terminar e a próxima ser criada.
 
 ### Teste A/B
 
@@ -140,6 +150,34 @@ Endpoints públicos (autenticados por `INTERNAL_KEY`) para sistemas externos (CR
 
 Contatos que bloqueiam o bot durante um disparo são automaticamente marcados como `bloqueado`; ao receberem uma campanha de reengajamento com sucesso, voltam ao status anterior (`previous_status`).
 
+### Grupos (disparo)
+
+Disparo de mensagem (texto/foto/vídeo/documento, com botões) direto para grupos do Telegram cadastrados — feature isolada do disparo pra contatos individuais: fila própria, sem BullMQ, sem trava de bot compartilhada, sem contadores de rate-limit (o volume aqui é o número de grupos cadastrados, não uma base de leads).
+
+- **Agendamento e recorrência** — mesma lógica de diário/semanal dos Agendamentos individuais, com calendário visual próprio.
+- **Cancelar série** — para uma série recorrente de disparo em grupo sem afetar os disparos já enviados.
+- **Histórico** por grupo/bot.
+- Acessível na vista **DisparosAdm** (botão "Administração" no topo), aba "Grupos cadastrados"/"Novo disparo"/"Calendário".
+
+### Moderação de grupos
+
+Bot de moderação próprio (token e webhook separados dos bots de disparo) que monitora mensagens em grupos cadastrados e alerta em privado quando encontra algo suspeito, com ação de banir/silenciar/dispensar direto pelo painel ou pelos botões da própria notificação no Telegram.
+
+- **Detecção por palavra** — lista de palavras banidas por grupo, com tolerância a erro de digitação (distância de Levenshtein) proporcional ao tamanho da palavra, e exigência de correspondência de palavra inteira (não confunde "cão" com "aplicação"). Uma segunda lista (`auto_delete_words`) marca quais dessas palavras, além de gerar alerta, também apagam a mensagem automaticamente do grupo.
+- **Detecção por link** — qualquer link (usando as `entities` que o próprio Telegram já identifica na mensagem, não regex própria) pode ser configurado para exclusão automática, independente de lista de palavra.
+- **Detecção em imagem (OCR)** — fotos enviadas no grupo passam por OCR (Tesseract, português) antes de checar contra a lista de palavras — um golpe "printado" como imagem não escapa da moderação só porque não é texto puro. A foto de verdade é anexada ao alerta (não só o texto extraído), pra melhor decisão visual de quem está moderando.
+- **Um só bloco de alerta por pessoa** — em vez de uma notificação nova a cada mensagem detectada, todas as ocorrências pendentes da mesma pessoa no mesmo grupo ficam agregadas num único bloco, que o bot vai **editando** conforme chegam novas ocorrências (só manda mensagem nova quando editar não é mais possível — bloco expirado, mensagem apagada por fora, ou trocou de tipo foto↔texto).
+- **Ações com confirmação** — banir e dispensar pedem confirmação de um clique antes de executar (evita clique acidental); silenciar pede a duração, que já funciona como confirmação. As mesmas três ações (banir/silenciar/dispensar) existem tanto no painel web quanto nos botões da notificação do Telegram, sempre pelo mesmo caminho de código.
+- **Banimento apaga a mensagem e explica o motivo** — banir alguém remove do grupo toda mensagem pendente dela que ainda não tinha sido apagada automaticamente, e a notificação mostra o texto de verdade da mensagem que motivou a ação (não só a palavra que bateu) — importante porque, uma vez apagada, não sobraria outro jeito de ver o que foi escrito.
+- **Reconhece ação feita direto no Telegram** — se um admin banir/silenciar alguém pelo app nativo (fora do painel), o sistema detecta pelo update `chat_member` do Telegram e notifica igual, deixando claro que a ação não passou pelo bot; resolve também qualquer alerta pendente dessa pessoa, se houver.
+- **Admin e dono do grupo nunca são alvo** de nenhuma detecção, e mensagens de posts anônimos "como o grupo" (recurso de admin) também são isentas.
+- **Histórico** com abas de todas as detecções, apagadas automaticamente, banidos e silenciados — com purga automática de alertas resolvidos após 30 dias.
+- **Acesso restrito por senha separada** (`MOD_ADMIN_PASSWORD`) — a URL `/moderacao` dá acesso só a essa moderação, sem nenhuma rota de Disparos/Agendamentos/Campanhas visível nem acessível por essa sessão (o backend recusa no servidor, não só esconde na interface).
+
+### Compliance publicitário (apostas)
+
+Checagem automática (não bloqueante) da conformidade de toda mensagem/legenda enviada com a Portaria SPA/MF sobre publicidade de apostas em vigor: confirma a presença de uma das três advertências obrigatórias do Ministério da Fazenda e avisa sobre termos sensíveis, sem impedir o envio — a decisão final continua sendo de quem opera. Roda no mesmo ponto onde o HTML da mensagem já é validado, tanto para disparo a contatos quanto a grupos.
+
 ### Dashboard
 
 Visão geral do dia: enviados, falhas, taxa de sucesso, campanhas e agendamentos ativos. Tabela de "Saúde por workspace" com taxa de sucesso dos envios recentes e % da base já bloqueada — duas métricas independentes, com tooltip explicando a diferença.
@@ -155,6 +193,10 @@ Geração de mensagem persuasiva via Google Gemini, com fallback automático ent
 2. **Vertex AI** — fallback quando o AI Studio esgota cota/crédito.
 
 Cada bot pode ter persona, base de conhecimento e limite de parágrafos próprios, usados no prompt da IA. A IA pode sugerir botões automaticamente via blocos `[BUTTON: texto | tipo | valor]` no texto gerado.
+
+### Geração de imagem
+
+Geração de imagem via Google Gemini a partir de um prompt em texto, com upload opcional de uma imagem de referência (ex: gerar uma variação de um criativo existente). Uso por período controlado e exibido na própria tela.
 
 ### Configurações
 
@@ -203,20 +245,30 @@ Cada minigame tem recorde salvo localmente e placar por operador (preenchido em 
 | Backend      | Node.js + Express                                |
 | Fila         | BullMQ (Redis)                                   |
 | Banco        | Supabase (Postgres)                              |
-| IA           | Google Gemini (AI Studio + Vertex AI fallback)   |
+| IA           | Google Gemini (AI Studio + Vertex AI fallback) — texto e imagem |
+| OCR          | Tesseract (`tesseract-ocr` + pacote de idioma `por`), via CLI    |
 | Deploy       | EasyPanel (Docker via Nixpacks)                  |
 | Telegram     | `node-telegram-bot-api`                          |
 
 ## Estrutura do repositório
 
 ```
-api/            → servidor Express (rotas, autenticação, orquestração)
+api/            → servidor Express (rotas, autenticação, orquestração, webhook de moderação)
+  routes/       → routers isolados (templates, links, e os minigames: pingpong, dodge, osu, sinuca)
 worker/         → processador da fila BullMQ, crons, integração Telegram
-shared/         → módulos compartilhados entre api e worker (supabase.js, redis.js, log.js)
+shared/         → módulos compartilhados entre api e worker
+  supabase.js   → acesso ao banco (todas as queries)
+  redis.js      → conexão Redis, locks de bot
+  moderation.js → detecção de palavra/link/OCR e ações de banir/silenciar de grupos
+  groupSend.js  → envio de mensagem pra grupos do Telegram (isolado do pipeline de campanhas)
+  betCompliance.js → checagem da advertência obrigatória em publicidade de apostas
+  log.js, security.js, htmlValidator.js
 frontend/       → aplicação React/Vite
-  src/pages/    → uma página por área do sistema (Dashboard, Campaigns, Sequences, Scheduled, Bots, Lists, Templates, Links, History, Settings...)
+  src/pages/    → uma página por área do sistema
+    Groups.jsx  → disparo pra grupos E moderação (vista "DisparosAdm", abas internas)
+    ModerationOnly.jsx → tela de login/painel isolada da rota /moderacao
   src/components/ → componentes reutilizáveis (MessageEditor, DeskPet, SinucaGame, LinkUrlInput, CommandPalette, NotificationCenter...)
-  src/hooks/    → hooks compartilhados (useToast, useSettings, useUndoableDelete, useBeforeUnloadWarning...)
+  src/hooks/    → hooks compartilhados (useToast, useSettings, useUndoableDelete, useScheduleHealth, useBeforeUnloadWarning...)
   src/lib/      → utilitários (api.js — wrapper de fetch, telegramLimits.js, botColor.js...)
 ```
 
@@ -224,7 +276,7 @@ frontend/       → aplicação React/Vite
 
 Ver `env.example` na raiz do repositório para a lista completa e comentada. Principais grupos:
 
-- **Auth**: `ADMIN_PASSWORD`, `INTERNAL_KEY`
+- **Auth**: `ADMIN_PASSWORD`, `INTERNAL_KEY`, `MOD_ADMIN_PASSWORD` (opcional — sem ela, o login separado de moderação em `/moderacao` fica indisponível)
 - **Redis**: `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`
 - **Supabase**: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`
 - **IA**: `GEMINI_API_KEY` (AI Studio), `GOOGLE_SERVICE_ACCOUNT_JSON` + `GOOGLE_CLOUD_PROJECT` (Vertex, fallback)
@@ -237,6 +289,7 @@ Ver `env.example` na raiz do repositório para a lista completa e comentada. Pri
 2. Configurar as variáveis de ambiente na API e em **todos** os workers.
 3. Subir a API e pelo menos um worker com `CRON_ENABLED=true`. Workers adicionais (escala) sobem com `CRON_ENABLED=false`.
 4. Build do frontend acontece automaticamente no build da API (`cd frontend && npm install && npm run build`), servido como estático pelo próprio Express.
+5. O `Dockerfile` já instala `tesseract-ocr` + `tesseract-ocr-por` (usados pela detecção de golpe em imagem da moderação de grupos) — se por algum motivo o binário não estiver disponível no ambiente de deploy, a moderação continua funcionando normalmente, só a checagem de OCR fica desativada silenciosamente.
 
 ## Limitações conhecidas
 
