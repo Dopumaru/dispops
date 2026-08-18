@@ -3531,12 +3531,13 @@ app.post('/api/moderation/flags/:id/timeout', requireModAuth, (req, res) => reso
 app.post('/api/moderation/flags/:id/dismiss', requireModAuth, (req, res) => resolveFlagWithAction(req, res, 'dismiss'))
 
 // Ban/timeout feito DIRETO no Telegram (admin usando o app nativo, não o
-// painel) ainda deixa alerta(s) pendente(s) órfão(s) pra aquela pessoa —
-// ninguém nunca vai clicar "banir" ali, porque ela já foi banida por fora.
-// O update `chat_member` do Telegram avisa QUALQUER mudança de status de
-// membro no grupo, então dá pra reconhecer isso, resolver o que ficou
-// pendente e notificar — mesmo formato das notificações de ban/timeout que
-// já existem, só deixando claro que a ação não passou pelo bot.
+// painel) — o update `chat_member` avisa QUALQUER mudança de status de
+// membro no grupo, então dá pra reconhecer isso e notificar, com o mesmo
+// formato das notificações de ban/timeout que já existem, só deixando claro
+// que a ação não passou pelo bot. Notifica mesmo sem flag prévia nenhuma —
+// quem administra o grupo quer visibilidade de TODO banimento, não só dos
+// casos que o bot detectou; quando existia alerta pendente daquela pessoa,
+// resolve ele também (e menciona quantos foram resolvidos).
 async function handleModerationChatMemberUpdate(modBot, update) {
   try {
     const chatId = update.chat?.id
@@ -3562,12 +3563,11 @@ async function handleModerationChatMemberUpdate(modBot, update) {
       status: action === 'ban' ? 'banned' : 'timeout',
       resolvedBy: 'Ação direta no Telegram (fora do painel)',
     })
-    // Só notifica quando havia alerta pendente pra resolver — banimento sem
-    // relação nenhuma com detecção do bot (alguém banido por outro motivo
-    // qualquer, nunca flagrado) não é informação relevante de moderação,
-    // seria só ruído na notificação.
-    if (!resolvedCount) return
-
+    // Notifica SEMPRE que alguém é banido/restrito direto pelo Telegram, com
+    // ou sem flag prévia do bot — quem administra o grupo quer saber de todo
+    // banimento pra ter visão completa do controle, não só dos casos que o
+    // bot já tinha detectado. Quando não havia flag pendente (resolvedCount
+    // === 0), a linha de "alertas resolvidos" simplesmente não aparece.
     const notifyIds = db.resolveNotifyChatIds(group)
     if (!notifyIds.length) return
     const tgBot = new TelegramBot(modBot.token, { polling: false })
@@ -3580,7 +3580,8 @@ async function handleModerationChatMemberUpdate(modBot, update) {
       ? formatUserLink(update.from.id, update.from.username, update.from.first_name || 'alguém com permissão de admin')
       : escapeHtml('alguém com permissão de admin')
     const titulo = action === 'ban' ? '🔗 Usuário banido diretamente pelo Telegram' : '🔗 Usuário restringido diretamente pelo Telegram'
-    const text = `${titulo}\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}\nFeito por: ${quemAgiu} (fora do painel)\n(${resolvedCount} alerta(s) pendente(s) resolvido(s) automaticamente)`
+    const resolvedNote = resolvedCount ? `\n(${resolvedCount} alerta(s) pendente(s) resolvido(s) automaticamente)` : ''
+    const text = `${titulo}\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}\nFeito por: ${quemAgiu} (fora do painel)${resolvedNote}`
     for (const notifyId of notifyIds) {
       await tgBot.sendMessage(notifyId, text, { parse_mode: 'HTML' }).catch(e => log.error('API', 'Erro ao notificar ação direta no Telegram', { erro: e.message, chat_id: notifyId }))
     }
