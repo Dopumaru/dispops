@@ -3425,6 +3425,29 @@ async function resolveFlagCore({ flagId, action, minutes, resolvedBy }) {
     await timeoutUser(modBot.token, group.chat_id, flag.sender_user_id, timeoutMinutes)
   }
 
+  // Banimento é o único caso em que a mensagem que motivou a ação deixa de
+  // fazer sentido continuar visível no grupo — a pessoa já foi removida por
+  // causa dela. Mensagens que já tinham sido apagadas automaticamente na
+  // detecção (auto_deleted) são ignoradas aqui; as que sobraram (palavra sem
+  // exclusão automática, ou que falhou na hora) são apagadas agora, uma por
+  // uma e sem lançar erro — mensagem já removida por fora, ou bot sem
+  // permissão de apagar, não pode impedir o resto do banimento de completar.
+  // deletedNow marca quem conseguiu, pra a notificação abaixo não oferecer
+  // "Ver mensagem" de um link que já não abre mais nada.
+  const deletedNow = new Set()
+  if (action === 'ban') {
+    for (const f of pendingForUser) {
+      if (f.auto_deleted || !f.message_id) continue
+      try {
+        await deleteMessage(modBot.token, group.chat_id, f.message_id)
+        deletedNow.add(f.id)
+        await db.markFlagAutoDeleted(f.id)
+      } catch (e) {
+        log.warn('API', 'Erro ao apagar mensagem do grupo após banimento', { erro: e.message, flag: f.id.slice(0, 8) + '…' })
+      }
+    }
+  }
+
   // A tela agrupa os alertas por pessoa (ver ModerationPanel) e mostra um
   // botão só pra cada ação — então agir aqui sempre resolve TODAS as
   // ocorrências pendentes dessa pessoa nesse grupo, não só o alerta que
@@ -3458,10 +3481,20 @@ async function resolveFlagCore({ flagId, action, minutes, resolvedBy }) {
       : null
     const titulo = action === 'ban' ? '🚫 Usuário banido' : '🔇 Usuário silenciado (timeout)'
     const duracao = action === 'timeout' ? `\nDuração: ${formatMinutesForNotify(timeoutMinutes)}` : ''
+    // Conteúdo de verdade da mensagem mais recente que motivou a ação — não
+    // só a palavra que bateu. Sem isso, uma vez que a mensagem é apagada do
+    // grupo (auto ou pelo banimento acima), não sobra nenhum jeito de ver o
+    // que realmente foi escrito — nem o link nem o grupo mostram mais nada.
+    const sortedByRecent = [...pendingForUser].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    const latestText = sortedByRecent[0]?.message_text
+    const mensagemPreview = latestText ? `\nMensagem: "${escapeHtml(String(latestText).slice(0, 300))}"` : ''
     // Link da mensagem que originou a ação — se houver mais de uma
     // ocorrência resolvida junto, é só a da que motivou essa chamada
-    // específica (não dá pra listar todas sem poluir a notificação).
-    const text = `${titulo}\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}${duracao}\nPor: ${escapeHtml(resolvedBy || '—')}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${flag.message_link ? `\nVer mensagem: ${flag.message_link}` : ''}`
+    // específica (não dá pra listar todas sem poluir a notificação). Omitido
+    // quando a mensagem acabou de ser apagada aqui mesmo (deletedNow) — o
+    // link não abriria mais nada.
+    const messageLinkNote = (flag.message_link && !deletedNow.has(flag.id)) ? `\nVer mensagem: ${flag.message_link}` : ''
+    const text = `${titulo}\nGrupo: ${escapeHtml(group.title || group.chat_id)}\nUsuário: ${who}\nMotivo: palavra(s) proibida(s) ${motivo}${quando ? `\nEnviada em: ${quando}` : ''}${mensagemPreview}${duracao}\nPor: ${escapeHtml(resolvedBy || '—')}${resolvedCount > 1 ? `\n(${resolvedCount} ocorrências resolvidas)` : ''}${messageLinkNote}`
     for (const chatId of notifyIds) {
       await tgBot.sendMessage(chatId, text, { parse_mode: 'HTML' }).catch(e => log.error('API', `Erro ao notificar ${action === 'ban' ? 'banimento' : 'timeout'}`, { erro: e.message, chat_id: chatId }))
     }
