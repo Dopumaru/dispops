@@ -2895,6 +2895,18 @@ async function resolveModFlag(id, { status, resolvedBy }) {
   if (error) console.error("❌ resolveModFlag:", error.message);
 }
 
+// Marca que a mensagem de uma flag foi apagada do grupo — usado quando o
+// banimento (ver resolveFlagCore em api/server.js) apaga uma mensagem que
+// ainda não tinha sido excluída automaticamente na hora da detecção. Sem
+// isso a aba "Apagadas" do histórico (ver ModerationHistoryPanel em
+// Groups.jsx) ficaria desatualizada — mostraria como não apagada uma
+// mensagem que já não existe mais no grupo.
+async function markFlagAutoDeleted(id) {
+  if (!enabled()) return;
+  const { error } = await db().from("dops_mod_flags").update({ auto_deleted: true }).eq("id", id);
+  if (error && !isMissingSchemaError(error)) console.error("❌ markFlagAutoDeleted:", error.message);
+}
+
 // Usado antes de resolver, pra saber TODAS as palavras que motivaram os
 // alertas dessa pessoa nesse grupo — dá pra montar uma notificação de
 // banimento que explica o motivo de verdade, não só "foi banido". select("*")
@@ -2988,6 +3000,6 @@ module.exports = {
   // moderação de grupos (isolado do resto)
   createModBot, listModBots, getModBot, deleteModBot,
   createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,
-  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser, updateFlagTelegramNotifications,
+  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser, updateFlagTelegramNotifications, markFlagAutoDeleted,
   resolveNotifyChatIds,
 };
