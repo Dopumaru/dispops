@@ -442,13 +442,27 @@ async function sendTelegram(bot, tokenKey, payload) {
   if (await isCampaignCanceled(payload.campaignId)) return { ok: true, canceled: true }
 
   const chatId    = payload.chatId
+  if (!chatId) throw new Error('chatId ausente')
+
+  // Verificação de bloqueio (ver "Só verificar" em Campanhas, disparado com
+  // contactStatuses=['bloqueado']) — não entrega NENHUM conteúdo pro contato,
+  // só confirma se ele ainda tem o bot bloqueado. sendChatAction ("digitando...")
+  // é a ação mais leve da API do Telegram que ainda gera o mesmo erro de
+  // "blocked by the user" que um sendMessage geraria, sem criar mensagem
+  // nenhuma no histórico da conversa nem precisar de conteúdo/advertência —
+  // não tem o que anexar numa mensagem que nunca existiu. O restante do fluxo
+  // (detecção de bloqueio, atualização de status) é idêntico ao de um envio
+  // normal, só o que sai pro Telegram que muda.
+  if (payload.probeOnly) {
+    await bot.sendChatAction(chatId, 'typing')
+    return { ok: true, messageId: null }
+  }
+
   const text      = payload.text
   const caption   = payload.caption
   const fileType  = String(payload.fileType || '').toLowerCase()
   const fileUrl   = String(payload.fileUrl  || '').trim()
   const parseMode = resolveParseMode(payload, text, caption)
-
-  if (!chatId) throw new Error('chatId ausente')
 
   const caps = MEDIA_CAPS[fileType] || MEDIA_CAPS.text
 

@@ -491,7 +491,7 @@ const ENQUEUE_CHUNK = parseInt(process.env.ENQUEUE_CHUNK || '10000')
 
 async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null, ratePerSecond,
   message, fileUrl, fileType, caption, buttons, parseMode, jitterMs = 0,
-  steps = null, trackClicks = false }) {
+  steps = null, trackClicks = false, probeOnly = false }) {
 
   // Normaliza para formato de steps — compatibilidade total com campanhas simples
   const effectiveSteps = (steps && steps.length > 0)
@@ -554,6 +554,7 @@ async function enqueueCampaign({ campaignId, leads, botToken, botUsername = null
             buttons:   step.buttons   || [],
             parseMode: pm             || undefined,
             trackClicks: !!trackClicks,
+            probeOnly: !!probeOnly,
             startedAt: Date.now(),
             maxRps:    rps,
           },
@@ -945,7 +946,14 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
   try {
     const { botId, message, caption, fileUrl, fileType, parseMode,
             leadsSource, sheetsUrl, sheetsTag, templateId } = req.body
-    const buttons = parseButtons(req.body.buttons)
+    // "Só verificar" (ver Campanhas → atalho de reengajamento) — não entrega
+    // NENHUM conteúdo pro contato, só confirma se ele ainda tem o bot
+    // bloqueado (ver sendTelegram em worker.js, que troca o envio real por
+    // um sendChatAction quando isso está ligado). Por não entregar nada, não
+    // faz sentido exigir mensagem/mídia nem rodar a checagem de compliance
+    // publicitário — não existe conteúdo publicitário nenhum sendo enviado.
+    const probeOnly = isTruthy(req.body.probeOnly)
+    const buttons = probeOnly ? [] : parseButtons(req.body.buttons)
     if (!botId) return res.status(400).json({ ok: false, error: 'botId obrigatório' })
     const bot = await db.getBot(botId)
     if (!bot) return res.status(400).json({ ok: false, error: 'Bot não encontrado' })
@@ -1016,20 +1024,27 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
     }
 
     // ── Valida HTML antes de enfileirar ──────────────────────────────────────
-    const _htmlCampaign = validateTelegramHtml(message || caption || '')
-    if (!_htmlCampaign.ok)
-      return res.status(400).json({ ok: false, error: `HTML inválido na mensagem: ${_htmlCampaign.error}` })
+    // Pulado no modo "só verificar" — não existe mensagem nenhuma pra validar
+    // ou checar compliance, o envio real nem chega a acontecer.
+    if (!probeOnly) {
+      const _htmlCampaign = validateTelegramHtml(message || caption || '')
+      if (!_htmlCampaign.ok)
+        return res.status(400).json({ ok: false, error: `HTML inválido na mensagem: ${_htmlCampaign.error}` })
 
-    // Conformidade publicitária: apenas registra: diferente do HTML inválido
-    // (que quebraria o envio no Telegram), aqui o disparo segue normalmente.
-    logBetCompliance('campanha', message || caption || '', buttons, { bot: '@' + (bot.username || bot.name) })
+      // Conformidade publicitária: apenas registra: diferente do HTML inválido
+      // (que quebraria o envio no Telegram), aqui o disparo segue normalmente.
+      logBetCompliance('campanha', message || caption || '', buttons, { bot: '@' + (bot.username || bot.name) })
+    }
 
     await db.createCampaign({
       id: campaignId, botId: bot.id, botToken: bot.token,
-      type: fileType || 'text', message: message || '', caption: caption || null,
+      type: fileType || 'text', message: probeOnly ? '' : (message || ''), caption: caption || null,
       fileUrl: fileUrl || null, fileType: fileType || null, buttons,
       parseMode: parseMode || null, leadsSource: source, leadsCount: leads.length, ratePerSec,
-      isReengage: source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus)),
+      // "Só verificar" nunca entrega nada — falha de quem continua bloqueado é
+      // sempre esperada, então entra na mesma exclusão de métricas que já
+      // existe pra reengajamento normal (ver isReengage em createCampaign).
+      isReengage: probeOnly || (source === 'contacts' && isReengageStatuses(parseContactStatuses(req.body.contactStatuses || req.body.contactStatus))),
       trackClicks: isTruthy(req.body.trackClicks),
       createdBy: getOperator(req),
       templateId: templateId || null,
@@ -1038,13 +1053,18 @@ app.post('/api/campaigns', requireAuth, campaignLimiter, (req, res, next) => {
     if (source === 'contacts') {
       await markReengageIfApplicable(campaignId, parseContactStatuses(req.body.contactStatuses || req.body.contactStatus))
     }
+    // Mesmo raciocínio do isReengage acima — força a flag de reengajamento no
+    // Redis (usada pelo worker pra reverter o status de quem respondeu) mesmo
+    // que o filtro de status não seja exatamente ['bloqueado'] sozinho.
+    if (probeOnly) await redis.set(`dispops:campaign:${campaignId}:reengage`, '1', 'EX', 86400)
 
     const { queued, estimatedSeconds, estimatedFinishAt, currentRate } =
       await enqueueCampaign({
         campaignId, leads, botToken: bot.token, botUsername: bot.username || bot.name || null, ratePerSecond: ratePerSec,
-        message: message || '', fileUrl: fileUrl || null, fileType: fileType || null,
+        message: probeOnly ? '' : (message || ''), fileUrl: probeOnly ? null : (fileUrl || null), fileType: probeOnly ? 'text' : (fileType || null),
         caption: caption || null, buttons, parseMode: parseMode || null,
         trackClicks: isTruthy(req.body.trackClicks),
+        probeOnly,
       })
 
     log.campaign('API', 'Campanha criada', {
