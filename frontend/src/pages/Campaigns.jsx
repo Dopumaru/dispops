@@ -994,7 +994,7 @@ export function Campaigns({ toast, registerNew, settings, showActiveRequest }) {
   const [active, setActive]   = useState([])
   const [history, setHistory] = useState([])
   const [retentionDays, setRetentionDays] = useState(null)
-  const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text' })
+  const [form, setForm]       = useState({ botId: '', message: '', fileUrl: '', fileType: 'text', probeOnly: false })
   // Só mostra os erros de validação (campo obrigatório etc.) depois que o usuário
   // mexeu em algo — evita que um formulário em branco, recém-aberto, já apareça
   // com "Selecione um bot" / "Mensagem obrigatória" em vermelho sem ele ter feito nada.
@@ -1257,6 +1257,23 @@ useEffect(() => {
     setLeadsSource('contacts')
     setContactStatuses(['bloqueado'])
     fetchContactsTotal(['bloqueado'], form.botId)
+    setF('probeOnly', false)
+  }
+
+  // "Só verificar" — não manda mensagem nenhuma, só confirma quem ainda tem o
+  // bot bloqueado (ver sendChatAction em worker.js). Ideal pra limpar a base
+  // sem gastar a advertência obrigatória de aposta numa mensagem que o
+  // contato provavelmente nem vai receber (ainda bloqueado) — ver conversa
+  // que motivou essa feature: reengajamento de verdade continua existindo
+  // (startReengageDraft, acima), essa é só a checagem silenciosa.
+  function startProbeDraft() {
+    setLeadsSource('contacts')
+    setContactStatuses(['bloqueado'])
+    fetchContactsTotal(['bloqueado'], form.botId)
+    setF('probeOnly', true)
+    setF('fileType', 'text')
+    setF('message', '')
+    setF('fileUrl', '')
   }
 
   function reuseFromHistory(c) {
@@ -1267,7 +1284,7 @@ useEffect(() => {
       try { return Array.isArray(c.buttons) ? c.buttons : (c.buttons ? JSON.parse(c.buttons) : []) }
       catch { return [] }
     })()
-    setForm({ botId: c.bot_id || '', message, fileUrl, fileType })
+    setForm({ botId: c.bot_id || '', message, fileUrl, fileType, probeOnly: false })
     setButtons(parsedButtons.filter(b => b && b.text))
     setRatePerSecond(getDefaultRate(fileType))
     setListId('')
@@ -1282,14 +1299,18 @@ useEffect(() => {
   const formErrors = useMemo(() => {
     const errs = {}
     if (!form.botId) errs.botId = 'Selecione um bot'
-    if (form.fileType === 'text' && !(form.message || '').trim()) errs.message = 'Mensagem obrigatória'
-    if (form.fileType !== 'text' && !form.fileUrl) errs.fileUrl = 'Capture ou informe um file_id'
+    // "Só verificar" não entrega mensagem nenhuma — mensagem/mídia não fazem
+    // sentido nesse modo (ver startProbeDraft).
+    if (!form.probeOnly) {
+      if (form.fileType === 'text' && !(form.message || '').trim()) errs.message = 'Mensagem obrigatória'
+      if (form.fileType !== 'text' && !form.fileUrl) errs.fileUrl = 'Capture ou informe um file_id'
+    }
     if (leadsSource === 'list') {
       if (!listId) errs.listId = 'Selecione uma lista'
       else if (selectedList && (selectedList.leads_count ?? 0) === 0) errs.listId = 'Lista vazia'
     }
     return errs
-  }, [form.botId, form.fileType, form.message, form.fileUrl, leadsSource, listId, selectedList])
+  }, [form.botId, form.fileType, form.message, form.fileUrl, form.probeOnly, leadsSource, listId, selectedList])
   const hasBlockingErrors = Object.keys(formErrors).length > 0
 
   async function openConfirm() {
@@ -1299,7 +1320,7 @@ useEffect(() => {
       if (!selectedList) { toast('Lista não encontrada', 'err'); return }
       if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
     }
-    if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
+    if (!form.probeOnly && form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
 
     // Verifica se o token do bot ainda está válido ANTES de abrir a confirmação —
     // evita descobrir um token revogado/bloqueado só depois de já ter começado o
@@ -1332,7 +1353,7 @@ useEffect(() => {
       if ((selectedList.leads_count ?? 0) === 0) { toast('A lista selecionada está vazia', 'err'); return }
     }
 
-    if (form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
+    if (!form.probeOnly && form.fileType !== 'text' && !form.fileUrl) { toast('Capture ou informe um file_id', 'err'); return }
     setLoading(true)
     setLaunchEta(null)
     try {
@@ -1507,7 +1528,13 @@ useEffect(() => {
                 </div>
                 <div>
                   <label className="label">Tipo de mensagem</label>
-                  <select className="select" value={form.fileType} onChange={e => handleFileTypeChange(e.target.value)}>
+                  <select
+                    className="select"
+                    value={form.fileType}
+                    onChange={e => handleFileTypeChange(e.target.value)}
+                    disabled={form.probeOnly}
+                    title={form.probeOnly ? 'Não se aplica — "Só verificar" não envia mensagem nenhuma' : undefined}
+                  >
                     <option value="text">Texto</option>
                     <option value="photo">Foto</option>
                     <option value="video">Vídeo</option>
@@ -1526,13 +1553,36 @@ useEffect(() => {
                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>
                     <strong style={{ color: 'var(--text)' }}>{blockedCount.toLocaleString('pt-BR')}</strong> contatos bloqueados
                   </span>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={startReengageDraft}>
-                    Montar disparo de reengajamento
-                  </button>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Não envia nenhuma mensagem — só confirma quem ainda tem o bot bloqueado, sem gastar a advertência obrigatória de aposta à toa"
+                      onClick={startProbeDraft}
+                    >
+                      Só verificar (sem enviar)
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={startReengageDraft}>
+                      Montar disparo de reengajamento
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
 
+            {form.probeOnly ? (
+              <div className="card" style={{ background: 'var(--bg2)' }}>
+                <div className="card-title">Só verificar (sem enviar)</div>
+                <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.6, margin: 0 }}>
+                  Nenhuma mensagem será entregue — o disparo só confirma, contato por contato,
+                  se o bot ainda está bloqueado. Quem responder com sucesso (desbloqueou) volta
+                  automaticamente pro status anterior; quem continuar bloqueado não é alterado.
+                </p>
+                <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={startReengageDraft}>
+                  Prefiro montar um reengajamento de verdade
+                </button>
+              </div>
+            ) : (
             <div className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <span className="card-title" style={{ marginBottom: 0 }}>{form.fileType === 'text' ? 'Mensagem' : 'Legenda'}</span>
@@ -1581,6 +1631,7 @@ useEffect(() => {
                 ))
               }
             </div>
+            )}
 
             {/* Card de leads */}
             <div className="card" style={{ padding: '16px 20px' }}>
@@ -1709,12 +1760,15 @@ useEffect(() => {
                 )}
               </div>
 
+              {!form.probeOnly && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, cursor: 'pointer', fontSize: 13 }}>
                 <input type="checkbox" checked={trackClicks} onChange={e => setTrackClicks(e.target.checked)} />
                 Rastrear cliques nos botões
                 <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
               </label>
+              )}
 
+              {!form.probeOnly && (
               <button
                 type="button"
                 className="btn btn-ghost w-full"
@@ -1724,36 +1778,40 @@ useEffect(() => {
               >
                 Testar variantes (A/B)
               </button>
+              )}
 
               <button type="button" className="btn btn-primary w-full" style={{ justifyContent: 'center', padding: '10px 16px', fontSize: 14 }} disabled={loading || hasBlockingErrors || checkingBotHealth} onClick={openConfirm}>
-                {loading ? 'Enfileirando...' : checkingBotHealth ? 'Verificando bot...' : <><Send size={14} /> Disparar agora</>}
+                {loading ? 'Enfileirando...' : checkingBotHealth ? 'Verificando bot...' : <><Send size={14} /> {form.probeOnly ? 'Verificar agora' : 'Disparar agora'}</>}
               </button>
 
               {confirmOpen && (
                 <ConfirmLaunchModal
-                  title="Confirmar disparo"
-                  confirmLabel={<><Send size={14} /> Disparar agora</>}
+                  title={form.probeOnly ? 'Confirmar verificação (sem envio)' : 'Confirmar disparo'}
+                  confirmLabel={<><Send size={14} /> {form.probeOnly ? 'Verificar agora' : 'Disparar agora'}</>}
                   confirming={loading}
                   onConfirm={confirmAndSubmit}
                   onClose={() => setConfirmOpen(false)}
                   warning={botHealthWarning}
                   rows={[
                     { label: 'Bot', value: selectedBot ? `${selectedBot.name}${selectedBot.username ? ` (@${selectedBot.username})` : ''}` : '—' },
-                    { label: 'Tipo de mensagem', value: FILE_TYPE_LABEL[form.fileType] || form.fileType },
+                    ...(form.probeOnly
+                      ? [{ label: 'Modo', value: 'Só verificar — nenhuma mensagem será enviada' }]
+                      : [{ label: 'Tipo de mensagem', value: FILE_TYPE_LABEL[form.fileType] || form.fileType }]),
                     leadsSource === 'list'
                       ? { label: 'Base de leads', value: `Lista "${selectedList?.name || '—'}" · ${(selectedList?.leads_count ?? 0).toLocaleString('pt-BR')} leads` }
                       : { label: 'Base de leads', value: `Contatos · ${contactsTotal != null ? contactsTotal.toLocaleString('pt-BR') : '—'} leads${contactStatuses.length > 0 ? ` (${contactStatuses.join(', ')})` : ''}` },
                     { label: 'Velocidade', value: `${ratePerSecond} msg/s` },
-                    { label: 'Rastrear cliques', value: trackClicks ? 'Sim' : 'Não' },
+                    ...(form.probeOnly ? [] : [{ label: 'Rastrear cliques', value: trackClicks ? 'Sim' : 'Não' }]),
                   ]}
                 >
-                  <ComplianceWarning findings={complianceFindings} compact />
+                  {!form.probeOnly && <ComplianceWarning findings={complianceFindings} compact />}
                 </ConfirmLaunchModal>
               )}
             </div>
           </div>
 
-          {/* Coluna direita — Prévia + Teste */}
+          {/* Coluna direita — Prévia + Teste (não faz sentido em "Só verificar": nada é enviado) */}
+          {!form.probeOnly && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="card">
               <div className="card-title">Prévia</div>
@@ -1774,6 +1832,7 @@ useEffect(() => {
             />
             {formTouched && formErrors.fileUrl && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.fileUrl}</div>}
           </div>
+          )}
         </div>
       )}
 
