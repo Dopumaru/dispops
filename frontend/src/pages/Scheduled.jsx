@@ -565,7 +565,7 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
 
   return createPortal(
     <div className="modal-backdrop">
-      <div className="modal" style={{ maxWidth: 580, width: '100%' }}>
+      <div className="modal" style={{ maxWidth: 860, width: '100%' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Pencil size={15} color="var(--accent)" />
@@ -601,22 +601,17 @@ function EditMessageModal({ schedule, bots, onClose, onSave, toast }) {
             {buttons.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--muted2)', marginBottom: 8 }}>Nenhum botão</div>
             ) : buttons.map((b, i) => (
-              // Modal com metade da largura pra prévia (ver maxWidth acima) — o link
-              // numa linha própria, em vez de dividir espaço com texto/tipo na mesma
-              // linha, evita ele ficar espremido a ponto de não dar pra ler/editar.
-              <div key={i} style={{ marginBottom: 8, padding: 8, background: 'var(--bg3)', borderRadius: 8 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 76px 28px', gap: 5, marginBottom: 6 }}>
-                  <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
-                  <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
-                    <option value="url">URL</option>
-                    <option value="start">START</option>
-                  </select>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 6px' }}><X size={11} /></button>
-                </div>
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 76px 1fr 28px', gap: 5, marginBottom: 6 }}>
+                <input className="input" placeholder="Texto" value={b.text} onChange={e => setBtn(i, 'text', e.target.value)} />
+                <select className="select" value={b.type} onChange={e => setBtn(i, 'type', e.target.value)}>
+                  <option value="url">URL</option>
+                  <option value="start">START</option>
+                </select>
                 {b.type === 'url'
                   ? <LinkUrlInput botId={schedule.bot_id} value={b.value} onChange={v => setBtn(i, 'value', v)} />
                   : <input className="input" placeholder="param" value={b.value} onChange={e => setBtn(i, 'value', e.target.value)} />
                 }
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeBtn(i)} style={{ padding: '0 6px' }}><X size={11} /></button>
               </div>
             ))}
 
