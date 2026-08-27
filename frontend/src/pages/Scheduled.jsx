@@ -974,19 +974,19 @@ function ScheduleCalendar({
               background: isToday ? 'rgba(59,130,246,0.08)' : 'var(--bg1)',
               border: isToday ? '1px solid rgba(59,130,246,0.35)' : '1px solid var(--border)',
               borderRadius: 14,
-              padding: 14,
+              padding: 10,
               minHeight: 120,
               opacity: isPast ? 0.55 : 1,
               transition: 'opacity 0.15s',
             }}>
               {/* Header do dia */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                 <div style={{
-                  width: 30, height: 30, borderRadius: '50%',
+                  width: 26, height: 26, borderRadius: '50%',
                   background: isToday ? 'var(--accent)' : 'transparent',
                   color: isToday ? '#fff' : 'var(--text)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 15, fontWeight: 700,
+                  fontSize: 14, fontWeight: 700,
                 }}>{day.getDate()}</div>
                 <span style={{ fontSize: 12, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.06em', fontWeight: 600 }}>
                   {CAL_DOWS[day.getDay()]}
@@ -997,28 +997,37 @@ function ScheduleCalendar({
               {dayEvs.length === 0
                 ? <div style={{ fontSize: 12, color: 'var(--muted2)', textAlign: 'center', paddingTop: 12 }}>—</div>
                 : dayEvs.map(s => (
+                  // Hora e nome numa linha só (em vez de duas) — num dia cheio (comum,
+                  // vários bots com várias lives por dia) isso quase dobra quantos
+                  // cartões cabem na tela sem precisar rolar, reduzindo altura de
+                  // ~56px pra ~28px por cartão. O texto completo ainda dá pra ver no
+                  // hover (title) e no painel de detalhe ao clicar.
                   <div
                     key={s.id}
                     onClick={() => setCalSelected(calSelected === s.id ? null : s.id)}
                     style={{
                       ...calChipStyle(s),
-                      borderRadius: 9,
-                      padding: '8px 10px',
-                      marginBottom: 7,
+                      borderRadius: 7,
+                      padding: '5px 8px',
+                      marginBottom: 4,
                       cursor: 'pointer',
-                      fontSize: 13,
+                      fontSize: 12,
                       fontWeight: s._projected ? 400 : 700,
                       outline: calSelected === s.id ? '2px solid white' : 'none',
                       outlineOffset: 1,
                       boxShadow: s._projected ? 'none' : '0 3px 8px rgba(0,0,0,0.45)',
                       transition: 'transform 0.1s',
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      gap: 6,
+                      overflow: 'hidden',
                     }}
                     onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)' }}
                     onMouseLeave={e => { e.currentTarget.style.transform = 'translateY(0)' }}
                     title={s._projected ? `${s.label} (previsto)` : s.label}
                   >
-                    <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 2, opacity: 0.85 }}>{fmt2(s.scheduled_at)}</div>
-                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</div>
+                    <span style={{ fontWeight: 700, opacity: 0.85, flexShrink: 0 }}>{fmt2(s.scheduled_at)}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</span>
                   </div>
                 ))
               }
