@@ -10,6 +10,7 @@ import { ConfirmLaunchModal } from '../components/ConfirmLaunchModal'
 import { ComplianceWarning, useComplianceFindings, DisclaimerAutoAttachNotice } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { MessagePreview } from '../components/MessagePreview'
+import { DateInput } from '../components/DateInput'
 import { getBotColor } from '../lib/botColor'
 import { TableSkeleton } from '../components/TableSkeleton'
 
@@ -1726,7 +1727,7 @@ export function Scheduled({ toast, registerNew }) {
                     </div>
                     <div className="form-group">
                       <label className="label">Repetir até</label>
-                      <input className="input" type="date" lang="pt-BR" value={form.recurrenceEndDate} onChange={e => setF('recurrenceEndDate', e.target.value)} />
+                      <DateInput value={form.recurrenceEndDate} onChange={v => setF('recurrenceEndDate', v)} />
                     </div>
                   </div>
 
@@ -1902,15 +1903,15 @@ export function Scheduled({ toast, registerNew }) {
                     onChange={e => setHistorySearch(e.target.value)}
                     style={{ maxWidth: 260 }}
                   />
-                  <input
-                    className="input" type="date" value={historyDateFrom} lang="pt-BR"
-                    onChange={e => setHistoryDateFrom(e.target.value)}
+                  <DateInput
+                    value={historyDateFrom}
+                    onChange={setHistoryDateFrom}
                     style={{ maxWidth: 160 }}
                     title="De"
                   />
-                  <input
-                    className="input" type="date" value={historyDateTo} lang="pt-BR"
-                    onChange={e => setHistoryDateTo(e.target.value)}
+                  <DateInput
+                    value={historyDateTo}
+                    onChange={setHistoryDateTo}
                     style={{ maxWidth: 160 }}
                     title="Até"
                   />
