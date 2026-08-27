@@ -14,6 +14,8 @@ import { MsgEditor } from '../components/MessageEditor'
 import { ComplianceWarning, useComplianceFindings } from '../components/ComplianceWarning'
 import { LinkUrlInput } from '../components/LinkUrlInput'
 import { TableSkeleton } from '../components/TableSkeleton'
+import { MessagePreview } from '../components/MessagePreview'
+import { DateInput } from '../components/DateInput'
 import { SettingCard, TextInput, SectionTitle, GRID_STYLE, Toggle, requestNotificationPermission } from './Settings'
 
 const MOD_ALERTS_POLL_MS = 8000
@@ -412,7 +414,7 @@ function NewGroupScheduleForm({ bots, groups, toast, onDone, onCancel }) {
               </div>
               <div className="form-group" style={{ flex: '1 1 160px' }}>
                 <label className="label">Repetir até (opcional)</label>
-                <input className="input" type="date" value={form.recurrenceEndDate} onChange={e => setForm(f => ({ ...f, recurrenceEndDate: e.target.value }))} />
+                <DateInput value={form.recurrenceEndDate} onChange={v => setForm(f => ({ ...f, recurrenceEndDate: v }))} />
               </div>
             </div>
 
@@ -813,7 +815,17 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
               ))
             }
 
-            <button className="btn btn-primary" disabled={sending} type="submit" style={{ marginTop: 16 }}>
+            <div style={{ marginTop: 16 }}>
+              <MessagePreview
+                type={form.fileType}
+                message={form.message}
+                buttons={buttons}
+                fileUrl={form.fileUrl}
+                botUsername={bots.find(b => b.id === form.botId)?.username}
+              />
+            </div>
+
+            <button className="btn btn-primary" disabled={sending} type="submit">
               {sending ? 'Enviando...' : <><Send size={14} /> Enviar agora</>}
             </button>
           </form>
