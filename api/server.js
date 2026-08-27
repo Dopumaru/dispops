@@ -3246,7 +3246,7 @@ app.post('/api/moderation/bots', requireModAuth, async (req, res) => {
       // formato quando serializado como string; um array JS cru vira uma
       // query string malformada que o Telegram ignora silenciosamente,
       // caindo pro padrão sem chat_member (sem erro nenhum pra avisar).
-      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: JSON.stringify(['message', 'chat_member', 'callback_query']) })
+      await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: webhookSecret, allowed_updates: JSON.stringify(['message', 'edited_message', 'chat_member', 'callback_query']) })
     } catch (webhookErr) {
       // Sem o webhook registrado no Telegram, esse bot nunca vai receber updates —
       // não faz sentido deixar um cadastro "fantasma" no banco, então desfaz.
@@ -3277,7 +3277,7 @@ app.post('/api/moderation/bots/:id/refresh-webhook', requireModAuth, async (req,
     const tgBot = new TelegramBot(modBot.token, { polling: false })
     // allowed_updates precisa ser string JSON, não array JS puro — ver
     // comentário equivalente no cadastro de bot novo, acima.
-    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: JSON.stringify(['message', 'chat_member', 'callback_query']) })
+    await tgBot.setWebHook(`${PUBLIC_BASE_URL}/webhook/moderation/${modBot.id}`, { secret_token: modBot.webhook_secret, allowed_updates: JSON.stringify(['message', 'edited_message', 'chat_member', 'callback_query']) })
 
     log.ok('API', 'Webhook de moderação atualizado', { username: '@' + (modBot.username || '?') })
     return res.json({ ok: true })
@@ -3888,7 +3888,17 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       return
     }
 
-    const msg = req.body?.message
+    // edited_message tem exatamente o mesmo formato de message (chat, from,
+    // text/caption, photo, entities) — só ganha "edit_date" a mais — então
+    // todo o resto do handler funciona idêntico pros dois. Necessário
+    // porque golpista pode mandar mensagem inocente, passar pela moderação,
+    // e EDITAR depois pra inserir o golpe de verdade; sem tratar esse
+    // evento, essa edição nunca seria vista (ver allowed_updates no
+    // setWebHook, que precisa incluir 'edited_message' pro Telegram
+    // sequer mandar isso — bots cadastrados antes dessa mudança só passam
+    // a receber depois de "Atualizar webhook" na tela de Bots de moderação).
+    const isEditedMessage = !!req.body?.edited_message
+    const msg = req.body?.message || req.body?.edited_message
     const isPhoto = Array.isArray(msg?.photo) && msg.photo.length > 0
     const photoFileId = isPhoto ? msg.photo[msg.photo.length - 1].file_id : null
     if (!msg || !msg.chat?.id || (!msg.text && !isPhoto)) return
@@ -4044,7 +4054,7 @@ app.post('/webhook/moderation/:modBotId', async (req, res) => {
       messageLink,
       autoDeleted:    deleted,
     })
-    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: displayWord, origem: isPhoto ? 'imagem' : 'texto', apagada: deleted })
+    log.warn('API', 'Palavra proibida detectada', { grupo: group.title || group.chat_id, palavra: displayWord, origem: isPhoto ? 'imagem' : 'texto', apagada: deleted, editada: isEditedMessage })
 
     // Um mesmo bot de moderação pode cuidar de vários grupos, e um mesmo
     // destinatário pode receber aviso de mais de um grupo — por isso o
