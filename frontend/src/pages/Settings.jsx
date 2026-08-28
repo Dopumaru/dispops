@@ -123,8 +123,11 @@ export function Settings({ settings, updateSetting }) {
   return (
     <div className="page">
       {showDeskPetPanel && <DeskPetPanel onClose={() => setShowDeskPetPanel(false)} />}
-      <div className="section-header">
-        <div className="section-title">Configurações do sistema</div>
+      <div className="page-header">
+        <div className="page-header-left">
+          <div className="page-title">Configurações</div>
+          <div className="page-sub">Preferências do sistema, DeskPet e disparos</div>
+        </div>
       </div>
 
       <div style={{ marginTop: 4 }}>

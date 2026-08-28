@@ -180,7 +180,7 @@ export default function App() {
             style={{ gap: 6 }}
             title={view === 'ops' ? 'Ir para DisparosAdm (grupos e moderação)' : 'Voltar pra DisparosOps'}
           >
-            <ArrowLeftRight size={13} /> {view === 'ops' ? 'Administração' : 'Operações'}
+            <ArrowLeftRight size={13} /> <span className="topbar-btn-label">{view === 'ops' ? 'Administração' : 'Operações'}</span>
           </button>
           {view === 'ops' && activeCampaigns > 0 && (
             <button className="topbar-campaign-badge"
@@ -206,7 +206,7 @@ export default function App() {
             <Search size={13} /> <span className="cmdk-hint">Ctrl K</span>
           </button>
           <button className="btn btn-ghost btn-sm" onClick={logout} style={{ gap: 6 }}>
-            <LogOut size={13} /> Sair
+            <LogOut size={13} /> <span className="topbar-btn-label">Sair</span>
           </button>
         </div>
       </header>

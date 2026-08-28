@@ -1208,7 +1208,9 @@ tbody tr:hover td { background: var(--bg2); color: var(--text); }
 
   .topbar-page-label { display: none; }
   .cmdk-hint { display: none; }
-  .topbar-right { gap: 6px; }
+  .topbar-btn-label { display: none; }
+  .topbar-right { gap: 4px; }
+  .topbar-right .btn { padding: 6px; }
 
   .sidebar {
     position: fixed;
