@@ -456,8 +456,6 @@ function AbTestModal({ form, leadsSource, listId, contactStatuses, csvFile, shee
                 value={v.message}
                 onChange={val => updateMessage(i, val)}
                 placeholder="Digite a mensagem desta variante..."
-                botId={form.botId}
-                onSuggestButton={btn => setVariants(vs => vs.map((x, idx) => idx === i && x.buttons.length < 3 ? { ...x, buttons: [...x.buttons, btn] } : x))}
               />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '10px 0 6px' }}>
                 <span style={{ fontSize: 12, color: 'var(--muted)' }}>Botões inline</span>
@@ -1603,8 +1601,6 @@ useEffect(() => {
                 value={form.message}
                 onChange={v => setF('message', v)}
                 placeholder="Digite a mensagem... Use {first_name} para variáveis"
-                botId={form.botId}
-                onSuggestButton={btn => setButtons(b => b.length < 3 ? [...b, btn] : b)}
               />
               {formTouched && formErrors.message && <div style={{ fontSize: 11, color: 'var(--red)', marginTop: 6 }}>{formErrors.message}</div>}
               <ComplianceWarning findings={complianceFindings} compact />

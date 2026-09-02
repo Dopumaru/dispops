@@ -14,7 +14,6 @@ const Scheduled = lazy(() => import('./pages/Scheduled').then(m => ({ default: m
 const Sequences = lazy(() => import('./pages/Sequences').then(m => ({ default: m.Sequences })))
 const Templates = lazy(() => import('./pages/Templates').then(m => ({ default: m.Templates })))
 const Links     = lazy(() => import('./pages/Links').then(m => ({ default: m.Links })))
-const ImageGen  = lazy(() => import('./pages/ImageGen').then(m => ({ default: m.ImageGen })))
 const History   = lazy(() => import('./pages/History').then(m => ({ default: m.History })))
 const Lists     = lazy(() => import('./pages/Lists').then(m => ({ default: m.Lists })))
 const Groups    = lazy(() => import('./pages/Groups').then(m => ({ default: m.Groups })))
@@ -28,7 +27,7 @@ import { useActiveCampaigns } from './hooks/useActiveCampaigns'
 import { useScheduleHealth } from './hooks/useScheduleHealth'
 import { useSettings } from './hooks/useSettings'
 import {
-  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, ImageIcon, SlidersHorizontal, Search, History as HistoryIcon, Link2, Users, ShieldAlert, ArrowLeftRight
+  LayoutDashboard, Bot, Send, Calendar, LogOut, Zap, Menu, X, BookTemplate, Database, GitBranch, SlidersHorizontal, Search, History as HistoryIcon, Link2, Users, ShieldAlert, ArrowLeftRight
 } from 'lucide-react'
 
 const PAGES = [
@@ -40,7 +39,6 @@ const PAGES = [
   { id: 'bots',      label: 'Bots',         icon: Bot },
   { id: 'templates', label: 'Templates',    icon: BookTemplate },
   { id: 'links',     label: 'Links',        icon: Link2 },
-  { id: 'images',    label: 'Imagens',      icon: ImageIcon },
   { id: 'history',   label: 'Histórico',    icon: HistoryIcon },
   { id: 'settings',  label: 'Configurações', icon: SlidersHorizontal },
 ]
@@ -264,7 +262,6 @@ export default function App() {
               {view === 'ops' && page === 'bots'      && <Bots toast={toast} />}
               {view === 'ops' && page === 'templates' && <Templates toast={toast} registerNew={fn => { newActionRef.current = fn }} />}
               {view === 'ops' && page === 'links'     && <Links toast={toast} />}
-              {view === 'ops' && page === 'images'    && <ImageGen toast={toast} />}
               {view === 'ops' && page === 'history'   && <History toast={toast} />}
               {view === 'ops' && page === 'settings'  && <Settings settings={settings} updateSetting={updateSetting} />}
               {view === 'adm' && <Groups toast={toast} activeTab={admTab} hideTabs settings={settings} updateSetting={updateSetting} />}

@@ -124,13 +124,6 @@ export const api = {
   submitSinucaScore: (score) => req('POST', '/api/sinuca/score', { score }),
   getOverallLeaderboard: () => req('GET', '/api/minigames/overall'),
 
-  // IA — geração de copy
-  generateCopy: (prompt, botId) => req('POST', '/api/generate-copy', { prompt, botId }),
-  getCopyUsage: () => req('GET', '/api/generate-copy/usage'),
-  generateImage: (form) => req('POST', '/api/generate-image', form, true),
-  getImageUsage: () => req('GET', '/api/generate-image/usage'),
-  updateBotPersona: (id, ai_persona) => req('PATCH', `/api/bots/${id}`, { ai_persona }),
-
   // Templates
   listTemplates:  (botId)  => req('GET',    `/api/templates${botId ? `?botId=${encodeURIComponent(botId)}` : ''}`),
   saveTemplate:   (data)   => req('POST',   '/api/templates', data),

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import { Eye, X, Image, Video, Mic, FileText, Send, Upload, Sparkles, Loader } from 'lucide-react'
+import { Eye, X, Image, Video, Mic, FileText, Send, Upload } from 'lucide-react'
 import { validateTelegramHtml } from '../lib/htmlValidator'
 import { api } from '../lib/api'
 import { lazy, Suspense } from 'react'
@@ -77,80 +77,6 @@ function EmojiPicker({ anchorRef, onSelect, onClose }) {
   )
 }
 
-// ── AiCopyModal ───────────────────────────────────────────────────────────────
-function AiCopyModal({ onInsert, onClose, botId = null }) {
-  const [prompt, setPrompt]   = useState('')
-  const [loading, setLoading] = useState(false)
-  const [error, setError]     = useState(null)
-  const [usage, setUsage]     = useState(null)
-  const [cachedNotice, setCachedNotice] = useState(false)
-
-  useEffect(() => {
-    api.getCopyUsage().then(setUsage).catch(() => {})
-  }, [])
-
-  async function handleGenerate() {
-    if (!prompt.trim() || loading) return
-    setLoading(true); setError(null); setCachedNotice(false)
-    try {
-      const r = await api.generateCopy(prompt.trim(), botId)
-      onInsert(r.text, r.buttons || [])
-      if (r.usage) setUsage(r.usage)
-      if (r.cached) {
-        // Mesmo prompt (+ mesma persona do bot) gerado há pouco — reaproveita
-        // a resposta em vez de gastar crédito de IA de novo. Mostra por um
-        // instante antes de fechar, pra deixar isso visível ao usuário.
-        setCachedNotice(true)
-        setTimeout(onClose, 900)
-      } else {
-        onClose()
-      }
-    } catch (e) {
-      setError(e.message || 'Erro ao gerar copy')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return createPortal(
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
-      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 12, width: '100%', maxWidth: 440, padding: 16, boxShadow: '0 12px 40px rgba(0,0,0,0.5)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
-            <Sparkles size={14} color="var(--accent)" /> Gerar copy com IA
-            {usage && (
-              <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', marginLeft: 4 }}>
-                ({usage.used} {usage.used === 1 ? 'geração' : 'gerações'} hoje)
-              </span>
-            )}
-          </div>
-          <button type="button" onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
-            <X size={16} />
-          </button>
-        </div>
-        <textarea
-          value={prompt}
-          onChange={e => setPrompt(e.target.value)}
-          placeholder="Ex: mensagem chamando para live às 20h com bônus de boas-vindas, tom animado"
-          autoFocus
-          style={{ width: '100%', minHeight: 80, padding: '8px 10px', background: 'var(--bg3)', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--text)', fontSize: 13, lineHeight: 1.5, outline: 'none', fontFamily: 'var(--font)', resize: 'vertical', boxSizing: 'border-box' }}
-        />
-        {error && <div style={{ fontSize: 12, color: 'var(--danger, #f66)', marginTop: 6 }}>{error}</div>}
-        {cachedNotice && <div style={{ fontSize: 12, color: 'var(--green, #4ade80)', marginTop: 6 }}>⚡ Mesmo pedido de há pouco — reaproveitando resultado sem gastar crédito de IA</div>}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-          <button type="button" onClick={onClose} className="btn btn-ghost btn-sm">Cancelar</button>
-          <button type="button" onClick={handleGenerate} disabled={loading || !prompt.trim()} className="btn btn-primary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {loading ? <Loader size={13} className="spin" /> : <Sparkles size={13} />}
-            {loading ? 'Gerando...' : 'Gerar'}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body
-  )
-}
-
 // ── Conversão entre o HTML do Telegram (formato que guardamos/enviamos) e o
 // HTML de exibição do editor (contentEditable) ────────────────────────────
 
@@ -217,11 +143,10 @@ function editorHtmlToTelegram(rootEl) {
 // que exibe negrito/itálico/etc. de verdade, e os botões da barra usam
 // document.execCommand (que já resolve corretamente o toggle on/off, sem
 // empilhar tag em cima de tag ao clicar várias vezes).
-export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId = null, onSuggestButton = null }) {
+export function MsgEditor({ value, onChange, placeholder, minHeight = 120 }) {
   const editorRef  = useRef()
   const lastEmittedRef = useRef(null) // última string que NÓS emitimos via onChange
   const [showEmoji, setShowEmoji] = useState(false)
-  const [showAiModal, setShowAiModal] = useState(false)
   const [isEmpty, setIsEmpty] = useState(!value)
   const [activeFormats, setActiveFormats] = useState({})
   const emojiBtnRef = useRef()
@@ -234,7 +159,7 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
   }, [value])
 
   // Sincroniza o conteúdo exibido só quando o value mudou por fora (troca de
-  // template, IA, reset de formulário...) — nunca durante a digitação normal,
+  // template, reset de formulário...) — nunca durante a digitação normal,
   // senão o cursor "pula" toda hora.
   useEffect(() => {
     const el = editorRef.current
@@ -382,24 +307,6 @@ export function MsgEditor({ value, onChange, placeholder, minHeight = 120, botId
           </button>
 
           {showEmoji && <EmojiPicker anchorRef={emojiBtnRef} onSelect={insertEmoji} onClose={() => setShowEmoji(false)} />}
-
-          <div style={{ width: 1, background: 'var(--border)', margin: '2px 4px' }} />
-
-          <button type="button" title="Gerar copy com IA"
-            onMouseDown={e => { e.preventDefault(); setShowAiModal(true) }}
-            style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'transparent', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', color: 'var(--accent)', fontSize: 11, fontWeight: 600, transition: 'all 0.1s' }}
-            onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg2)' }}
-            onMouseLeave={e => { e.currentTarget.style.background = 'transparent' }}>
-            <Sparkles size={12} /> IA
-          </button>
-
-          {showAiModal && (
-            <AiCopyModal
-              botId={botId}
-              onInsert={(text, buttons) => { onChange(text); if (buttons?.length && onSuggestButton) buttons.forEach(onSuggestButton) }}
-              onClose={() => setShowAiModal(false)}
-            />
-          )}
         </div>
 
         <div style={{ position: 'relative' }}>
