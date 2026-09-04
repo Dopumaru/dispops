@@ -24,10 +24,15 @@ export function Login({ onLogin }) {
     <div style={{
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       height: '100vh', background: 'var(--bg)',
+      backgroundImage: `
+        radial-gradient(900px 500px at 12% -10%, rgba(59,126,255,0.16), transparent 60%),
+        radial-gradient(700px 420px at 90% 100%, rgba(34,211,160,0.10), transparent 55%)
+      `,
+      backgroundRepeat: 'no-repeat',
     }}>
-      <div style={{ width: 340 }}>
+      <div className="card" style={{ width: 340, padding: 32 }}>
         {/* Logo */}
-        <div style={{ textAlign: 'center', marginBottom: 40 }}>
+        <div style={{ textAlign: 'center', marginBottom: 32 }}>
           <div style={{
             display: 'inline-flex', alignItems: 'center', gap: 10,
             fontSize: 20, fontWeight: 800, letterSpacing: '-0.5px',

@@ -13,9 +13,6 @@ export function Bots({ toast }) {
   const [name, setName]           = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
   const [color, setColor]             = useState('')
-  const [aiPersona, setAiPersona]     = useState('')
-  const [aiKnowledge, setAiKnowledge] = useState('')
-  const [aiMaxParagraphs, setAiMaxParagraphs] = useState('')
   const [trackingDomain, setTrackingDomain]   = useState('')
   const [loading, setLoading]     = useState(false)
   const [releasing, setReleasing] = useState(null)
@@ -32,7 +29,7 @@ export function Bots({ toast }) {
   }
 
   function openCreate() {
-    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setAiPersona(''); setTrackingDomain(''); setModal(true)
+    setEditTarget(null); setToken(''); setName(''); setWorkspaceId(''); setColor(''); setTrackingDomain(''); setModal(true)
   }
 
   function openEdit(bot) {
@@ -40,9 +37,6 @@ export function Bots({ toast }) {
     setName(bot.name || '')
     setWorkspaceId(bot.workspace_id ? String(bot.workspace_id) : '')
     setColor(bot.color || '')
-    setAiPersona(bot.ai_persona || '')
-    setAiKnowledge(bot.ai_knowledge || '')
-    setAiMaxParagraphs(bot.ai_max_paragraphs ? String(bot.ai_max_paragraphs) : '')
     setTrackingDomain(bot.tracking_domain || '')
     setModal(true)
   }
@@ -63,7 +57,7 @@ export function Bots({ toast }) {
     e.preventDefault()
     setLoading(true)
     try {
-      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, ai_persona: aiPersona || null, ai_knowledge: aiKnowledge || null, ai_max_paragraphs: aiMaxParagraphs ? parseInt(aiMaxParagraphs) : null, tracking_domain: trackingDomain.trim() || null })
+      await api.updateBot(editTarget.id, { name, workspace_id: workspaceId ? parseInt(workspaceId) : null, color: color || null, tracking_domain: trackingDomain.trim() || null })
       toast('Bot atualizado', 'ok')
       setModal(false); setEditTarget(null)
       load()
@@ -272,60 +266,6 @@ export function Bots({ toast }) {
                     />
                     <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
                       Domínio próprio usado nos links de rastreamento de clique deste bot (aparece pro lead ao clicar em botões). Se vazio, usa o domínio padrão do sistema.
-                    </div>
-                  </div>
-                )}
-                {editTarget && (
-                  <div className="form-group">
-                    <label className="label">
-                      Persona da IA <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
-                    </label>
-                    <textarea
-                      className="input"
-                      placeholder="Ex: tom animado, urgência, gírias de apostador, emojis de fogo e dinheiro"
-                      value={aiPersona}
-                      onChange={e => setAiPersona(e.target.value)}
-                      style={{ minHeight: 70, resize: 'vertical', fontFamily: 'var(--font)' }}
-                    />
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-                      Define o tom/estilo que a IA usa ao gerar copy para este bot
-                    </div>
-                  </div>
-                )}
-                {editTarget && (
-                  <div className="form-group">
-                    <label className="label">
-                      Base de conhecimento <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
-                    </label>
-                    <textarea
-                      className="input"
-                      placeholder="Ex: nome do jogo é Aviator, bônus de boas-vindas 100% até R$500, saque mínimo R$50, site oficial X"
-                      value={aiKnowledge}
-                      onChange={e => setAiKnowledge(e.target.value)}
-                      style={{ minHeight: 100, resize: 'vertical', fontFamily: 'var(--font)' }}
-                    />
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-                      Fatos e informações que a IA deve usar corretamente (nomes, valores, regras) — evita invenções
-                    </div>
-                  </div>
-                )}
-                {editTarget && (
-                  <div className="form-group">
-                    <label className="label">
-                      Limite de parágrafos <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(opcional)</span>
-                    </label>
-                    <input
-                      className="input"
-                      type="number"
-                      min="1"
-                      max="10"
-                      placeholder="Ex: 2"
-                      value={aiMaxParagraphs}
-                      onChange={e => setAiMaxParagraphs(e.target.value)}
-                      style={{ maxWidth: 100 }}
-                    />
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
-                      Máximo de parágrafos que a IA pode usar ao gerar copy para este bot
                     </div>
                   </div>
                 )}

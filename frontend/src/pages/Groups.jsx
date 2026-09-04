@@ -351,7 +351,7 @@ function NewGroupScheduleForm({ bots, groups, toast, onDone, onCancel }) {
 
         <div className="form-group">
           <label className="label">Mensagem{form.fileType !== 'text' ? ' (legenda)' : ''}</label>
-          <MsgEditor value={form.message} onChange={v => setForm(f => ({ ...f, message: v }))} botId={form.botId} />
+          <MsgEditor value={form.message} onChange={v => setForm(f => ({ ...f, message: v }))} />
           <ComplianceWarning findings={complianceFindings} compact />
         </div>
 
@@ -796,7 +796,7 @@ export function Groups({ toast, activeTab, hideTabs, settings, updateSetting }) 
 
             <div className="form-group">
               <label className="label">Mensagem{form.fileType !== 'text' ? ' (legenda)' : ''}</label>
-              <MsgEditor value={form.message} onChange={v => setForm(f => ({ ...f, message: v }))} botId={form.botId} />
+              <MsgEditor value={form.message} onChange={v => setForm(f => ({ ...f, message: v }))} />
               <ComplianceWarning findings={complianceFindings} compact />
             </div>
 

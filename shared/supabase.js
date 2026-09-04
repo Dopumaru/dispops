@@ -40,13 +40,13 @@ async function listBots() {
   if (!enabled()) return [];
   let { data, error } = await db()
     .from("dops_bots")
-    .select("id, name, token, username, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, tracking_domain, created_at")
+    .select("id, name, token, username, workspace_id, color, tracking_domain, created_at")
     .order("created_at", { ascending: true });
   if (error?.code === "42703") {
     // tracking_domain ainda não existe no banco (migration não rodou) — busca sem ela.
     ({ data, error } = await db()
       .from("dops_bots")
-      .select("id, name, token, username, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, created_at")
+      .select("id, name, token, username, workspace_id, color, created_at")
       .order("created_at", { ascending: true }));
   }
   if (error) throw error;
@@ -85,15 +85,12 @@ async function createBot({ name, token, username, workspace_id }) {
   return data;
 }
 
-async function updateBot(id, { name, workspace_id, color, ai_persona, ai_knowledge, ai_max_paragraphs, tracking_domain }) {
+async function updateBot(id, { name, workspace_id, color, tracking_domain }) {
   if (!enabled()) return null;
   const updates = {}
   if (name !== undefined) updates.name = name
   if (workspace_id !== undefined) updates.workspace_id = workspace_id || null
   if (color !== undefined) updates.color = color || null
-  if (ai_persona !== undefined) updates.ai_persona = ai_persona || null
-  if (ai_knowledge !== undefined) updates.ai_knowledge = ai_knowledge || null
-  if (ai_max_paragraphs !== undefined) updates.ai_max_paragraphs = ai_max_paragraphs || null
   if (tracking_domain !== undefined) updates.tracking_domain = tracking_domain || null
 
   const attempt = (payload) => db()
@@ -105,9 +102,9 @@ async function updateBot(id, { name, workspace_id, color, ai_persona, ai_knowled
 
   let { data, error } = await attempt(updates)
   if (error?.code === "42703") {
-    // Alguma coluna opcional (as de IA foram adicionadas depois) ainda não
-    // existe no banco. Em vez de falhar a edição inteira, tenta de novo só
-    // com o essencial — assim nome, workspace e cor sempre são salvos.
+    // Alguma coluna opcional ainda não existe no banco (migration não rodou).
+    // Em vez de falhar a edição inteira, tenta de novo só com o essencial —
+    // assim nome, workspace e cor sempre são salvos.
     console.warn("⚠️ updateBot: coluna ausente no banco, salvando só o essencial:", error.message)
     const safe = {}
     if ("name" in updates) safe.name = updates.name

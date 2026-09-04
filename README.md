@@ -1,10 +1,10 @@
 # DispOps — Plataforma de Disparos em Massa via Telegram
 
-Sistema interno de automação via bots do Telegram: disparo em massa para contatos individuais, disparo para grupos, moderação automática de grupos (detecção de palavra proibida/link/golpe em imagem, com ban/timeout via painel ou pelo próprio Telegram), IA para geração de copy e de imagem, rastreamento de cliques, testes A/B, agendamentos recorrentes e um painel de gestão completo.
+Sistema interno de automação via bots do Telegram: disparo em massa para contatos individuais, disparo para grupos, moderação automática de grupos (detecção de palavra proibida/link/golpe em imagem, com ban/timeout via painel ou pelo próprio Telegram), rastreamento de cliques, testes A/B, agendamentos recorrentes e um painel de gestão completo.
 
 Multi-bot, multi-workspace, com fila de processamento assíncrona e proteção contra rate-limit do Telegram.
 
-O painel é dividido em duas "vistas" alternáveis pelo botão **Administração/Operações** no topo: **DisparosOps** (disparo pra contatos individuais — Dashboard, Disparos, Sequências, Agendamentos, Listas, Bots, Templates, Links, Imagens, Histórico) e **DisparosAdm** (disparo e moderação de grupos do Telegram). Além disso, `/moderacao` é uma URL própria com login separado (ver [Moderação de grupos](#moderação-de-grupos)), pra dar acesso só à moderação sem expor o resto do sistema.
+O painel é dividido em duas "vistas" alternáveis pelo botão **Administração/Operações** no topo: **DisparosOps** (disparo pra contatos individuais — Dashboard, Disparos, Sequências, Agendamentos, Listas, Bots, Templates, Links, Histórico) e **DisparosAdm** (disparo e moderação de grupos do Telegram). Além disso, `/moderacao` é uma URL própria com login separado (ver [Moderação de grupos](#moderação-de-grupos)), pra dar acesso só à moderação sem expor o resto do sistema.
 
 ---
 
@@ -27,8 +27,6 @@ O painel é dividido em duas "vistas" alternáveis pelo botão **Administração
   - [Compliance publicitário (apostas)](#compliance-publicitário-apostas)
   - [Dashboard](#dashboard)
   - [Histórico de ações](#histórico-de-ações)
-  - [IA de copy](#ia-de-copy)
-  - [Geração de imagem](#geração-de-imagem)
   - [Configurações](#configurações)
   - [DeskPet](#deskpet)
 - [Stack técnica](#stack-técnica)
@@ -54,7 +52,7 @@ O painel é dividido em duas "vistas" alternáveis pelo botão **Administração
                       └──────────────┘      └───────────────┘
 ```
 
-- **API** (`api/server.js`) — Express. Autenticação por senha única (mais uma senha separada e opcional só pra moderação, ver [Moderação de grupos](#moderação-de-grupos)), todas as rotas de CRUD, enfileiramento de campanhas, geração de IA, rastreamento de cliques, webhook do bot de moderação.
+- **API** (`api/server.js`) — Express. Autenticação por senha única (mais uma senha separada e opcional só pra moderação, ver [Moderação de grupos](#moderação-de-grupos)), todas as rotas de CRUD, enfileiramento de campanhas, rastreamento de cliques, webhook do bot de moderação.
 - **Worker** (`worker/worker.js`) — processa a fila BullMQ, envia mensagens via API do Telegram, aplica rate-limit adaptativo (AIMD) por bot, roda os crons (agendamentos, purge, testes A/B).
 - **Banco** — Supabase (Postgres). Todas as tabelas prefixadas `dops_*`.
 - **Fila** — Redis + BullMQ. Também usado para locks de bot, contadores em tempo real, cache de rate-limit e o estado efêmero dos blocos de alerta de moderação (ver abaixo).
@@ -139,7 +137,6 @@ Cadastro de tokens de bot do Telegram, com:
 - Vínculo a um `workspace_id` do Supabase (necessário para disparar usando a fonte "Contatos").
 - Cor de identificação visual — usada de forma consistente em todo o sistema (calendário de agendamentos, badges em Links/Templates, prévia de mensagem, histórico de campanhas e de agendamentos). Bots sem cor customizada caem numa paleta determinística por id.
 - Domínio próprio de rastreamento de cliques (ver [Rastreamento de cliques](#rastreamento-de-cliques)).
-- Persona e base de conhecimento de IA por bot (ver [IA de copy](#ia-de-copy)).
 - Liberação manual de trava presa em caso de emergência.
 
 ### Contatos e reengajamento
@@ -185,18 +182,6 @@ Visão geral do dia: enviados, falhas, taxa de sucesso, campanhas e agendamentos
 ### Histórico de ações
 
 Feed cronológico de quem criou, pausou ou cancelou cada campanha, agendamento ou template — agrupado por dia, com cor consistente por pessoa (mesmo hash usado na paleta de bots) e filtros por entidade (campanha/agendamento/template) e por tipo de ação. Depende de cada pessoa ter preenchido o próprio nome em Configurações; sem isso, a ação não fica atribuída a ninguém.
-
-### IA de copy
-
-Geração de mensagem persuasiva via Google Gemini, com fallback automático entre dois provedores:
-1. **AI Studio** (`gemini-flash-latest`) — usado primeiro, melhor qualidade observada.
-2. **Vertex AI** — fallback quando o AI Studio esgota cota/crédito.
-
-Cada bot pode ter persona, base de conhecimento e limite de parágrafos próprios, usados no prompt da IA. A IA pode sugerir botões automaticamente via blocos `[BUTTON: texto | tipo | valor]` no texto gerado.
-
-### Geração de imagem
-
-Geração de imagem via Google Gemini a partir de um prompt em texto, com upload opcional de uma imagem de referência (ex: gerar uma variação de um criativo existente). Uso por período controlado e exibido na própria tela.
 
 ### Configurações
 
@@ -245,7 +230,6 @@ Cada minigame tem recorde salvo localmente e placar por operador (preenchido em 
 | Backend      | Node.js + Express                                |
 | Fila         | BullMQ (Redis)                                   |
 | Banco        | Supabase (Postgres)                              |
-| IA           | Google Gemini (AI Studio + Vertex AI fallback) — texto e imagem |
 | OCR          | Tesseract (`tesseract-ocr` + pacote de idioma `por`), via CLI    |
 | Deploy       | EasyPanel (Docker via Nixpacks)                  |
 | Telegram     | `node-telegram-bot-api`                          |
@@ -279,7 +263,6 @@ Ver `env.example` na raiz do repositório para a lista completa e comentada. Pri
 - **Auth**: `ADMIN_PASSWORD`, `INTERNAL_KEY`, `MOD_ADMIN_PASSWORD` (opcional — sem ela, o login separado de moderação em `/moderacao` fica indisponível)
 - **Redis**: `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`
 - **Supabase**: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`
-- **IA**: `GEMINI_API_KEY` (AI Studio), `GOOGLE_SERVICE_ACCOUNT_JSON` + `GOOGLE_CLOUD_PROJECT` (Vertex, fallback)
 - **Worker**: `WORKER_NAME`, `WORKER_CONCURRENCY`, `CRON_ENABLED` (só `true` em **um** worker), `CRON_INTERVAL_MS`
 - **Rastreamento de cliques**: `PUBLIC_BASE_URL` (URL pública da API — sem ela, o rastreamento fica automaticamente desligado, sem quebrar nada)
 
