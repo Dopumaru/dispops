@@ -5,28 +5,6 @@ Registro do que foi investigado/resolvido em incidentes reais de produção
 na hora. Objetivo: um dev novo (ou você mesmo, meses depois) reconhecer rápido
 o padrão em vez de redescobrir tudo do zero.
 
-## ⚠️ Pendência de segurança em aberto
-
-**Ainda não confirmado se foi aplicado**: revogar os privilégios de `anon` e
-`authenticated` em todas as tabelas `dops_*` no Supabase. Hoje (ou até a
-confirmação em contrário) essas roles têm CRUD completo — e a chave `anon` é
-pública por natureza (vai embutida no frontend). Isso expõe token de bot
-(`dops_bots.token`) e dados de contato a qualquer um que inspecione as
-requisições do navegador.
-
-**Antes de dar acesso a um novo dev ou publicar qualquer coisa nova**, rodar
-no SQL Editor do Supabase e confirmar que só `service_role` tem acesso:
-
-```sql
-select grantee, table_name, privilege_type
-from information_schema.role_table_grants
-where table_schema = 'public' and table_name like 'dops_%'
-  and grantee in ('anon', 'authenticated');
-```
-
-Se retornar linhas, ainda precisa do `REVOKE ALL ... FROM anon, authenticated`
-em cada tabela.
-
 ## "Dispatch bloqueado — bot já em uso" repetindo sem parar
 
 Sintoma: o mesmo `schedule=...` aparece nos logs da API a cada ~30s (intervalo
