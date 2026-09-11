@@ -1,4 +1,29 @@
 // worker/worker.js — worker de disparos para dispops
+//
+// Processo separado da API. O deploy sobe vários workers consumindo a MESMA
+// fila BullMQ para escalar a concorrência, mas apenas UM pode rodar com
+// CRON_ENABLED=true: os crons daqui não são idempotentes entre instâncias, e
+// dois workers cronando ao mesmo tempo geram agendamento duplicado.
+//
+// Seções (cabeçalhos "// ── Nome ──"):
+//   Envio    → AIMD (rate-limit adaptativo), cache de bot, reply markup,
+//              tipos de mídia, envio ao Telegram, erros fatais
+//   Ciclo    → contadores, progresso por milestone, log de início e finalização
+//   Worker   → o processador de job propriamente dito
+//   CRONs    → agendamentos, purge de dados antigos, avanço de teste A/B
+//   Recovery → no boot, fecha campanhas cuja fila desapareceu ("zumbis")
+//
+// Pontos delicados, todos já responsáveis por incidente real:
+//
+//   - A finalização de campanha é quem libera a trava do bot e cria a próxima
+//     ocorrência de uma série recorrente. Se ela não roda até o fim, a série
+//     trava e o bot fica preso. Ver docs/runbook-agendamentos.md.
+//
+//   - O recovery de zumbi já finalizou campanha viva por engano quando o Redis
+//     reiniciou e os jobs delayed sumiram. Mexer ali pede cuidado redobrado.
+//
+//   - O estado do AIMD é por token de bot, compartilhado entre campanhas. Uma
+//     campanha que leva 429 derruba a velocidade de todas as outras daquele bot.
 'use strict'
 
 // ── Validação de variáveis obrigatórias no boot ──────────────────────────────

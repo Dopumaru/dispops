@@ -11,6 +11,8 @@ O painel é dividido em duas "vistas" alternáveis pelo botão **Administração
 ## Sumário
 
 - [Arquitetura](#arquitetura)
+- [Desenvolvimento local](#desenvolvimento-local)
+- [Fluxo de um disparo, ponta a ponta](#fluxo-de-um-disparo-ponta-a-ponta)
 - [Funcionalidades](#funcionalidades)
   - [Disparos](#disparos)
   - [Sequências](#sequências)
@@ -31,8 +33,11 @@ O painel é dividido em duas "vistas" alternáveis pelo botão **Administração
   - [DeskPet](#deskpet)
 - [Stack técnica](#stack-técnica)
 - [Estrutura do repositório](#estrutura-do-repositório)
+- [Onde mexer para tarefas comuns](#onde-mexer-para-tarefas-comuns)
+- [Testes](#testes)
 - [Variáveis de ambiente](#variáveis-de-ambiente)
 - [Deploy](#deploy)
+- [Runbooks](#runbooks)
 - [Limitações conhecidas](#limitações-conhecidas)
 
 ---
@@ -67,6 +72,57 @@ Cada bot só pode ter **uma campanha ativa por vez** — uma trava no Redis (`di
 ### Rate-limit adaptativo
 
 Cada bot tem uma velocidade de envio (msg/s) que se ajusta sozinha: sobe aos poucos enquanto os envios são bem-sucedidos, e recua imediatamente ao detectar erro 429 do Telegram (too many requests). O estado do rate é compartilhado por token de bot, não por campanha.
+
+---
+
+## Desenvolvimento local
+
+**Requisitos**: Node 20.x, um Redis acessível e um projeto Supabase. O sistema não tem modo offline — ele conversa com Redis e Supabase de verdade, inclusive em desenvolvimento.
+
+```bash
+# 1. Dependências (raiz e frontend são dois package.json separados)
+npm install
+cd frontend && npm install && cd ..
+
+# 2. Variáveis de ambiente
+cp env.example .env
+# edite o .env com as credenciais reais
+
+# 3. Subir a API
+node --env-file=.env api/server.js
+
+# 4. Em outro terminal, subir um worker
+node --env-file=.env worker/worker.js
+```
+
+O projeto **não usa a biblioteca `dotenv`** — quem carrega o `.env` é a flag nativa `--env-file` do Node 20+. Em produção as variáveis vêm do painel do EasyPanel, então lá não existe arquivo `.env`.
+
+### Rodando o frontend
+
+O `frontend/src/lib/api.js` chama rotas relativas (`/api/...`) e o Vite **não tem proxy configurado**, então rodar `npm run dev` dentro de `frontend/` sozinho não alcança a API. Duas saídas:
+
+- **Simples, sem hot reload**: `cd frontend && npm run build`. O Express serve `frontend/dist` como estático, então basta abrir a porta da API (3000 por padrão) e rodar o build de novo a cada alteração.
+- **Com hot reload**: adicione um bloco `server.proxy` no `frontend/vite.config.mjs` apontando `/api` para `http://localhost:3000` e use `npm run dev`.
+
+### Cuidado com o CRON em desenvolvimento
+
+Um worker com `CRON_ENABLED=true` apontando para o banco de produção **vai disparar os agendamentos de verdade**, para leads de verdade. Em desenvolvimento, use `CRON_ENABLED=false` ou um projeto Supabase separado.
+
+---
+
+## Fluxo de um disparo, ponta a ponta
+
+O caminho completo entre clicar em "Disparar" e a mensagem chegar no Telegram. Útil pra saber onde colocar o `console.log` quando algo não acontece:
+
+1. **Frontend** (`frontend/src/pages/Campaigns.jsx`) monta um `FormData` com mensagem, botões, arquivo e origem dos leads, e chama `api.createCampaign()`.
+2. **API** (`api/server.js`, seção `── Disparo imediato`) valida o payload e checa a [trava de bot](#trava-de-bot-bot-lock) no Redis, recusando se já houver campanha ativa naquele token.
+3. **API** resolve os leads conforme a origem escolhida (lista salva, contatos, CSV ou planilha), grava a campanha em `dops_campaigns` através de `shared/supabase.js` e enfileira **um job por lead** no BullMQ, em lotes de 10 mil por chamada (`queue.addBulk`).
+4. **Worker** (`worker/worker.js`, seção `── Worker principal`) consome a fila, monta o `reply_markup` dos botões e envia pelo `node-telegram-bot-api`.
+5. **Rate-limit adaptativo** (seção `── AIMD`) ajusta a velocidade por token conforme o Telegram responde. Erro 429 faz recuar na hora.
+6. **Contadores** de enviado/falhou são gravados no Redis a cada mensagem (seção `── Contadores`). É de lá que o painel lê o progresso ao vivo, via SSE em `/api/campaigns/:id/events`.
+7. **Fim da campanha** (seção `── Log/finalização fim de campanha`): o worker consolida os números no Postgres, libera a trava do bot e, se a campanha veio de uma série recorrente, dispara a criação da próxima ocorrência.
+
+Quando alguma dessas etapas trava, o [runbook de incidentes](docs/runbook-infra-incidentes.md) lista os sintomas que já apareceram em produção e o que cada um significa.
 
 ---
 
@@ -252,9 +308,73 @@ frontend/       → aplicação React/Vite
     Groups.jsx  → disparo pra grupos E moderação (vista "DisparosAdm", abas internas)
     ModerationOnly.jsx → tela de login/painel isolada da rota /moderacao
   src/components/ → componentes reutilizáveis (MessageEditor, DeskPet, SinucaGame, LinkUrlInput, CommandPalette, NotificationCenter...)
-  src/hooks/    → hooks compartilhados (useToast, useSettings, useUndoableDelete, useScheduleHealth, useBeforeUnloadWarning...)
-  src/lib/      → utilitários (api.js — wrapper de fetch, telegramLimits.js, botColor.js...)
+  src/hooks/    → hooks compartilhados (useToast, useSettings, useUndoableDelete, useScheduleHealth, useCampaignStatusStream...)
+  src/lib/      → utilitários (api.js — wrapper de fetch, botColor.js, htmlValidator.js, betCompliance.js, sound.js)
+tests/          → suíte automatizada (vitest), ver [Testes](#testes)
+docs/           → runbooks de incidente, ver [Runbooks](#runbooks)
 ```
+
+## Onde mexer para tarefas comuns
+
+Receitas para as alterações mais frequentes, na ordem em que os arquivos devem ser tocados.
+
+### Adicionar um campo novo a uma campanha
+
+1. **Banco**: criar a coluna em `dops_campaigns` pelo SQL Editor do Supabase (ver [Schema do banco](#schema-do-banco-não-está-versionado) abaixo).
+2. `shared/supabase.js`, seção `── Campanhas` — incluir o campo no insert e nos `select` que o retornam.
+3. `api/server.js`, seção `── Disparo imediato` — ler o campo de `req.body` e repassar.
+4. `frontend/src/pages/Campaigns.jsx` — o controle no formulário.
+5. `worker/worker.js` — só se o campo mudar alguma coisa no envio.
+
+### Criar uma rota nova na API
+
+Rotas simples vão direto em `api/server.js`, na seção temática correspondente. Conjuntos maiores viram um router isolado em `api/routes/` (veja `templates.js` como modelo, incluindo o padrão de fábrica que recebe `{ db, log, requireAuth }` por injeção).
+
+Sempre: proteger com `requireAuth`, responder no formato `{ ok: true, ... }` / `{ ok: false, error }`, e adicionar o método correspondente em `frontend/src/lib/api.js`.
+
+### Adicionar uma página nova no frontend
+
+1. Criar `frontend/src/pages/MinhaPagina.jsx` exportando um componente nomeado.
+2. `frontend/src/App.jsx` — importar com `lazy()` junto das outras páginas.
+3. `frontend/src/App.jsx` — adicionar uma entrada `{ id, label, icon }` no array `PAGES`.
+4. `frontend/src/App.jsx` — adicionar a linha de render dentro do `<Suspense>`.
+5. `frontend/src/lib/api.js` — os métodos de API que a página consumir.
+
+### Mudar uma regra de moderação
+
+1. `shared/moderation.js` — a lógica de detecção (palavra, link, OCR) e as ações de banir/silenciar.
+2. `api/server.js`, seção `── Moderação de grupos` — o handler do webhook e as rotas do painel.
+3. `frontend/src/pages/Groups.jsx` — a interface (a aba de moderação vive dentro dessa página).
+4. `tests/moderation.test.js` — é a área com melhor cobertura de teste do projeto, aproveite.
+
+### Schema do banco (não está versionado)
+
+**Não existe nenhum arquivo `.sql` neste repositório.** O schema vive apenas dentro do Supabase e as alterações são aplicadas manualmente pelo SQL Editor. Isso significa que:
+
+- Não dá para recriar o banco do zero a partir do código. Para um ambiente novo, a referência é o schema do projeto Supabase existente.
+- Código e banco podem sair de sincronia. Por isso `shared/supabase.js` trata o erro `42703` (coluna inexistente) em 15 pontos, caindo para um `select` reduzido em vez de quebrar a tela inteira. Ao adicionar uma coluna, aplique primeiro no banco e só depois suba o código que a usa.
+
+Se um dia alguém for versionar o schema, esse é provavelmente o débito técnico mais relevante do projeto hoje.
+
+---
+
+## Testes
+
+18 arquivos de teste em `tests/`, rodando com [vitest](https://vitest.dev).
+
+```bash
+npm test              # roda a suíte inteira
+npx vitest run tests/moderation.test.js   # um arquivo só
+npx vitest            # modo watch
+```
+
+Os testes não tocam Supabase, Redis nem Telegram de verdade: `tests/setup.js` injeta variáveis de ambiente falsas só para o `api/server.js` conseguir subir, e cada teste mocka os módulos externos que precisa. Por isso a suíte roda numa máquina limpa, sem `.env` nenhum.
+
+Cobertura concentrada nas áreas de regra de negócio mais delicada: moderação (`moderation.test.js`), recorrência de agendamentos (`recurrence.test.js`, `schedule-recovery.test.js`), compliance (`betCompliance.test.js`) e segurança (`security.test.js`). As telas do frontend não têm teste automatizado.
+
+Ao corrigir um bug de comportamento, o padrão do projeto é adicionar o caso em `tests/` junto com a correção — vários testes existentes nasceram de incidentes reais e estão comentados explicando qual bug eles travam.
+
+---
 
 ## Variáveis de ambiente
 
@@ -268,11 +388,22 @@ Ver `env.example` na raiz do repositório para a lista completa e comentada. Pri
 
 ## Deploy
 
-1. Aplicar as migrations SQL no Supabase (na ordem em que foram criadas).
+1. Garantir que o schema do Supabase está atualizado. Como o schema **não é versionado neste repositório** (ver [Schema do banco](#schema-do-banco-não-está-versionado)), qualquer coluna nova precisa ser aplicada manualmente pelo SQL Editor **antes** de subir o código que a utiliza.
 2. Configurar as variáveis de ambiente na API e em **todos** os workers.
 3. Subir a API e pelo menos um worker com `CRON_ENABLED=true`. Workers adicionais (escala) sobem com `CRON_ENABLED=false`.
 4. Build do frontend acontece automaticamente no build da API (`cd frontend && npm install && npm run build`), servido como estático pelo próprio Express.
 5. O `Dockerfile` já instala `tesseract-ocr` + `tesseract-ocr-por` (usados pela detecção de golpe em imagem da moderação de grupos) — se por algum motivo o binário não estiver disponível no ambiente de deploy, a moderação continua funcionando normalmente, só a checagem de OCR fica desativada silenciosamente.
+
+## Runbooks
+
+Quando algo quebra em produção, comece por aqui antes de sair debugando. Os dois documentos registram sintomas que já aconteceram de verdade, com a causa e a correção de cada um:
+
+- **[docs/runbook-agendamentos.md](docs/runbook-agendamentos.md)** — séries recorrentes que somem, aparecem "paradas" na aba Saúde ou deixam de gerar a próxima ocorrência. Inclui as mensagens de log exatas de cada caso e as ferramentas de recuperação manual.
+- **[docs/runbook-infra-incidentes.md](docs/runbook-infra-incidentes.md)** — trava de bot presa no Redis, erros de autenticação vindos do próprio Supabase, o fato de o banco ser compartilhado com outro sistema, e onde olhar performance no painel do Supabase.
+
+Vale ler os dois antes de precisar deles. Boa parte do conteúdo é conhecimento que não dá pra deduzir lendo o código.
+
+---
 
 ## Limitações conhecidas
 
