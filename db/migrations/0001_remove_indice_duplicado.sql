@@ -1,0 +1,36 @@
+-- 0001 — remove índice duplicado em dops_contacts
+--
+-- STATUS: NÃO APLICADA EM PRODUÇÃO. Ver instrução no fim do arquivo.
+--
+-- Contexto: em 09/2026, investigando a lentidão de list_contact_statuses
+-- (média de 1,5s, picos de 43s), foi criado o índice
+-- idx_dops_contacts_workspace_status em (workspace_id, status).
+--
+-- Ao extrair o schema para versionar, descobriu-se que idx_contacts_status já
+-- era exatamente esse índice — mesma tabela, mesmas colunas, mesma ordem. O
+-- índice novo era duplicata pura.
+--
+-- Vale notar que nenhum dos dois resolveu a lentidão: o EXPLAIN ANALYZE mostrou
+-- que o planner escolhe Seq Scan paralelo de propósito, porque um único
+-- workspace concentra quase metade da tabela e ler via índice sairia mais caro.
+-- O que de fato resolveu foi o upgrade de compute do Supabase, que passou a
+-- manter a tabela inteira em cache. A query caiu para ~51ms.
+--
+-- Efeito de remover: nenhum no desempenho de leitura, já que o índice idêntico
+-- continua existindo. Ganha-se de volta o custo de manutenção que ele impunha a
+-- todo INSERT e UPDATE em dops_contacts, que é uma tabela de escrita intensa
+-- (cerca de 330 mil upserts por semana).
+
+drop index if exists public.idx_dops_contacts_workspace_status;
+
+-- Para aplicar:
+--   1. Rode o comando acima no SQL Editor do Supabase.
+--   2. Remova a linha correspondente (e o comentário de ATENÇÃO logo acima dela)
+--      da seção de índices em db/schema.sql.
+--   3. Troque o STATUS no topo deste arquivo para a data da aplicação.
+--
+-- Em produção, prefira DROP INDEX CONCURRENTLY para não travar escrita na
+-- tabela durante a remoção. CONCURRENTLY não roda dentro de transação, então
+-- precisa ser executado sozinho:
+--
+--   drop index concurrently if exists public.idx_dops_contacts_workspace_status;
