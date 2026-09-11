@@ -310,6 +310,9 @@ frontend/       → aplicação React/Vite
   src/components/ → componentes reutilizáveis (MessageEditor, DeskPet, SinucaGame, LinkUrlInput, CommandPalette, NotificationCenter...)
   src/hooks/    → hooks compartilhados (useToast, useSettings, useUndoableDelete, useScheduleHealth, useCampaignStatusStream...)
   src/lib/      → utilitários (api.js — wrapper de fetch, botColor.js, htmlValidator.js, betCompliance.js, sound.js)
+db/             → schema versionado do banco
+  schema.sql    → retrato completo do estado atual (roda num banco vazio)
+  migrations/   → uma alteração por arquivo, em ordem de aplicação
 tests/          → suíte automatizada (vitest), ver [Testes](#testes)
 docs/           → runbooks de incidente, ver [Runbooks](#runbooks)
 ```
@@ -320,7 +323,7 @@ Receitas para as alterações mais frequentes, na ordem em que os arquivos devem
 
 ### Adicionar um campo novo a uma campanha
 
-1. **Banco**: criar a coluna em `dops_campaigns` pelo SQL Editor do Supabase (ver [Schema do banco](#schema-do-banco-não-está-versionado) abaixo).
+1. **Banco**: criar a coluna em `dops_campaigns` e registrar a migration (ver [Alterar o schema do banco](#alterar-o-schema-do-banco) abaixo).
 2. `shared/supabase.js`, seção `── Campanhas` — incluir o campo no insert e nos `select` que o retornam.
 3. `api/server.js`, seção `── Disparo imediato` — ler o campo de `req.body` e repassar.
 4. `frontend/src/pages/Campaigns.jsx` — o controle no formulário.
@@ -347,14 +350,19 @@ Sempre: proteger com `requireAuth`, responder no formato `{ ok: true, ... }` / `
 3. `frontend/src/pages/Groups.jsx` — a interface (a aba de moderação vive dentro dessa página).
 4. `tests/moderation.test.js` — é a área com melhor cobertura de teste do projeto, aproveite.
 
-### Schema do banco (não está versionado)
+### Alterar o schema do banco
 
-**Não existe nenhum arquivo `.sql` neste repositório.** O schema vive apenas dentro do Supabase e as alterações são aplicadas manualmente pelo SQL Editor. Isso significa que:
+O schema é versionado em [`db/`](db/README.md): `db/schema.sql` é o retrato
+completo do estado atual e `db/migrations/` guarda uma alteração por arquivo.
 
-- Não dá para recriar o banco do zero a partir do código. Para um ambiente novo, a referência é o schema do projeto Supabase existente.
-- Código e banco podem sair de sincronia. Por isso `shared/supabase.js` trata o erro `42703` (coluna inexistente) em 15 pontos, caindo para um `select` reduzido em vez de quebrar a tela inteira. Ao adicionar uma coluna, aplique primeiro no banco e só depois suba o código que a usa.
+O fluxo para mudar alguma coisa:
 
-Se um dia alguém for versionar o schema, esse é provavelmente o débito técnico mais relevante do projeto hoje.
+1. Escreva a alteração em `db/migrations/NNNN_descricao.sql`.
+2. Aplique no Supabase pelo SQL Editor (é lá que o banco de produção vive; a aplicação continua sendo manual).
+3. Reflita a mudança no `db/schema.sql`, ou regenere ele com a query que está em [`db/README.md`](db/README.md).
+4. Suba código e migration no mesmo PR.
+
+**Aplique no banco antes de subir o código que depende da coluna nova.** Enquanto os dois estiverem fora de sincronia, `shared/supabase.js` trata o erro `42703` (coluna inexistente) em vários pontos, degradando a consulta em vez de derrubar a tela — mas isso é rede de segurança, não o caminho normal.
 
 ---
 
@@ -388,7 +396,7 @@ Ver `env.example` na raiz do repositório para a lista completa e comentada. Pri
 
 ## Deploy
 
-1. Garantir que o schema do Supabase está atualizado. Como o schema **não é versionado neste repositório** (ver [Schema do banco](#schema-do-banco-não-está-versionado)), qualquer coluna nova precisa ser aplicada manualmente pelo SQL Editor **antes** de subir o código que a utiliza.
+1. Garantir que o schema do Supabase está atualizado: aplicar as migrations de [`db/migrations/`](db/README.md) que ainda não foram para produção, **antes** de subir o código que depende delas. Para um ambiente do zero, rodar `db/schema.sql` num banco vazio.
 2. Configurar as variáveis de ambiente na API e em **todos** os workers.
 3. Subir a API e pelo menos um worker com `CRON_ENABLED=true`. Workers adicionais (escala) sobem com `CRON_ENABLED=false`.
 4. Build do frontend acontece automaticamente no build da API (`cd frontend && npm install && npm run build`), servido como estático pelo próprio Express.
