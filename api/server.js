@@ -1,4 +1,33 @@
 // api/server.js — API principal do Disparos Operações
+//
+// Arquivo grande e deliberadamente linear: cada área do sistema tem uma seção
+// marcada com um cabeçalho "// ── Nome ──". Para achar alguma coisa aqui,
+// procure pelo cabeçalho da área em vez de rolar o arquivo inteiro.
+//
+// Ordem das seções:
+//   Infra       → validação de env, fila BullMQ, middlewares, rate limiting,
+//                 timeout de resposta HTTP, autenticação
+//   Utilitários → helpers compartilhados entre as rotas
+//   Rotas       → Auth, Bots, Planilhas, Disparo imediato, Teste A/B,
+//                 Agendamentos, Dashboard, Templates, Links, Minigames,
+//                 Histórico, Listas, Contatos, Sequências, Grupos, Moderação
+//   Interno     → rotas que o worker chama (worker → api)
+//   Static      → serve o frontend buildado
+//
+// Três coisas que costumam pegar quem mexe aqui pela primeira vez:
+//
+//   1. A última rota é um `app.get('*')` que devolve o index.html do SPA.
+//      Qualquer rota nova precisa ser declarada ANTES dela, senão nunca é
+//      alcançada.
+//
+//   2. Existem dois middlewares de proteção e eles não são intercambiáveis:
+//      `requireAuth` valida a sessão de quem usa o painel, `requireInternal`
+//      valida o INTERNAL_KEY que o worker usa para falar com a API.
+//
+//   3. A trava de bot no Redis é verificada em vários pontos antes de enfileirar
+//      qualquer coisa (disparo, agendamento, A/B e sequência passam por ela).
+//      Mudar essa lógica afeta os quatro caminhos de uma vez — ver a seção
+//      "Trava de bot" no README.
 'use strict'
 
 // ── Validação de variáveis de ambiente obrigatórias ─────────────────────────────────────

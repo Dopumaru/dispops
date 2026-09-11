@@ -1,4 +1,24 @@
 // shared/supabase.js — camada de banco para dispops
+//
+// Nenhum outro arquivo do projeto fala com o Postgres diretamente: tanto a API
+// quanto o worker importam este módulo. Está organizado por domínio, com
+// cabeçalhos "// ── Nome ──" na mesma ordem das áreas do sistema (Bots,
+// Campanhas, Agendamentos, Listas, Contatos, Grupos, Moderação e por aí).
+//
+// Dois padrões se repetem ao longo do arquivo e explicam boa parte do código:
+//
+//   1. Tolerância a coluna que ainda não existe (erro 42703 do Postgres).
+//      O schema NÃO é versionado neste repositório — é aplicado à mão no SQL
+//      Editor do Supabase —, então o código pode chegar em produção antes da
+//      coluna. Em vez de derrubar a tela inteira, cerca de 15 pontos aqui caem
+//      para uma consulta reduzida quando a coluna falta. Antes de remover um
+//      desses tratamentos, confirme que a coluna já existe em produção.
+//
+//   2. Agregação via RPC no banco. Consultas que fariam o Node baixar milhares
+//      de linhas só para contar viraram funções SQL no Supabase (por exemplo
+//      `get_schedule_series_latest`, `get_click_counts_batch` e
+//      `list_contact_statuses`). Essas funções vivem só no Supabase, não neste
+//      arquivo: para lê-las ou alterá-las, use Database → Functions no painel.
 const { createClient } = require("@supabase/supabase-js");
 // O client do Supabase monta um RealtimeClient internamente mesmo sem usarmos
 // nenhum recurso de realtime, e versões recentes exigem WebSocket nativo (Node 22+).
