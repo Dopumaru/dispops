@@ -11,13 +11,16 @@ Sintoma: o mesmo `schedule=...` aparece nos logs da API a cada ~30s (intervalo
 do cron), sempre bloqueado pelo mesmo `owner=...` (campanha), e nenhum disparo
 real está rodando.
 
-- **Causa**: cada bot tem um lock no Redis (`dispops:bot-lock:<token>`) que só
-  é liberado automaticamente quando a campanha dona é confirmada como
+- **Causa**: cada bot tem um lock no Redis (`dispops:bot-lock:<token>`) que é
+  liberado quando a campanha dona é confirmada como
   `completed`/`canceled`/`failed` (ver `/internal/schedule-dispatch` em
   `api/server.js`). Se o worker que segurava esse lock morrer/travar no meio
   de um envio (queda de conexão com o banco, crash, restart do container), a
-  campanha nunca chega a um desses três status — e o lock fica órfão pra
-  sempre, bloqueando qualquer disparo novo desse bot.
+  campanha nunca chega a um desses três status e o lock fica órfão.
+- **Quanto tempo dura sozinho**: o lock tem TTL de **12 horas**
+  (`BOT_LOCK_TTL` em `shared/redis.js`), então ele expira por conta própria.
+  Não fica preso para sempre. Mas 12 horas de disparos bloqueados costuma ser
+  inaceitável na prática, então normalmente se libera à mão.
 - **Como resolver**: painel → **Bots** → bot aparece com "🔒 Lock ativo" →
   botão **"Liberar lock"** (`POST /api/bots/:id/release-lock`). Depois, vale
   conferir a campanha `owner` no Histórico/Disparos — se estiver "em
@@ -90,6 +93,30 @@ já existia índice em `workspace_id`, mesmo assim o Postgres escolhia
 inteira — quando a consulta precisa ler uma fração grande da tabela, seq scan
 paralelo é genuinamente mais rápido que ir linha por linha via índice. Sempre
 confirmar com `EXPLAIN ANALYZE` antes de assumir "falta índice".
+
+## Configuração do Redis se perde depois de um restart
+
+Sintoma: alguém ajusta o Redis com `redis-cli config set ...`, confirma que
+funcionou, e semanas depois a configuração está no valor antigo de novo.
+
+- **Causa**: o container do `redis-dispops` sobe a partir da imagem `redis:7`
+  sem nenhum `redis.conf`. O `config set` altera só a memória do processo, e
+  `config rewrite` (que gravaria em disco) falha com `ERR The server is
+  running without a config file`. Qualquer restart volta ao padrão.
+- **Onde configurar de verdade**: EasyPanel → serviço `redis-dispops` →
+  **Avançado** → campo **Comando**. A imagem oficial prefixa `redis-server`
+  sozinha quando o primeiro argumento começa com `-`, então basta a lista de
+  flags.
+- **Cuidado ao editar esse campo**: ele substitui o comando inteiro. Se a
+  senha estiver ali via `--requirepass`, apagá-la sobe o Redis **sem
+  autenticação**. Sempre reescreva o comando completo, com a senha, e depois
+  confirme que `redis-cli` sem `-a` é recusado.
+- **Salvar reinicia o container**, então faça fora de janela de disparo.
+- **Não confundir com "Recursos"**: aquela aba define limite de cgroup do
+  Docker — ao estourar, o container é morto pelo OOM killer. O `maxmemory` do
+  Redis é mais suave: ele recusa escrita e o erro aparece na aplicação. Os
+  dois coexistem, com o limite do Docker acima do `maxmemory`.
+- **Valores atuais e o raciocínio por trás**: `docs/capacidade.md`.
 
 ## Referências rápidas
 

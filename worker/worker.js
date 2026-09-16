@@ -1068,8 +1068,6 @@ const worker = new Worker(
       }
 
       if (err?._forceFatal || isFatalTelegramError(err)) {
-        // Acumula falhas fatais silenciosamente — loga em batch a cada 500 para não spam
-        await redis.rpush(`dispops:campaign:${campaignId}:failures`, String(data.chatId))
         // Se o usuário bloqueou o bot ou desativou a conta, acumula separadamente
         // para atualizar o status no dops_contacts ao final da campanha (evita
         // que esses leads continuem sendo disparados em campanhas futuras)
@@ -1077,7 +1075,15 @@ const worker = new Worker(
           await redis.sadd(`dispops:campaign:${campaignId}:blocked_users`, String(data.chatId))
         }
         await incCampaign(campaignId, 'failed')
-        const failCount = await redis.llen(`dispops:campaign:${campaignId}:failures`)
+        // Conta falhas fatais só para logar em lote a cada 500 (evita spam de log).
+        // É um contador com TTL, não uma lista: até 09/2026 isto era um RPUSH de
+        // todos os chatId numa chave `:failures` que nunca era lida de volta (só
+        // LLEN, para contar) nem apagada no fim da campanha — uma lista por
+        // campanha acumulando em RAM no Redis para sempre. Chave nova de
+        // propósito: INCR numa chave que já existe como lista daria WRONGTYPE.
+        const failKey   = `dispops:campaign:${campaignId}:fatal_count`
+        const failCount = await redis.incr(failKey)
+        if (failCount === 1) await redis.expire(failKey, 86400 * 7)
         const batchKey  = `dispops:campaign:${campaignId}:fatal_batch_log`
         const nextBatch = Math.floor(failCount / 500) * 500
         if (nextBatch > 0) {
