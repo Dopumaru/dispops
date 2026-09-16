@@ -94,6 +94,30 @@ inteira — quando a consulta precisa ler uma fração grande da tabela, seq sca
 paralelo é genuinamente mais rápido que ir linha por linha via índice. Sempre
 confirmar com `EXPLAIN ANALYZE` antes de assumir "falta índice".
 
+## Configuração do Redis se perde depois de um restart
+
+Sintoma: alguém ajusta o Redis com `redis-cli config set ...`, confirma que
+funcionou, e semanas depois a configuração está no valor antigo de novo.
+
+- **Causa**: o container do `redis-dispops` sobe a partir da imagem `redis:7`
+  sem nenhum `redis.conf`. O `config set` altera só a memória do processo, e
+  `config rewrite` (que gravaria em disco) falha com `ERR The server is
+  running without a config file`. Qualquer restart volta ao padrão.
+- **Onde configurar de verdade**: EasyPanel → serviço `redis-dispops` →
+  **Avançado** → campo **Comando**. A imagem oficial prefixa `redis-server`
+  sozinha quando o primeiro argumento começa com `-`, então basta a lista de
+  flags.
+- **Cuidado ao editar esse campo**: ele substitui o comando inteiro. Se a
+  senha estiver ali via `--requirepass`, apagá-la sobe o Redis **sem
+  autenticação**. Sempre reescreva o comando completo, com a senha, e depois
+  confirme que `redis-cli` sem `-a` é recusado.
+- **Salvar reinicia o container**, então faça fora de janela de disparo.
+- **Não confundir com "Recursos"**: aquela aba define limite de cgroup do
+  Docker — ao estourar, o container é morto pelo OOM killer. O `maxmemory` do
+  Redis é mais suave: ele recusa escrita e o erro aparece na aplicação. Os
+  dois coexistem, com o limite do Docker acima do `maxmemory`.
+- **Valores atuais e o raciocínio por trás**: `docs/capacidade.md`.
+
 ## Referências rápidas
 
 - **Projeto Supabase**: `ogjfkasgohesgqneoogn` ("HUB TELEGRAM" / DigoChat)

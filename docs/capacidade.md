@@ -19,8 +19,14 @@ campanha individual**.
 | Banco em disco | 919 MB de 8 GB provisionados (11%) |
 | Conexões Postgres | 13 de 60 |
 | Supabase | t4g.micro, CPU ~1%, RAM 52% |
+| Redis em uso / pico histórico | 39,6 MB / **490,3 MB** |
+| RAM da máquina EasyPanel | 6,0 GB em uso de 22,9 GB |
 
 Use isso como linha de base: as projeções abaixo partem daqui.
+
+O pico de 490 MB do Redis é o número mais importante da tabela — é o único
+valor medido de verdade contra o qual as estimativas abaixo podem ser
+conferidas, e ele representa **~2% da RAM da máquina**.
 
 ## 1. Redis — o limite mais apertado
 
@@ -51,6 +57,10 @@ Ordem de grandeza por job, contando a estrutura que o BullMQ cria em volta:
 O `CSV_LEADS_LIMIT` é **500.000** por padrão (`api/server.js`). Uma única
 campanha pode, sozinha, enfileirar meio milhão de jobs.
 
+**Conferência contra o real (09/2026)**: o pico histórico medido foi de
+490,3 MB, consistente com a linha "4 campanhas de 120 mil simultâneas"
+(340–860 MB). As estimativas da tabela se sustentam — não são chute.
+
 ### O agravante das sequências
 
 Sequências enfileiram **todas as etapas de todos os leads de uma vez**, com
@@ -58,30 +68,41 @@ Sequências enfileiram **todas as etapas de todos os leads de uma vez**, com
 24 horas antes de ser processado. Uma sequência de 3 etapas com intervalo de
 dias mantém centenas de milhares de jobs residentes durante todo o período.
 
-### O que precisa ser verificado
+### Configuração verificada (09/2026)
 
-**Não sabemos qual é o `maxmemory` do `redis-dispops` no EasyPanel** — não está
-configurado em lugar nenhum do repositório. Isso precisa ser conferido no
-painel, porque determina tudo acima.
+O `redis-dispops` estava rodando **sem `maxmemory` nenhum** (`0`, ou seja, sem
+teto) e com política `noeviction`. Duas conclusões opostas:
 
-E, mais importante que o número, a **política de descarte**:
+- **A política estava certa.** `noeviction` faz o Redis recusar escrita ao
+  encher — a campanha quebra na cara, com erro. A alternativa (`allkeys-lru` e
+  parentes) **descartaria jobs em silêncio**: leads simplesmente não receberiam
+  a mensagem, sem erro em log nenhum. Falhar alto é muito melhor que perder
+  mensagem sem ninguém saber. Não mexer nisso.
+- **Sem teto, `noeviction` não protege ninguém.** O Redis cresce até acabar a
+  RAM da máquina — e aí quem morre pode ser outro serviço, não ele. Por isso
+  ficou definido um `maxmemory` de **2 GB**: 4x o pico real de 490 MB, com
+  folga confortável, e ainda longe dos 22,9 GB da máquina.
 
-| `maxmemory-policy` | O que acontece ao encher |
-|---|---|
-| `noeviction` (padrão do Redis) | Escritas falham. A campanha quebra na cara, com erro. |
-| `allkeys-lru` ou similar | O Redis **descarta jobs silenciosamente**. Mensagens somem sem erro nenhum. |
+**Como o `maxmemory` está persistido**: no campo **Comando** do serviço
+`redis-dispops` (EasyPanel → Avançado), junto com a senha:
 
-**A segunda é muito pior que a primeira**, porque não gera alarme: leads
-simplesmente não recebem a mensagem e nada indica que isso aconteceu. Se estiver
-numa política de eviction, vale mudar para `noeviction` — falhar alto é melhor
-que perder mensagem em silêncio.
+```
+--requirepass <senha> --maxmemory 2gb --maxmemory-policy noeviction
+```
 
-Para conferir, no terminal do container do Redis:
+Isso importa porque `redis-cli config set maxmemory 2gb` **não sobrevive a
+restart** — o container não tem `redis.conf`, então `config rewrite` falha com
+`ERR The server is running without a config file`. O comando do container é o
+único lugar onde a configuração é durável. Ao mexer nesse campo, **mantenha o
+`--requirepass`**: ele substitui o comando inteiro, e omitir a senha sobe o
+Redis aberto.
+
+Para conferir a qualquer momento, no terminal do container do Redis:
 
 ```
 redis-cli -a "$REDIS_PASSWORD" config get maxmemory
 redis-cli -a "$REDIS_PASSWORD" config get maxmemory-policy
-redis-cli -a "$REDIS_PASSWORD" info memory | grep used_memory_human
+redis-cli -a "$REDIS_PASSWORD" info memory | grep -E 'used_memory_human|used_memory_peak_human'
 ```
 
 ### O que já está saudável
@@ -100,8 +121,11 @@ falha fatal, **sem TTL e sem nunca ser apagada**. Os IDs empilhados jamais eram
 lidos de volta: a lista servia só para `LLEN` contar quantas falhas houve.
 Virou um contador (`:fatal_count`) com TTL de 7 dias.
 
-As listas antigas continuam no Redis. Para limpar de uma vez (rode uma vez, fora
-de horário de pico):
+**Limpeza das listas antigas, já executada**: eram **1.318 chaves** órfãs, de um
+total de 1.867 no banco inteiro — ou seja, **70% de tudo que havia no Redis era
+lixo acumulado**. Depois da limpeza, `dbsize` caiu para ~549.
+
+O comando, caso o padrão reapareça (não deve, mas fica registrado):
 
 ```
 redis-cli -a "$REDIS_PASSWORD" --scan --pattern 'dispops:campaign:*:failures' | \
@@ -192,24 +216,42 @@ uma campanha única, o caminho é mais bots, não mais workers.
 
 ## 5. O que monitorar, em ordem de prioridade
 
-1. **`used_memory` do Redis contra o `maxmemory`** — é o teto mais próximo. Se
-   passar de ~70%, revise antes de disparar campanha grande.
-2. **`maxmemory-policy`** — confirme que é `noeviction`. Uma vez só, mas é
-   crítico.
-3. **Memória do container `dispops-api`** durante a criação de campanha grande.
-4. **Disco do Supabase** — folgado hoje, só acompanhar a tendência.
-5. **Conexões Postgres** ao adicionar worker.
+1. **`used_memory_peak` do Redis contra o `maxmemory` de 2 GB** — é o teto mais
+   próximo. Hoje o pico é 490 MB (24% do teto). Se passar de ~1,4 GB (70%),
+   revise antes de disparar campanha grande.
+2. **Memória do container `dispops-api`** durante a criação de campanha grande.
+3. **Disco do Supabase** — folgado hoje, só acompanhar a tendência.
+4. **Conexões Postgres** ao adicionar worker.
 
 ## Resumo para decisão
 
-O sistema tem folga confortável no volume atual. A ordem em que as coisas
-apertam, se o uso crescer:
+O sistema tem folga confortável no volume atual — mais folga do que a primeira
+leitura deste documento sugeria. Depois de medir, o pico real do Redis (490 MB)
+é ~2% da RAM da máquina, e o vazamento que inflava o número foi corrigido.
+
+A ordem em que as coisas apertam, se o uso crescer:
 
 1. **Redis**, disparado pela maior campanha individual (não pelo total diário)
 2. **Memória do Node**, quando a base de contatos passar de ~1 milhão
 3. **Disco do Supabase**, só acima de ~3 milhões de mensagens por dia
 4. **Conexões**, só ao multiplicar workers
 
-O único item que pede ação antes de crescer é **confirmar o `maxmemory` e a
-política de descarte do Redis**, porque a configuração errada ali perde mensagem
-em silêncio, e isso não aparece em nenhum log nem no painel.
+Nenhum desses está próximo. Traduzindo em gatilho concreto: o Redis só vira
+problema numa campanha de **~2 milhões de leads de uma vez** — bem acima do
+`CSV_LEADS_LIMIT` de 500 mil, que já é o freio de fato.
+
+### Ações executadas em 09/2026
+
+- Vazamento de `:failures` corrigido no código e 1.318 chaves órfãs limpas.
+- `maxmemory 2gb` persistido no comando do container (não via `config set`, que
+  se perde no restart).
+- `maxmemory-policy` confirmada como `noeviction` — mantida de propósito.
+
+### Em aberto, a critério de quem operar
+
+- **Limite de memória do container** `redis-dispops` (EasyPanel → Recursos):
+  4096 MB é uma sugestão razoável. Mecanismo diferente do `maxmemory`: o cgroup
+  mata o container, enquanto o `maxmemory` faz o Redis recusar escrita com
+  elegância. Serve para proteger os outros serviços da máquina, não o Redis.
+- **`db/migrations/0001`** (remoção do índice duplicado) ainda não aplicada em
+  produção.
