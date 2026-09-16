@@ -11,13 +11,16 @@ Sintoma: o mesmo `schedule=...` aparece nos logs da API a cada ~30s (intervalo
 do cron), sempre bloqueado pelo mesmo `owner=...` (campanha), e nenhum disparo
 real está rodando.
 
-- **Causa**: cada bot tem um lock no Redis (`dispops:bot-lock:<token>`) que só
-  é liberado automaticamente quando a campanha dona é confirmada como
+- **Causa**: cada bot tem um lock no Redis (`dispops:bot-lock:<token>`) que é
+  liberado quando a campanha dona é confirmada como
   `completed`/`canceled`/`failed` (ver `/internal/schedule-dispatch` em
   `api/server.js`). Se o worker que segurava esse lock morrer/travar no meio
   de um envio (queda de conexão com o banco, crash, restart do container), a
-  campanha nunca chega a um desses três status — e o lock fica órfão pra
-  sempre, bloqueando qualquer disparo novo desse bot.
+  campanha nunca chega a um desses três status e o lock fica órfão.
+- **Quanto tempo dura sozinho**: o lock tem TTL de **12 horas**
+  (`BOT_LOCK_TTL` em `shared/redis.js`), então ele expira por conta própria.
+  Não fica preso para sempre. Mas 12 horas de disparos bloqueados costuma ser
+  inaceitável na prática, então normalmente se libera à mão.
 - **Como resolver**: painel → **Bots** → bot aparece com "🔒 Lock ativo" →
   botão **"Liberar lock"** (`POST /api/bots/:id/release-lock`). Depois, vale
   conferir a campanha `owner` no Histórico/Disparos — se estiver "em
