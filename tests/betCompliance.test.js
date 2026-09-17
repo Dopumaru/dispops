@@ -96,7 +96,7 @@ describe('checkBetCompliance — domínio dos botões', () => {
 })
 
 describe('withDisclaimer — anexado automático ao envio, sempre em itálico', () => {
-  const ITALICO = `<i>${ADVERTENCIAS[2]}</i>`
+  const ITALICO = `<i>${ADVERTENCIAS[0]}</i>`
 
   it('anexa a advertência em <i> ao final, separada por linha em branco', () => {
     expect(withDisclaimer('Live às 20h!')).toBe(`Live às 20h!\n\n${ITALICO}`)
