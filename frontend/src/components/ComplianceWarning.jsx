@@ -3,7 +3,7 @@ import { AlertTriangle, Megaphone } from 'lucide-react'
 import { checkBetCompliance, ADVERTENCIAS } from '../lib/betCompliance'
 import { api } from '../lib/api'
 
-const DISCLAIMER_TEXT = ADVERTENCIAS[0] // "Ministério da Fazenda adverte: Aposta não é investimento"
+const DISCLAIMER_TEXT = ADVERTENCIAS[0] // "Ministério da Fazenda adverte: Apostar pode causar dependência"
 
 // Allowlist de domínios vem do servidor (env BET_ALLOWED_DOMAINS). Buscada uma
 // vez e reaproveitada — não muda durante a sessão.
