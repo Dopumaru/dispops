@@ -121,9 +121,15 @@ atingir só um serviço e não outro no mesmo commit.
   **Fonte / Build → método de build = Dockerfile** (em vez de Nixpacks).
   Enquanto o método ficar em Nixpacks, o Dockerfile é ignorado e o build
   continua quebrando.
-- **O comando de início continua o mesmo**: a API usa o `CMD` do Dockerfile
-  (`node api/server.js`) e os workers já têm `node worker/worker.js`
-  sobrescrito na aba Deploy de cada um.
+- **Qual processo cada serviço roda** (detalhe crítico): no modo Dockerfile o
+  EasyPanel **não tem campo de "comando de início"** — ele só aparece no
+  Nixpacks. E o Docker **ignora o Procfile**. Então a seleção do processo é
+  feita por variável de ambiente: o `CMD` do Dockerfile é
+  `sh -c 'exec node ${APP_ENTRY:-api/server.js}'`. A API não seta nada (default
+  = `api/server.js`); cada worker define **`APP_ENTRY=worker/worker.js`** na
+  aba **Ambiente**. Se um worker subir sem essa env, ele roda a API caladamente
+  (build passa, container sobe, mas não processa a fila) — sinal disso no log:
+  aparece a API escutando em porta em vez dos ticks de `CRON`/conexão Redis.
 - **Detalhes do Dockerfile** (para não regredir ao editá-lo):
   - Instala **`tesseract-ocr` + `tesseract-ocr-por`** — a moderação de grupos
     lê texto dentro de imagens via OCR chamando o binário `tesseract`
