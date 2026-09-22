@@ -96,14 +96,15 @@ describe('checkBetCompliance — domínio dos botões', () => {
 })
 
 describe('withDisclaimer — anexado automático ao envio, sempre em itálico', () => {
-  const ITALICO = `<i>${ADVERTENCIAS[0]}</i>`
+  const ITALICO = `<i>${ADVERTENCIAS[2]}</i>`
 
   it('anexa a advertência em <i> ao final, separada por linha em branco', () => {
     expect(withDisclaimer('Live às 20h!')).toBe(`Live às 20h!\n\n${ITALICO}`)
   })
 
-  it('usa exatamente o texto pedido, sem variar entre as três opções', () => {
-    expect(ADVERTENCIAS[0]).toBe('Ministério da Fazenda adverte: Apostar pode causar dependência')
+  it('usa exatamente o texto pedido (índice 2), sem variar entre as três opções', () => {
+    expect(ADVERTENCIAS[2]).toBe('Ministério da Fazenda adverte: Aposta não é investimento')
+    expect(withDisclaimer('Live às 20h!')).toBe(`Live às 20h!\n\n<i>${ADVERTENCIAS[2]}</i>`)
   })
 
   it('mensagem vazia vira só a advertência em itálico (nunca envia mensagem em branco)', () => {

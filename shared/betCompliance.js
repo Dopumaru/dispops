@@ -122,7 +122,7 @@ function checkBetCompliance(text, buttons = [], options = {}) {
 // digitou à mão) — nesse caso não mexe na formatação que a pessoa já usou.
 // Vai sempre em itálico (<i>), então quem chama isto precisa garantir
 // parse_mode HTML no envio, senão a tag aparece literalmente.
-const DISCLAIMER_HTML = `<i>${ADVERTENCIAS[0]}</i>`
+const DISCLAIMER_HTML = `<i>${ADVERTENCIAS[2]}</i>`
 
 function withDisclaimer(text) {
   const base = (text || '').trim()
