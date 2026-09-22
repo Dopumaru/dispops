@@ -35,7 +35,11 @@ RUN cd frontend && npm run build
 ENV NODE_ENV=production
 EXPOSE 3000
 
-# Serviços de worker (dispops-worker, dispops-worker-2, dispops-worker-3)
-# usam a mesma imagem — o comando de início é sobrescrito por serviço na
-# EasyPanel ("node worker/worker.js"), sem precisar de Dockerfile próprio.
-CMD ["node", "api/server.js"]
+# Qual processo cada serviço roda é escolhido pela env APP_ENTRY, NÃO por um
+# "comando de início" — porque no modo Dockerfile do EasyPanel esse campo não
+# existe (ele só aparece no Nixpacks). A API não precisa setar nada: o default
+# é api/server.js. Os serviços de worker (dispops-worker, -2, -3) definem
+# APP_ENTRY=worker/worker.js na aba Ambiente. Sem essa env, o serviço sobe como
+# API — então worker novo tem que setá-la, senão roda o processo errado calado.
+# O `exec` garante que o SIGTERM chegue ao node (shutdown gracioso do BullMQ).
+CMD ["sh", "-c", "exec node ${APP_ENTRY:-api/server.js}"]

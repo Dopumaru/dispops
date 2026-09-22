@@ -94,6 +94,53 @@ inteira — quando a consulta precisa ler uma fração grande da tabela, seq sca
 paralelo é genuinamente mais rápido que ir linha por linha via índice. Sempre
 confirmar com `EXPLAIN ANALYZE` antes de assumir "falta índice".
 
+## Build quebra com "undefined variable 'npm-9_x'" (Nixpacks)
+
+Sintoma: o deploy no EasyPanel falha na etapa `nix-env` com
+`error: undefined variable 'npm-9_x'`, antes de qualquer código rodar. Pode
+atingir só um serviço e não outro no mesmo commit.
+
+- **Causa**: até 09/2026 o build era feito pelo **Nixpacks**, que gera sozinho
+  a lista de pacotes de sistema a partir do `engines.node` do `package.json`.
+  Ele passou a incluir um pacote `npm-9_x` que não existe no snapshot de
+  nixpkgs usado. É bug da ferramenta de build, não do nosso código — a falha
+  acontece na instalação de pacotes, antes do JS.
+- **Por que atingia um serviço e não outro**: quem tinha a camada Docker do
+  `nix-env` **em cache** de um build anterior não re-executava o passo e subia;
+  quem reconstruía do zero falhava. Ou seja, era latente nos dois — só não
+  aparecia enquanto o cache durava.
+- **O que NÃO resolve**: mexer no `nixpacks.toml`. O provider de Node do
+  Nixpacks sempre injeta o pacote de npm, e a lista do `nixpacks.toml` é
+  **somada** à gerada, não substitui — o `npm-9_x` continua lá (chegamos a ver
+  a lista duplicada: `nodejs_20, npm-9_x, nodejs_20, ffmpeg, ffmpeg`).
+- **Correção (18/09/2026)**: a raiz do repositório **já tinha um `Dockerfile`**
+  pronto pra esse problema (imagem oficial `node:20-slim`, que traz npm
+  embutido — o `npm-9_x` simplesmente não existe nesse caminho). O que faltava
+  não era código, era **mudar o método de build no EasyPanel**: em cada serviço
+  (`dispops-api`, `dispops-worker`, `dispops-worker-2`, `dispops-worker-3`),
+  **Fonte / Build → método de build = Dockerfile** (em vez de Nixpacks).
+  Enquanto o método ficar em Nixpacks, o Dockerfile é ignorado e o build
+  continua quebrando.
+- **Qual processo cada serviço roda** (detalhe crítico): no modo Dockerfile o
+  EasyPanel **não tem campo de "comando de início"** — ele só aparece no
+  Nixpacks. E o Docker **ignora o Procfile**. Então a seleção do processo é
+  feita por variável de ambiente: o `CMD` do Dockerfile é
+  `sh -c 'exec node ${APP_ENTRY:-api/server.js}'`. A API não seta nada (default
+  = `api/server.js`); cada worker define **`APP_ENTRY=worker/worker.js`** na
+  aba **Ambiente**. Se um worker subir sem essa env, ele roda a API caladamente
+  (build passa, container sobe, mas não processa a fila) — sinal disso no log:
+  aparece a API escutando em porta em vez dos ticks de `CRON`/conexão Redis.
+- **Detalhes do Dockerfile** (para não regredir ao editá-lo):
+  - Instala **`tesseract-ocr` + `tesseract-ocr-por`** — a moderação de grupos
+    lê texto dentro de imagens via OCR chamando o binário `tesseract`
+    (`shared/moderation.js`). Não usa `ffmpeg` (o Nixpacks instalava por
+    padrão, mas nenhuma linha do código chama ffmpeg).
+  - Recebe o build-arg **`GIT_SHA`** e o repassa ao build do frontend, que
+    embute o commit no rodapé da sidebar. Sem isso, o rodapé cai no fallback
+    `dev`.
+  - Roda **`npm run build` dentro de `frontend/`**, porque a API serve
+    `frontend/dist` como estático e esse diretório não é versionado no git.
+
 ## Configuração do Redis se perde depois de um restart
 
 Sintoma: alguém ajusta o Redis com `redis-cli config set ...`, confirma que
