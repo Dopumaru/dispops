@@ -3397,6 +3397,18 @@ async function handleModerationChatMemberUpdate(modBot, update) {
       status: action === 'ban' ? 'banned' : 'timeout',
       resolvedBy: 'Ação direta no Telegram (fora do painel)',
     })
+    // Sem flag pendente, o banimento direto se perderia (só notificação). Grava
+    // um registro próprio pra TODO banimento direto entrar na contagem, não só
+    // os que o bot já tinha flagrado. Só quando resolvedCount === 0: se havia
+    // flag, o update acima já registrou — gravar de novo contaria em dobro.
+    if (resolvedCount === 0) {
+      await db.recordDirectModAction({
+        groupId:        group.id,
+        senderUserId:   targetUserId,
+        senderUsername: targetUser.username || targetUser.first_name || null,
+        action,
+      }).catch(e => log.error('API', 'Erro ao registrar ação direta no Telegram', { erro: e.message }))
+    }
     // Notifica SEMPRE que alguém é banido/restrito direto pelo Telegram, com
     // ou sem flag prévia do bot — quem administra o grupo quer saber de todo
     // banimento pra ter visão completa do controle, não só dos casos que o

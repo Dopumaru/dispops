@@ -2961,6 +2961,97 @@ async function resolvePendingFlagsForUser(groupId, senderUserId, { status, resol
   return (data || []).length;
 }
 
+// Texto gravado em resolved_by pra distinguir banimento feito DIRETO no Telegram
+// (fora do painel). É a chave que classifica a origem 'direto' vs 'painel' nos
+// relatórios e no rollup — mantenha igual nos dois lados (aqui e no server.js).
+const DIRECT_TG_RESOLVED_BY = "Ação direta no Telegram (fora do painel)";
+
+// Registra um banimento/restrição feito DIRETO no Telegram quando NÃO havia flag
+// pendente pra resolver (resolvePendingFlagsForUser devolveu 0). Sem isso, esse
+// banimento só virava notificação e se perdia — nunca entrava no banco, então
+// não dava pra contar. Nasce já resolvido (status final, não é alerta pendente)
+// com um motivo sintético pra aparecer nos relatórios. Deduplica contra
+// reentrega de webhook: não grava se já houver registro igual do mesmo
+// usuário/grupo nos últimos 2 minutos (o handler responde 200 na hora, então
+// retry do Telegram é raro, mas a contagem não pode inflar se acontecer).
+async function recordDirectModAction({ groupId, senderUserId, senderUsername, action }) {
+  if (!enabled() || !groupId || !senderUserId) return null;
+  const status = action === "ban" ? "banned" : "timeout";
+  const motivo = action === "ban" ? "[banimento direto no telegram]" : "[restrição direta no telegram]";
+
+  const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  const { data: dup } = await db()
+    .from("dops_mod_flags")
+    .select("id")
+    .eq("group_id", groupId)
+    .eq("sender_user_id", String(senderUserId))
+    .eq("status", status)
+    .eq("resolved_by", DIRECT_TG_RESOLVED_BY)
+    .gte("resolved_at", twoMinAgo)
+    .limit(1);
+  if (dup && dup.length > 0) return null;
+
+  const nowIso = new Date().toISOString();
+  const { data, error } = await db().from("dops_mod_flags").insert({
+    group_id: groupId,
+    sender_user_id: String(senderUserId),
+    sender_username: senderUsername || null,
+    matched_word: motivo,
+    status,
+    resolved_by: DIRECT_TG_RESOLVED_BY,
+    resolved_at: nowIso,
+  }).select().single();
+  if (error) { console.error("❌ recordDirectModAction:", error.message); return null; }
+  return data;
+}
+
+// Consolida os banimentos num resumo diário permanente (dops_mod_ban_summary),
+// pra o histórico sobreviver à retenção de 30 dias das flags. Recalcula só uma
+// janela curta (windowDays, bem menor que a retenção) e faz upsert — dias fora
+// da janela NUNCA são tocados, então o que já foi consolidado enquanto as flags
+// existiam fica congelado mesmo depois de elas serem purgadas. Roda no worker,
+// dentro do lock do purge. total = nº de registros de banimento, não pessoas.
+async function rollupModBanSummary(windowDays = 14) {
+  if (!enabled()) return 0;
+  const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await db()
+    .from("dops_mod_flags")
+    .select("matched_word, resolved_by, resolved_at")
+    .eq("status", "banned")
+    .gte("resolved_at", since);
+  if (error) {
+    if (!isMissingSchemaError(error)) console.error("❌ rollupModBanSummary (leitura):", error.message);
+    return 0;
+  }
+
+  // Agrega em memória por (dia, motivo, origem). Chave em JSON pra não quebrar
+  // caso o motivo (palavra banida, texto livre) contenha o separador.
+  const agg = new Map();
+  for (const r of data || []) {
+    if (!r.resolved_at) continue;
+    const dia = r.resolved_at.slice(0, 10); // YYYY-MM-DD
+    const motivo = r.matched_word || "[sem motivo]";
+    const origem = r.resolved_by === DIRECT_TG_RESOLVED_BY ? "direto" : "painel";
+    const key = JSON.stringify([dia, motivo, origem]);
+    agg.set(key, (agg.get(key) || 0) + 1);
+  }
+  if (agg.size === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  const rows = [...agg.entries()].map(([key, total]) => {
+    const [dia, motivo, origem] = JSON.parse(key);
+    return { dia, motivo, origem, total, updated_at: nowIso };
+  });
+  const { error: upErr } = await db()
+    .from("dops_mod_ban_summary")
+    .upsert(rows, { onConflict: "dia,motivo,origem" });
+  if (upErr) {
+    if (!isMissingSchemaError(upErr)) console.error("❌ rollupModBanSummary (upsert):", upErr.message);
+    return 0;
+  }
+  return rows.length;
+}
+
 module.exports = {
   enabled,
   // bots
@@ -3017,6 +3108,6 @@ module.exports = {
   // moderação de grupos (isolado do resto)
   createModBot, listModBots, getModBot, deleteModBot,
   createModGroup, listModGroups, getModGroup, getModGroupByChatId, updateModGroup, deleteModGroup,
-  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser, updateFlagTelegramNotifications, markFlagAutoDeleted,
+  createModFlag, listModFlags, getModFlag, resolveModFlag, resolvePendingFlagsForUser, getPendingFlagsForUser, updateFlagTelegramNotifications, markFlagAutoDeleted, recordDirectModAction, rollupModBanSummary,
   resolveNotifyChatIds,
 };
