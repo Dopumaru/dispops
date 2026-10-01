@@ -317,6 +317,18 @@ create table if not exists public.dops_mod_flags (
   telegram_notifications jsonb
 );
 
+-- Resumo diário permanente de banimentos (ver db/migrations/0002). Não é
+-- purgado: o worker consolida dops_mod_flags aqui antes da retenção de 30 dias
+-- apagar as flags, pra o histórico de banimento sobreviver a longo prazo.
+-- total = nº de registros de banimento; origem = 'painel' | 'direto'.
+create table if not exists public.dops_mod_ban_summary (
+  dia        date    not null,
+  motivo     text    not null,
+  origem     text    not null,
+  total      integer not null default 0,
+  updated_at timestamp with time zone default now() not null
+);
+
 -- ── Placares dos minigames do DeskPet ──────────────────────────────────────
 
 create table if not exists public.dops_pingpong_scores (
@@ -397,6 +409,8 @@ alter table public.dops_mod_groups add constraint dops_mod_groups_mod_bot_id_cha
   unique (mod_bot_id, chat_id);
 
 alter table public.dops_mod_flags add constraint dops_mod_flags_pkey primary key (id);
+
+alter table public.dops_mod_ban_summary add constraint dops_mod_ban_summary_pkey primary key (dia, motivo, origem);
 
 alter table public.dops_pingpong_scores add constraint dops_pingpong_scores_pkey primary key (operator_name);
 

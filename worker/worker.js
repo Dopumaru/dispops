@@ -1249,6 +1249,16 @@ async function runCampaignPurge() {
         retencao:  SENT_MESSAGES_RETENTION_DAYS + ' dia(s)',
       })
     }
+    // Consolida os banimentos no resumo diário permanente ANTES do purge apagar
+    // as flags antigas. Janela curta (14d) << retenção (30d), então cada dia é
+    // gravado no resumo enquanto suas flags ainda existem; dias já consolidados
+    // não são tocados e sobrevivem ao purge. Ver rollupModBanSummary.
+    const resumoBanimentos = await db.rollupModBanSummary(14)
+    if (resumoBanimentos > 0) {
+      log.info('CRON', `🧮 Resumo de banimentos consolidado: ${resumoBanimentos} linha(s) (dia/motivo/origem)`, {
+        worker: WORKER_NAME,
+      })
+    }
     const deletedModFlags = await db.purgeOldModFlags(MOD_FLAGS_RETENTION_DAYS)
     if (deletedModFlags > 0) {
       log.info('CRON', `🧹 Purge: ${deletedModFlags} alerta(s) de moderação já resolvido(s) com mais de ${MOD_FLAGS_RETENTION_DAYS} dias removido(s)`, {
