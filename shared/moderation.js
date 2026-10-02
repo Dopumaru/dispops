@@ -289,7 +289,12 @@ function buildMessageLink({ chatId, username, messageId }) {
 
 async function banUser(botToken, chatId, userId) {
   const bot = new TelegramBot(botToken, { polling: false })
-  await bot.banChatMember(chatId, userId)
+  // revoke_messages: true faz o Telegram apagar TODAS as mensagens desse usuário
+  // no grupo — o histórico inteiro, do lado do servidor, inclusive mensagens que
+  // o bot nunca viu passar. É o "banir e limpar tudo" nativo do Telegram; não
+  // depende de a gente rastrear message_id por message_id. Vale pra supergrupo
+  // (os grupos de moderação são -100…); em grupo básico o Telegram pode limitar.
+  await bot.banChatMember(chatId, userId, { revoke_messages: true })
 }
 
 // Compara o status ANTES/DEPOIS de um update `chat_member` do Telegram pra
