@@ -408,6 +408,7 @@ Quando algo quebra em produção, comece por aqui antes de sair debugando. Os do
 
 - **[docs/runbook-agendamentos.md](docs/runbook-agendamentos.md)** — séries recorrentes que somem, aparecem "paradas" na aba Saúde ou deixam de gerar a próxima ocorrência. Inclui as mensagens de log exatas de cada caso e as ferramentas de recuperação manual.
 - **[docs/runbook-infra-incidentes.md](docs/runbook-infra-incidentes.md)** — trava de bot presa no Redis, erros de autenticação vindos do próprio Supabase, o fato de o banco ser compartilhado com outro sistema, e onde olhar performance no painel do Supabase.
+- **[docs/apagar-disparos.md](docs/apagar-disparos.md)** — tudo o que faz o botão "Apagar mensagens" funcionar (tabela, worker, rotas, front, chaves do Redis e armadilhas), pra manter ou portar o recurso.
 - **[docs/capacidade.md](docs/capacidade.md)** — auditoria de capacidade: o que estoura primeiro conforme o uso cresce, em que volume, e o que monitorar. Leitura obrigatória antes de aumentar volume de disparo ou tamanho de base.
 
 Vale ler os dois antes de precisar deles. Boa parte do conteúdo é conhecimento que não dá pra deduzir lendo o código.
