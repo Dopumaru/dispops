@@ -1,11 +1,11 @@
-# Tarefa: implementar "Apagar mensagens de um disparo" no DispOps
+# Tarefa: implementar "Apagar mensagens de um disparo" no Disparos Experts
 
-Você vai trabalhar numa versão **anterior** do DispOps, que ainda não tem esse
-recurso. O DispOps é um sistema de disparo em massa pelo Telegram, com estas partes:
+Você vai trabalhar numa versão **anterior** do Disparos Experts, que ainda não tem esse
+recurso. O Disparos Experts é um sistema de disparo em massa pelo Telegram, com estas partes:
 
 - **API**: Express, em `api/server.js`
 - **Worker**: BullMQ + node-telegram-bot-api, em `worker/worker.js`
-- **Banco**: Supabase/Postgres, com as funções em `shared/supabase.js` e as tabelas `dops_*`
+- **Banco**: Supabase/Postgres, com as funções em `shared/supabase.js` e as tabelas `dex_*`
 - **Fila e contadores**: Redis
 - **Frontend**: React/Vite, em `frontend/src`
 
@@ -33,10 +33,19 @@ linha ("Apagadas 22/10/2026", e no tooltip: quantas, falhas e quem apagou).
    - na API: `queue`, `redis`, `requireAuth`, `campaignLimiter`,
      `requestTimeout`, `TIMEOUT_ACTION_MS`, `getOperator`, `db.getCampaign`
    - o cron diário de purge, que só roda com `CRON_ENABLED=true`
-3. Se algum desses não existir, crie o mínimo necessário ou simplifique
+3. **Prefixos:** todas as tabelas deste sistema usam o prefixo `dex_`
+   (`dex_campaigns`, `dex_scheduled` etc.), e o código abaixo já usa esse
+   prefixo. Confira os nomes reais no `db/schema.sql` antes de criar a
+   migration. Já a fila BullMQ (`'dispops'`) e as chaves do Redis
+   (`dispops:campaign:...`, `dispops:delete:...`) aparecem com o nome da
+   versão nova: troque `dispops` pelo nome da fila e pelo prefixo de chave
+   que a sua versão já usa (veja como estão as chaves de
+   `:counters`/`:blocked_users` da campanha). Use o mesmo prefixo em
+   todos os lugares, no worker e na API.
+4. Se algum desses não existir, crie o mínimo necessário ou simplifique
    (por exemplo, sem rate-limiter compartilhado, use um atraso fixo entre
    chamadas). Diga isso no resumo final.
-4. **Não altere o comportamento do envio.** O registro do `message_id` é
+5. **Não altere o comportamento do envio.** O registro do `message_id` é
    best-effort: um erro nele nunca pode virar falha de envio.
 
 ## Regras do Telegram que definem o desenho
@@ -56,23 +65,23 @@ Crie `db/migrations/XXXX_sent_messages.sql` (use o próximo número livre),
 aplique as mesmas mudanças em `db/schema.sql` e rode no Supabase:
 
 ```sql
-alter table public.dops_campaigns add column if not exists messages_deleted_at          timestamptz;
-alter table public.dops_campaigns add column if not exists messages_deleted_count       integer;
-alter table public.dops_campaigns add column if not exists messages_delete_failed_count integer;
-alter table public.dops_campaigns add column if not exists messages_deleted_by          text;
+alter table public.dex_campaigns add column if not exists messages_deleted_at          timestamptz;
+alter table public.dex_campaigns add column if not exists messages_deleted_count       integer;
+alter table public.dex_campaigns add column if not exists messages_delete_failed_count integer;
+alter table public.dex_campaigns add column if not exists messages_deleted_by          text;
 
-create table if not exists public.dops_sent_messages (
+create table if not exists public.dex_sent_messages (
   id          uuid default gen_random_uuid() primary key,
-  campaign_id text not null references dops_campaigns(id) on delete cascade,
+  campaign_id text not null references dex_campaigns(id) on delete cascade,
   chat_id     text not null,
   message_id  bigint not null,
   created_at  timestamptz default now() not null
 );
-create index if not exists idx_dops_sent_messages_campaign_id on public.dops_sent_messages (campaign_id);
-create index if not exists idx_dops_sent_messages_created_at  on public.dops_sent_messages (created_at);
+create index if not exists idx_dex_sent_messages_campaign_id on public.dex_sent_messages (campaign_id);
+create index if not exists idx_dex_sent_messages_created_at  on public.dex_sent_messages (created_at);
 ```
 
-> Confira o tipo de `dops_campaigns.id` na sua versão. A FK precisa do mesmo
+> Confira o tipo de `dex_campaigns.id` na sua versão. A FK precisa do mesmo
 > tipo. Se `id` for `uuid`, troque `campaign_id text` por `campaign_id uuid`.
 
 ## Passo 2: `shared/supabase.js`
@@ -89,14 +98,14 @@ function isMissingSchemaError(error) {
 async function insertSentMessages(campaignId, entries) {
   if (!enabled() || !entries?.length) return 0;
   const rows = entries.map(e => ({ campaign_id: campaignId, chat_id: String(e.chatId), message_id: e.messageId }));
-  const { data, error } = await db().from("dops_sent_messages").insert(rows).select("id");
+  const { data, error } = await db().from("dex_sent_messages").insert(rows).select("id");
   if (error) { if (!isMissingSchemaError(error)) console.error("❌ insertSentMessages:", error.message); return 0; }
   return (data || []).length;
 }
 
 async function getSentMessages(campaignId) {
   if (!enabled()) return [];
-  const { data, error } = await db().from("dops_sent_messages")
+  const { data, error } = await db().from("dex_sent_messages")
     .select("id, chat_id, message_id").eq("campaign_id", campaignId)
     .limit(200000); // evita o corte padrão de 1000 linhas do PostgREST
   if (error) { if (!isMissingSchemaError(error)) console.error("❌ getSentMessages:", error.message); return []; }
@@ -105,7 +114,7 @@ async function getSentMessages(campaignId) {
 
 async function deleteSentMessagesForCampaign(campaignId) {
   if (!enabled()) return 0;
-  const { data, error } = await db().from("dops_sent_messages").delete().eq("campaign_id", campaignId).select("id");
+  const { data, error } = await db().from("dex_sent_messages").delete().eq("campaign_id", campaignId).select("id");
   if (error) { if (!isMissingSchemaError(error)) console.error("❌ deleteSentMessagesForCampaign:", error.message); return 0; }
   return (data || []).length;
 }
@@ -113,7 +122,7 @@ async function deleteSentMessagesForCampaign(campaignId) {
 // Resumo permanente no histórico (sobrevive a reload, aparece pra todo mundo).
 async function markMessagesDeleted(campaignId, { deletedCount, failedCount, deletedBy } = {}) {
   if (!enabled()) return;
-  const { error } = await db().from("dops_campaigns").update({
+  const { error } = await db().from("dex_campaigns").update({
     messages_deleted_at:          new Date().toISOString(),
     messages_deleted_count:       deletedCount ?? 0,
     messages_delete_failed_count: failedCount ?? 0,
@@ -125,15 +134,15 @@ async function markMessagesDeleted(campaignId, { deletedCount, failedCount, dele
 async function purgeOldSentMessages(retentionDays = 3) {
   if (!enabled()) return 0;
   const cutoff = new Date(Date.now() - retentionDays * 86400000).toISOString();
-  const { data, error } = await db().from("dops_sent_messages").delete().lt("created_at", cutoff).select("id");
+  const { data, error } = await db().from("dex_sent_messages").delete().lt("created_at", cutoff).select("id");
   if (error) { if (!isMissingSchemaError(error)) console.error("❌ purgeOldSentMessages:", error.message); return 0; }
   return (data || []).length;
 }
 
-// Pra tela de Agendamentos: status/created_at reais e o resumo vivem em dops_campaigns.
+// Pra tela de Agendamentos: status/created_at reais e o resumo vivem em dex_campaigns.
 async function getCampaignsSummaryByIds(ids) {
   if (!enabled() || !ids?.length) return {};
-  const query = (cols) => db().from("dops_campaigns").select(cols).in("id", ids);
+  const query = (cols) => db().from("dex_campaigns").select(cols).in("id", ids);
   let { data, error } = await query("id, status, created_at, messages_deleted_at, messages_deleted_count, messages_delete_failed_count, messages_deleted_by");
   if (error?.code === "42703") ({ data, error } = await query("id, status, created_at"));
   if (error) { console.error("❌ getCampaignsSummaryByIds:", error.message); return {}; }
@@ -373,7 +382,7 @@ app.get('/api/campaigns/:id/delete-status', requireAuth, async (req, res) => {
 - Se `getOperator` não existir, crie uma função que lê o header
   `x-operator-name` (trim, no máximo 60 caracteres, ou `null`).
 - A listagem do histórico de Disparos precisa devolver as colunas
-  `messages_deleted_*`. Se ela faz `select('*')` em `dops_campaigns`, isso já
+  `messages_deleted_*`. Se ela faz `select('*')` em `dex_campaigns`, isso já
   acontece.
 - **Histórico de Agendamentos** (`GET /api/scheduled/history`): antes do
   `res.json`, enriqueça cada item que tem `campaign_id`:
@@ -497,14 +506,14 @@ Rode `npm test` e o build do frontend. Os dois precisam passar.
 
 ## Critérios de aceite
 
-1. Um disparo novo gera registros em `dops_sent_messages`, um por mensagem
+1. Um disparo novo gera registros em `dex_sent_messages`, um por mensagem
    entregue, depois que a campanha termina.
 2. O botão aparece só em campanha finalizada (`completed`, `canceled` ou
    `failed`) com menos de 47h, e não aparece em campanha que já foi apagada.
 3. Clicar mostra "Apagando... X%" e as mensagens somem do Telegram dos contatos.
 4. Ao terminar: toast com o resultado, a linha passa a mostrar "Apagadas
    dd/mm/aaaa" mesmo depois de recarregar a página, e os registros da campanha
-   somem de `dops_sent_messages`.
+   somem de `dex_sent_messages`.
 5. Clicar duas vezes, ou em duas abas, não duplica jobs nem zera o progresso.
 6. Um 429 do Telegram reagenda o job em vez de contar como falha.
 7. Funciona também pela tela de Agendamentos.
